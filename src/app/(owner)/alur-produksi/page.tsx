@@ -172,6 +172,7 @@ export default function AlurProduksiPage() {
   const [filterVendor, setFilterVendor] = useState("all");
   const [sortBy, setSortBy] = useState<"no_po" | "most_qty" | "nearest_deadline">("no_po");
   const [cmtRequests, setCmtRequests] = useState<any[]>([]);
+  const [expandedPoCards, setExpandedPoCards] = useState<Record<number, boolean>>({});
 
   // Modals
   const [statusModal, setStatusModal] = useState<{ po_id: number; stage_id: number; stageName: string; currentStatus: string; noPo: string } | null>(null);
@@ -1758,6 +1759,13 @@ export default function AlurProduksiPage() {
             const displayLateDays = isCmtLens && typeof po.cmt_late_days === "number" && po.cmt_late_days > 0
               ? po.cmt_late_days
               : (poLateDays > 0 ? poLateDays : Math.abs(poDaysLeft));
+            const isCardExpanded = !!expandedPoCards[po_id];
+            const activePoTfs = (liveStatus?.allPoTransfers || []).filter((tf: any) => Number(tf.jumlah_kirim) > 0 && tf.status !== "Ditarik Penuh");
+            const pendingGudangTfs = activePoTfs.filter((tf: any) => {
+              const isRej = tf.status === "Reject" || (Number(tf.jumlah_reject || 0) >= Number(tf.jumlah_kirim || 0) && Number(tf.jumlah_kirim || 0) > 0);
+              const isRew = !isRej && (tf.status === "Retur Perbaikan" || tf.is_rework || String(tf.status || "").toLowerCase().includes("retur"));
+              return !isRej && !isRew && tfIsGudang(tf) && (tf.status === "Kirim" || tf.status === "Pending");
+            });
 
             return (
               <div 
@@ -2026,6 +2034,32 @@ export default function AlurProduksiPage() {
                             <div key={r.key} title={`${r.label}: ${fmtN(r.qty)} pcs`} style={{ width: `${pctOf(r.qty)}%`, background: r.color }} />
                           ))}
                         </div>
+                        {!isCardExpanded ? (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                            {rows.filter(r => r.qty > 0 || r.key === "stok").map(r => (
+                              <span
+                                key={r.key}
+                                title={r.ket}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  background: r.bg,
+                                  borderRadius: 6,
+                                  padding: "3px 7px",
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  color: "#0F172A"
+                                }}
+                              >
+                                <span style={{ width: 7, height: 7, borderRadius: 2, background: r.color, flexShrink: 0 }} />
+                                {r.key === "stok" ? "Gudang" : r.key === "menunggu" ? "Menunggu" : r.key === "vendor" ? "Vendor" : r.key === "belum" ? "CMT" : "Reject"}:{" "}
+                                <strong>{fmtN(r.qty)}</strong>
+                                <span style={{ fontSize: 9.5, color: "#64748B", fontWeight: 700 }}>({Math.round(pctOf(r.qty))}%)</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
                         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                           {rows.filter(r => r.qty > 0 || r.key === "stok").map(r => (
                             <div key={r.key} style={{ background: r.bg, borderRadius: 7, padding: "5px 8px" }}>
@@ -2056,6 +2090,7 @@ export default function AlurProduksiPage() {
                             </div>
                           ))}
                         </div>
+                        )}
                         {p.selisihLebih > 0 && (
                           <div style={{ marginTop: 6, fontSize: 10, fontWeight: 800, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "4px 8px" }}>
                             ⚠️ Jumlah tercatat melebihi total PO sebanyak {fmtN(p.selisihLebih)} pcs — klik tombol <b>Batal</b> pada kiriman ganda di bawah untuk membersihkan.
@@ -2256,8 +2291,8 @@ export default function AlurProduksiPage() {
                         </div>
                       </div>
 
-                      {/* Rincian per Size Breakdown (Matching CMT Portal Screenshot) */}
-                      {liveStatus.sizeList && liveStatus.sizeList.length > 0 && (
+                      {/* Rincian per Size Breakdown (tampil saat kartu dibuka agar tinggi kartu seimbang) */}
+                      {isCardExpanded && liveStatus.sizeList && liveStatus.sizeList.length > 0 && (
                         <div>
                           <div style={{ fontSize: 9.5, color: "#64748B", fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 5 }}>
                             Rincian per Size:
@@ -2292,8 +2327,62 @@ export default function AlurProduksiPage() {
                     </div>
                   )}
 
-                  {/* Context: Realtime Working Banner OR Initial Cutting Done */}
-                  {po.status === "Dikerjakan" ? (
+                  {/* RINGKASAN NOTIFIKASI VERIFIKASI GUDANG SAAT RINGKAS */}
+                  {!isCardExpanded && pendingGudangTfs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPoCards(prev => ({ ...prev, [po_id]: true }))}
+                      style={{
+                        width: "100%",
+                        textAlign: "left",
+                        background: "#FFFBEB",
+                        border: "1px solid #FCD34D",
+                        color: "#92400E",
+                        borderRadius: 8,
+                        padding: "7px 10px",
+                        marginBottom: 8,
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6
+                      }}
+                    >
+                      <span>🔔 {pendingGudangTfs.length} kiriman menunggu Verifikasi Gudang</span>
+                      <span style={{ color: "#B45309", textDecoration: "underline", whiteSpace: "nowrap" }}>Buka ▾</span>
+                    </button>
+                  )}
+
+                  {/* TOMBOL EXPAND / COLLAPSE RINCIAN AGAR TINGGI KARTU SEIMBANG */}
+                  <button
+                    type="button"
+                    onClick={() => setExpandedPoCards(prev => ({ ...prev, [po_id]: !prev[po_id] }))}
+                    style={{
+                      width: "100%",
+                      padding: "6px 10px",
+                      marginBottom: isCardExpanded ? 10 : 8,
+                      borderRadius: 8,
+                      border: "1px dashed #CBD5E1",
+                      background: isCardExpanded ? "#F1F5F9" : "#F8FAFC",
+                      color: "#334155",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6
+                    }}
+                  >
+                    {isCardExpanded
+                      ? "Tutup Rincian Size & Riwayat Pos ▴"
+                      : `Lihat Rincian (${liveStatus?.sizeList?.length || 0} Size${activePoTfs.length > 0 ? ` · ${activePoTfs.length} Transfer` : ""}) ▾`}
+                  </button>
+
+                  {/* Context: Realtime Working Banner OR Initial Cutting Done (tampil saat dibuka) */}
+                  {isCardExpanded && (po.status === "Dikerjakan" ? (
                     <div style={{
                       background: "#F0FDF4",
                       border: "1.5px solid #86EFAC",
@@ -2343,10 +2432,10 @@ export default function AlurProduksiPage() {
                         </div>
                       </div>
                     </div>
-                  ) : null}
+                  ) : null)}
 
                   {/* Context: Forwarded Downstream Transfers (Washing, Gudang, dll) */}
-                  {(() => {
+                  {isCardExpanded && (() => {
                     const allTfs = (liveStatus?.allPoTransfers || []).filter((tf: any) => Number(tf.jumlah_kirim) > 0 && tf.status !== "Ditarik Penuh");
                     if (allTfs.length === 0) return null;
 
