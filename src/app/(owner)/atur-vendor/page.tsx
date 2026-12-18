@@ -29,7 +29,8 @@ import {
   Package,
   RotateCcw,
   KeyRound,
-  Lock
+  Lock,
+  Truck
 } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -174,28 +175,94 @@ export default function AturVendorPage() {
   const [savingTipe, setSavingTipe] = useState(false);
 
   // Navigation & filters
-  const [activeTab, setActiveTab] = useState<"vendor" | "tipe">("vendor");
+  const [activeTab, setActiveTab] = useState<"vendor" | "tipe" | "supir">("vendor");
   const [searchQuery, setSearchQuery] = useState("");
   const [tipeFilter, setTipeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("semua");
 
+  // Supir Internal (Karyawan Pribadi — Bukan Vendor)
+  const [supirList, setSupirList] = useState<any[]>([]);
+  const [showSupirForm, setShowSupirForm] = useState(false);
+  const [editSupirId, setEditSupirId] = useState<number | null>(null);
+  const [supirForm, setSupirForm] = useState({ nama: "", kontak: "", kendaraan: "", catatan: "", aktif: true });
+  const [savingSupir, setSavingSupir] = useState(false);
+
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [rv, rt, rk, rp] = await Promise.all([
+      const [rv, rt, rk, rp, rs] = await Promise.all([
         fetch("/api/vendors?_t=" + Date.now()).then(r => r.json()),
         fetch("/api/vendor-types?_t=" + Date.now()).then(r => r.json()),
         fetch("/api/kategori?_t=" + Date.now()).then(r => r.json()),
         fetch("/api/po-produksi?_t=" + Date.now()).then(r => r.json()),
+        fetch("/api/supir?_t=" + Date.now()).then(r => r.json()).catch(() => []),
       ]);
       setVendors(Array.isArray(rv) ? rv : []);
       setVendorTypes(Array.isArray(rt) ? rt : []);
       setKategoriList(Array.isArray(rk) ? rk : []);
       setPoList(Array.isArray(rp) ? rp : []);
+      setSupirList(Array.isArray(rs) ? rs : []);
     } catch {
       toast.error("Gagal memuat data");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const openAddSupir = () => {
+    setEditSupirId(null);
+    setSupirForm({ nama: "", kontak: "", kendaraan: "", catatan: "", aktif: true });
+    setShowSupirForm(true);
+  };
+
+  const openEditSupir = (s: any) => {
+    setEditSupirId(s.id);
+    setSupirForm({
+      nama: s.nama || "",
+      kontak: s.kontak || "",
+      kendaraan: s.kendaraan || "",
+      catatan: s.catatan || "",
+      aktif: s.aktif !== false,
+    });
+    setShowSupirForm(true);
+  };
+
+  const handleSaveSupir = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supirForm.nama.trim()) {
+      toast.error("Nama supir wajib diisi");
+      return;
+    }
+    setSavingSupir(true);
+    try {
+      const url = editSupirId ? `/api/supir/${editSupirId}` : "/api/supir";
+      const method = editSupirId ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(supirForm),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Gagal menyimpan supir");
+      toast.success(editSupirId ? "Data supir diperbarui" : "Supir internal ditambahkan");
+      setShowSupirForm(false);
+      await load(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Gagal menyimpan data supir");
+    } finally {
+      setSavingSupir(false);
+    }
+  };
+
+  const handleDeleteSupir = async (id: number, nama: string) => {
+    if (!confirm(`Hapus data supir "${nama}"?`)) return;
+    try {
+      const res = await fetch(`/api/supir/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Gagal menghapus");
+      toast.success("Data supir dihapus");
+      await load(true);
+    } catch {
+      toast.error("Gagal menghapus data supir");
     }
   };
 
@@ -517,6 +584,7 @@ export default function AturVendorPage() {
           {[
             { key: "vendor", label: `Daftar Vendor (${vendors.length})`, icon: Building2 },
             { key: "tipe", label: `Tipe & Kategori Produksi (${vendorTypes.length})`, icon: Settings2 },
+            { key: "supir", label: `Supir Internal (${supirList.length})`, icon: Truck },
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;
@@ -985,6 +1053,173 @@ export default function AturVendorPage() {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          TAB 3: SUPIR INTERNAL (KARYAWAN PRIBADI — BUKAN VENDOR)
+         ═══════════════════════════════════════════════════════════════════════ */}
+      {activeTab === "supir" && (
+        <div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 12, background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "14px 18px", borderRadius: 14 }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 800, color: "#065F46", display: "flex", alignItems: "center", gap: 8 }}>
+                <Truck size={18} /> Data Supir Pengantar (Karyawan Internal)
+              </div>
+              <div style={{ fontSize: 12.5, color: "#166534", marginTop: 2 }}>
+                Supir adalah karyawan pribadi (bukan mitra vendor CMT/Washing). Data ini tidak masuk ke perhitungan gaji vendor, melainkan tampil sebagai pilihan penanggung jawab &amp; kolom TTD di SPK Potong.
+              </div>
+            </div>
+            <button
+              onClick={openAddSupir}
+              className="btn btn-primary"
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", fontWeight: 700, fontSize: 13, background: "#059669", borderColor: "#059669" }}
+            >
+              <Plus size={16} /> Tambah Supir Internal
+            </button>
+          </div>
+
+          {supirList.length === 0 ? (
+            <div style={{ background: "white", borderRadius: 16, border: "1px dashed #CBD5E1", padding: 48, textAlign: "center" }}>
+              <Truck size={36} color="#94A3B8" style={{ margin: "0 auto 12px" }} />
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#334155" }}>Belum ada data supir internal</div>
+              <div style={{ fontSize: 13, color: "#64748B", marginTop: 4, marginBottom: 16 }}>
+                Tambahkan nama supir yang bertugas mengantar potongan dari gudang ke tukang jahit / CMT.
+              </div>
+              <button onClick={openAddSupir} className="btn btn-primary" style={{ background: "#059669", borderColor: "#059669" }}>
+                + Tambah Supir Pertama
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))", gap: 16 }}>
+              {supirList.map((s: any) => (
+                <div
+                  key={s.id}
+                  style={{
+                    background: "white",
+                    borderRadius: 16,
+                    border: "1px solid var(--border-color)",
+                    padding: 18,
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
+                    opacity: s.aktif === false ? 0.65 : 1,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <div style={{ width: 42, height: 42, borderRadius: 12, background: "#ECFDF5", color: "#059669", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 16 }}>
+                        <Truck size={20} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: 15, color: "#0F172A" }}>{s.nama}</div>
+                        <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>
+                          {s.kode || `SPR-${String(s.id).padStart(3, "0")}`} ·{" "}
+                          <span style={{ color: "#059669", fontWeight: 700 }}>Karyawan Internal</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        onClick={() => openEditSupir(s)}
+                        style={{ width: 30, height: 30, borderRadius: 8, border: "1px solid #CBD5E1", background: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#475569" }}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteSupir(s.id, s.nama)}
+                        style={{ width: 30, height: 30, borderRadius: 8, border: "1px solid #FECACA", background: "#FEF2F2", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#DC2626" }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, color: "#475569" }}>
+                    {s.kontak && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <Phone size={13} color="#059669" /> <span>{s.kontak}</span>
+                      </div>
+                    )}
+                    {s.kendaraan && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <Tag size={13} color="#2563EB" /> <span>Kendaraan / Plat: <strong>{s.kendaraan}</strong></span>
+                      </div>
+                    )}
+                    {s.catatan && (
+                      <div style={{ fontSize: 12, color: "#64748B", background: "#F8FAFC", padding: "6px 10px", borderRadius: 8, marginTop: 2 }}>
+                        {s.catatan}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showSupirForm && (
+            <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}>
+              <div style={{ background: "white", borderRadius: 18, maxWidth: 440, width: "100%", padding: 24, boxShadow: "0 20px 50px rgba(0,0,0,0.25)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#0F172A" }}>
+                    {editSupirId ? "Edit Supir Internal" : "Tambah Supir Internal"}
+                  </h3>
+                  <button onClick={() => setShowSupirForm(false)} style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B" }}>
+                    <X size={18} />
+                  </button>
+                </div>
+                <form onSubmit={handleSaveSupir} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Nama Supir *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Pak Budi / Asep"
+                      value={supirForm.nama}
+                      onChange={e => setSupirForm({ ...supirForm, nama: e.target.value })}
+                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 13 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>No. HP / WhatsApp</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: 0812-xxxx-xxxx"
+                      value={supirForm.kontak}
+                      onChange={e => setSupirForm({ ...supirForm, kontak: e.target.value })}
+                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 13 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Kendaraan / No. Plat (Opsional)</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Gran Max D 1234 ABC"
+                      value={supirForm.kendaraan}
+                      onChange={e => setSupirForm({ ...supirForm, kendaraan: e.target.value })}
+                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 13 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Catatan</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Pengiriman area Bandung / Soreang"
+                      value={supirForm.catatan}
+                      onChange={e => setSupirForm({ ...supirForm, catatan: e.target.value })}
+                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 13 }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                    <button type="button" onClick={() => setShowSupirForm(false)} className="btn" style={{ background: "#F1F5F9", color: "#334155" }}>
+                      Batal
+                    </button>
+                    <button type="submit" disabled={savingSupir} className="btn btn-primary" style={{ background: "#059669", borderColor: "#059669" }}>
+                      {savingSupir ? "Menyimpan..." : "Simpan Supir"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

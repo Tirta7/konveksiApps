@@ -37,7 +37,8 @@ import {
   Workflow,
   Users,
   ShieldAlert,
-  ShieldCheck
+  ShieldCheck,
+  Truck
 } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -146,6 +147,7 @@ export default function BuatPOProduksi() {
   const [allTransfers, setAllTransfers] = useState<any[]>([]);
   const [washingTransfers, setWashingTransfers] = useState<any[]>([]);
   const [poProduksi, setPoProduksi] = useState<any[]>([]);
+  const [supirList, setSupirList] = useState<any[]>([]);
   const [expandedVendorId, setExpandedVendorId] = useState<number | null>(null);
   const [showAllVendors, setShowAllVendors] = useState<boolean>(false);
   
@@ -171,6 +173,7 @@ export default function BuatPOProduksi() {
   const [form, setForm] = useState({
     pemotonganId: "",
     vendorId: "",
+    supir_id: "",
     warna: "",
     catatan: "",
     target_selesai: ""
@@ -178,6 +181,9 @@ export default function BuatPOProduksi() {
   const [sizeBreakdown, setSizeBreakdown] = useState<{size: string; jumlah: number; maxSisa: number}[]>([]);
   const [warnaBreakdown, setWarnaBreakdown] = useState<{ warna: string; jumlah: number }[]>([]);
   const [customWarnaInput, setCustomWarnaInput] = useState("");
+  const [quickTargetPcs, setQuickTargetPcs] = useState<string>("");
+  const [autoRebalanceColors, setAutoRebalanceColors] = useState<boolean>(true);
+  const [pinnedColors, setPinnedColors] = useState<Record<string, boolean>>({});
 
   // Fetch all related master and transaction data
   const fetchAll = () => {
@@ -221,6 +227,11 @@ export default function BuatPOProduksi() {
     fetch("/api/po-produksi?_t=" + Date.now())
       .then(res => res.json())
       .then(data => setPoProduksi(Array.isArray(data) ? data : []))
+      .catch(() => {});
+
+    fetch("/api/supir?_t=" + Date.now())
+      .then(res => res.json())
+      .then(data => setSupirList(Array.isArray(data) ? data : []))
       .catch(() => {});
   };
 
@@ -492,27 +503,47 @@ export default function BuatPOProduksi() {
   };
 
   const handlePemotonganChange = (id: string) => {
-    setForm(prev => ({ ...prev, pemotonganId: id }));
     const p = pemotonganList.find((x: any) => String(x.id) === String(id));
+    setPinnedColors({});
+    setQuickTargetPcs("");
     if (p) {
+      // Auto-isi supir, target selesai, dan ringkasan spesifikasi jahitan dari SPK Potong
+      const specSummary = [
+        p.jenis_jahitan ? `Jahitan: ${p.jenis_jahitan}` : "",
+        p.tipe_benang ? `Benang: ${p.tipe_benang}` : "",
+        p.tipe_resleting ? `Resleting: ${p.tipe_resleting}` : "",
+        p.catatan_jahitan || ""
+      ].filter(Boolean).join(" | ");
+
+      setForm(prev => ({
+        ...prev,
+        pemotonganId: id,
+        supir_id: p.supir_id ? String(p.supir_id) : prev.supir_id,
+        target_selesai: p.target_selesai || prev.target_selesai,
+        catatan: prev.catatan || specSummary,
+      }));
+
+      let nextSizes: { size: string; jumlah: number; maxSisa: number }[];
       if (processRequest) {
-        setSizeBreakdown(distributeEvenly(p, Number(processRequest.total_request)));
+        nextSizes = distributeEvenly(p, Number(processRequest.total_request));
       } else {
-        setSizeBreakdown(p.sizeBreakdown.map((s: any) => ({ size: s.size, jumlah: 0, maxSisa: s.sisa })));
+        nextSizes = p.sizeBreakdown.map((s: any) => ({ size: s.size, jumlah: s.sisa, maxSisa: s.sisa }));
       }
+      setSizeBreakdown(nextSizes);
+      const nextTotal = nextSizes.reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
+
       if (p.target_warna_breakdown && p.target_warna_breakdown.length > 0) {
-        setWarnaBreakdown(p.target_warna_breakdown.map((b: any) => ({ warna: b.warna, jumlah: Number(b.jumlah) || 0 })));
+        const rawList = p.target_warna_breakdown.map((b: any) => ({ warna: b.warna, jumlah: Number(b.jumlah) || 0 }));
+        const rawSum = rawList.reduce((s: number, x: any) => s + x.jumlah, 0);
+        setWarnaBreakdown(rawSum === nextTotal ? rawList : scaleColorsToTotal(rawList, nextTotal));
       } else if (p.target_warna) {
         const parts = String(p.target_warna).split(",").map((s: string) => s.trim()).filter(Boolean);
-        if (parts.length > 0) {
-          setWarnaBreakdown(parts.map(w => ({ warna: w, jumlah: 0 })));
-        } else {
-          setWarnaBreakdown([]);
-        }
+        setWarnaBreakdown(parts.length > 0 ? autoDistributeColors(parts.map(w => ({ warna: w, jumlah: 0 })), nextTotal) : []);
       } else {
         setWarnaBreakdown([]);
       }
     } else {
+      setForm(prev => ({ ...prev, pemotonganId: id }));
       setSizeBreakdown([]);
       setWarnaBreakdown([]);
     }
@@ -520,27 +551,126 @@ export default function BuatPOProduksi() {
 
   const totalPcs = sizeBreakdown.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0);
   const totalColorQty = warnaBreakdown.reduce((sum, w) => sum + Number(w.jumlah || 0), 0);
+  const perBundle = Number(selectedPemotongan?.isi_per_bundle) || 20;
 
-  const autoDistributeColors = (colors: { warna: string; jumlah: number }[], targetTotal: number) => {
-    if (colors.length === 0 || targetTotal <= 0) return colors;
-    const perColor = Math.floor(targetTotal / colors.length);
-    let remainder = targetTotal - (perColor * colors.length);
-    return colors.map((c) => {
-      const extra = remainder > 0 ? 1 : 0;
-      remainder -= extra;
-      return { ...c, jumlah: perColor + extra };
+  // Hitung tarif CMT (utamakan tarif khusus model jika diatur pada vendor)
+  const getVendorTarifForModel = (v: any, modelName?: string) => {
+    if (!v) return 0;
+    if (modelName && v.tarifPotongan && typeof v.tarifPotongan === "object") {
+      const exact = v.tarifPotongan[modelName];
+      if (Number(exact) > 0) return Number(exact);
+      const keyMatch = Object.keys(v.tarifPotongan).find(k => k.toLowerCase() === String(modelName).toLowerCase());
+      if (keyMatch && Number(v.tarifPotongan[keyMatch]) > 0) return Number(v.tarifPotongan[keyMatch]);
+    }
+    return Number(v.hargaPerPcs) || 0;
+  };
+
+  const selectedVendorObj = allVendors.find(v => String(v.id) === String(form.vendorId));
+  const activeTarifPerPcs = getVendorTarifForModel(selectedVendorObj, selectedPemotongan?.model);
+  const estUpahCmt = totalPcs * activeTarifPerPcs;
+
+  const autoDistributeColors = (colors: { warna: string; jumlah: number }[], targetTotal: number, mode: "rata" | "prioritas" = "rata") => {
+    if (colors.length === 0) return colors;
+    if (targetTotal <= 0) return colors.map(c => ({ ...c, jumlah: 0 }));
+    const weights = colors.map((_, i) => {
+      if (mode === "rata" || colors.length === 1) return 1;
+      if (colors.length === 2) return i === 0 ? 60 : 40;
+      return i === 0 ? 50 : Math.round(50 / (colors.length - 1));
+    });
+    const wSum = weights.reduce((a, b) => a + b, 0) || 1;
+    const raw = weights.map(w => (w / wSum) * targetTotal);
+    const floors = raw.map(v => Math.floor(v));
+    let rem = targetTotal - floors.reduce((a, b) => a + b, 0);
+    const order = raw.map((v, i) => ({ i, frac: v - floors[i] })).sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < rem; k++) floors[order[k % order.length].i] += 1;
+    return colors.map((c, i) => ({ ...c, jumlah: floors[i] }));
+  };
+
+  // Scale warna secara proporsional saat totalPcs di Breakdown Ukuran berubah
+  const scaleColorsToTotal = (colors: { warna: string; jumlah: number }[], targetTotal: number) => {
+    if (colors.length === 0) return colors;
+    if (targetTotal <= 0) return colors.map(c => ({ ...c, jumlah: 0 }));
+    const curSum = colors.reduce((s, c) => s + (Number(c.jumlah) || 0), 0);
+    if (curSum <= 0) return autoDistributeColors(colors, targetTotal, "rata");
+    const raw = colors.map(c => ((Number(c.jumlah) || 0) / curSum) * targetTotal);
+    const floors = raw.map(v => Math.floor(v));
+    let rem = targetTotal - floors.reduce((a, b) => a + b, 0);
+    const order = raw.map((v, i) => ({ i, frac: v - floors[i] })).sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < rem; k++) floors[order[k % order.length].i] += 1;
+    return colors.map((c, i) => ({ ...c, jumlah: floors[i] }));
+  };
+
+  // Alokasi proporsional cerdas dari sisa stok potongan (untuk tombol 50%, 25%, atau Ambil Target X pcs)
+  const applyProportionalSizeAllocation = (targetQty: number) => {
+    if (!selectedPemotongan) return;
+    const rows = selectedPemotongan.sizeBreakdown || [];
+    const totalAvailable = rows.reduce((s: number, r: any) => s + (Number(r.sisa) || 0), 0);
+    const clampedTarget = Math.max(0, Math.min(totalAvailable, Math.round(targetQty)));
+    if (clampedTarget <= 0 || totalAvailable <= 0) {
+      const zeros = rows.map((s: any) => ({ size: s.size, jumlah: 0, maxSisa: s.sisa }));
+      setSizeBreakdown(zeros);
+      setWarnaBreakdown(prev => scaleColorsToTotal(prev, 0));
+      return;
+    }
+
+    const raw = rows.map((r: any) => ((Number(r.sisa) || 0) / totalAvailable) * clampedTarget);
+    const alloc = raw.map((v: number, i: number) => Math.min(Number(rows[i].sisa) || 0, Math.floor(v)));
+    let rem = clampedTarget - alloc.reduce((a: number, b: number) => a + b, 0);
+    const order = raw
+      .map((v: number, i: number) => ({ i, frac: v - alloc[i] }))
+      .sort((a: any, b: any) => b.frac - a.frac);
+    for (let k = 0; k < order.length && rem > 0; k++) {
+      const idx = order[k].i;
+      if (alloc[idx] < (Number(rows[idx].sisa) || 0)) {
+        alloc[idx] += 1;
+        rem -= 1;
+      }
+    }
+    const nextSizes = rows.map((s: any, i: number) => ({ size: s.size, jumlah: alloc[i], maxSisa: s.sisa }));
+    setSizeBreakdown(nextSizes);
+    const nextTotal = nextSizes.reduce((s: number, x: any) => s + x.jumlah, 0);
+    setWarnaBreakdown(prev => scaleColorsToTotal(prev, nextTotal));
+  };
+
+  const updateSingleSizeQty = (idx: number, val: number) => {
+    const newB = sizeBreakdown.map((item, i) => (i === idx ? { ...item, jumlah: val } : item));
+    setSizeBreakdown(newB);
+    const nextTotal = newB.reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
+    if (warnaBreakdown.length > 0) {
+      setWarnaBreakdown(prev => scaleColorsToTotal(prev, nextTotal));
+    }
+  };
+
+  const updateColorQty = (index: number, val: number) => {
+    setWarnaBreakdown(prev => {
+      const next = prev.map(item => ({ ...item }));
+      next[index] = { ...next[index], jumlah: Math.max(0, val) };
+
+      if (!autoRebalanceColors || totalPcs <= 0 || next.length <= 1) return next;
+
+      const isLocked = (i: number) => i === index || !!pinnedColors[next[i].warna.toLowerCase()];
+      const lockedSum = next.reduce((s, item, i) => (isLocked(i) ? s + (Number(item.jumlah) || 0) : s), 0);
+      const unlockedIdx = next.map((_, i) => i).filter(i => !isLocked(i));
+      if (unlockedIdx.length === 0) return next;
+
+      const remaining = Math.max(0, totalPcs - lockedSum);
+      const perCol = Math.floor(remaining / unlockedIdx.length);
+      let rem = remaining - perCol * unlockedIdx.length;
+      unlockedIdx.forEach(i => {
+        const extra = rem > 0 ? 1 : 0;
+        if (rem > 0) rem--;
+        next[i].jumlah = perCol + extra;
+      });
+      return next;
     });
   };
 
   const togglePresetColor = (w: string) => {
     setWarnaBreakdown(prev => {
       const exists = prev.some(item => item.warna.toLowerCase() === w.toLowerCase());
-      let nextList: { warna: string; jumlah: number }[];
-      if (exists) {
-        nextList = prev.filter(item => item.warna.toLowerCase() !== w.toLowerCase());
-      } else {
-        nextList = [...prev, { warna: w, jumlah: 0 }];
-      }
+      const nextList = exists
+        ? prev.filter(item => item.warna.toLowerCase() !== w.toLowerCase())
+        : [...prev, { warna: w, jumlah: 0 }];
       return autoDistributeColors(nextList, totalPcs);
     });
   };
@@ -550,18 +680,9 @@ export default function BuatPOProduksi() {
     if (!val) return;
     setWarnaBreakdown(prev => {
       if (prev.some(item => item.warna.toLowerCase() === val.toLowerCase())) return prev;
-      const nextList = [...prev, { warna: val, jumlah: 0 }];
-      return autoDistributeColors(nextList, totalPcs);
+      return autoDistributeColors([...prev, { warna: val, jumlah: 0 }], totalPcs);
     });
     setCustomWarnaInput("");
-  };
-
-  const updateColorQty = (index: number, val: number) => {
-    setWarnaBreakdown(prev => {
-      const next = [...prev];
-      next[index] = { ...next[index], jumlah: Math.max(0, val) };
-      return next;
-    });
   };
 
   const removeColor = (index: number) => {
@@ -836,7 +957,7 @@ export default function BuatPOProduksi() {
             onClick={() => {
               setResult(null);
               setProcessRequest(null);
-              setForm({ pemotonganId: "", vendorId: "", warna: "", catatan: "", target_selesai: "" });
+              setForm({ pemotonganId: "", vendorId: "", supir_id: "", warna: "", catatan: "", target_selesai: "" });
               setSizeBreakdown([]);
               setWarnaBreakdown([]);
               setCustomWarnaInput("");
@@ -1767,9 +1888,10 @@ export default function BuatPOProduksi() {
                                         setForm({
                                           pemotonganId: bestPemo ? String(bestPemo.id) : "",
                                           vendorId: String(r.vendor_id),
+                                          supir_id: bestPemo?.supir_id ? String(bestPemo.supir_id) : "",
                                           warna: bestPemo?.target_warna || "",
                                           catatan: `Pemenuhan request #${r.id} (${r.total_request} pcs) dari ${r.vendor_nama}`,
-                                          target_selesai: ""
+                                          target_selesai: bestPemo?.target_selesai || ""
                                         });
                                         if (bestPemo) {
                                           setSizeBreakdown(distributeEvenly(bestPemo, targetQty));
@@ -2017,48 +2139,94 @@ export default function BuatPOProduksi() {
                     {/* Daftar Warna Terpilih & Alokasi Pcs per Warna */}
                     {warnaBreakdown.length > 0 ? (
                       <div style={{ background: "white", border: "1px solid #E2E8F0", borderRadius: 8, padding: "8px 10px" }}>
-                        <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", marginBottom: 6, textTransform: "uppercase" }}>
-                          Rincian Jumlah Pcs per Warna:
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                          <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>
+                            Rincian Jumlah Pcs per Warna:
+                          </div>
+                          {warnaBreakdown.length > 1 && totalPcs > 0 && (
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPinnedColors({});
+                                  setWarnaBreakdown(prev => autoDistributeColors(prev, totalPcs, "prioritas"));
+                                }}
+                                style={{ fontSize: 10, fontWeight: 800, padding: "2px 7px", borderRadius: 5, background: "#EFF6FF", color: "#1D4ED8", border: "1px solid #BFDBFE", cursor: "pointer" }}
+                              >
+                                🔥 Prioritas #1 ({warnaBreakdown.length === 2 ? "60/40" : "50%"})
+                              </button>
+                              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 700, color: "#047857", cursor: "pointer" }}>
+                                <input
+                                  type="checkbox"
+                                  checked={autoRebalanceColors}
+                                  onChange={e => setAutoRebalanceColors(e.target.checked)}
+                                />
+                                ⚖️ Auto-Seimbangkan
+                              </label>
+                            </div>
+                          )}
                         </div>
                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          {warnaBreakdown.map((wb, idx) => (
-                            <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "4px 8px", background: "#F8FAFC", borderRadius: 6, border: "1px solid #F1F5F9" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ fontSize: 12, fontWeight: 800, color: "#1E293B" }}>
-                                  {idx + 1}. {wb.warna}
-                                </span>
+                          {warnaBreakdown.map((wb, idx) => {
+                            const cKey = wb.warna.toLowerCase();
+                            const isPinned = !!pinnedColors[cKey];
+                            const cIkat = perBundle > 0 ? Math.floor((Number(wb.jumlah) || 0) / perBundle) : 0;
+                            const cSisa = perBundle > 0 ? (Number(wb.jumlah) || 0) % perBundle : 0;
+                            const cPct = totalPcs > 0 ? Math.round(((Number(wb.jumlah) || 0) / totalPcs) * 100) : 0;
+                            return (
+                              <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "4px 8px", background: isPinned ? "#EFF6FF" : "#F8FAFC", borderRadius: 6, border: isPinned ? "1.5px solid #2563EB" : "1px solid #F1F5F9" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span style={{ fontSize: 12, fontWeight: 800, color: "#1E293B" }}>
+                                    {idx + 1}. {wb.warna}
+                                  </span>
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                  {Number(wb.jumlah) > 0 && (
+                                    <span style={{ fontSize: 10, fontWeight: 700, color: "#475569", background: "#FFFFFF", border: "1px solid #E2E8F0", padding: "2px 6px", borderRadius: 5, whiteSpace: "nowrap" }}>
+                                      {cIkat} ikt{cSisa > 0 ? `+${cSisa}` : ""} · {cPct}%
+                                    </span>
+                                  )}
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={wb.jumlah === 0 ? "" : wb.jumlah}
+                                    placeholder="0"
+                                    onChange={e => updateColorQty(idx, Number(e.target.value) || 0)}
+                                    style={{
+                                      width: 72,
+                                      padding: "4px 7px",
+                                      borderRadius: 6,
+                                      border: isPinned ? "1.5px solid #2563EB" : "1.5px solid #CBD5E1",
+                                      fontSize: 12,
+                                      fontWeight: 800,
+                                      textAlign: "right",
+                                      background: "white",
+                                      outline: "none"
+                                    }}
+                                  />
+                                  <span style={{ fontSize: 11, color: "#64748B", fontWeight: 700 }}>pcs</span>
+                                  {autoRebalanceColors && warnaBreakdown.length > 1 && (
+                                    <button
+                                      type="button"
+                                      title={isPinned ? "Buka kunci warna ini" : "Kunci jumlah warna ini agar tidak bergeser saat warna lain diubah"}
+                                      onClick={() => setPinnedColors(prev => ({ ...prev, [cKey]: !prev[cKey] }))}
+                                      style={{ border: "none", background: isPinned ? "#DBEAFE" : "transparent", borderRadius: 5, padding: "2px 4px", cursor: "pointer", fontSize: 11 }}
+                                    >
+                                      {isPinned ? "🔒" : "🔓"}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => removeColor(idx)}
+                                    title="Hapus warna"
+                                    style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", padding: "2px 4px", fontSize: 13, fontWeight: 800 }}
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
                               </div>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  value={wb.jumlah === 0 ? "" : wb.jumlah}
-                                  placeholder="0"
-                                  onChange={e => updateColorQty(idx, Number(e.target.value) || 0)}
-                                  style={{
-                                    width: 75,
-                                    padding: "4px 8px",
-                                    borderRadius: 6,
-                                    border: "1.5px solid #CBD5E1",
-                                    fontSize: 12,
-                                    fontWeight: 800,
-                                    textAlign: "right",
-                                    background: "white",
-                                    outline: "none"
-                                  }}
-                                />
-                                <span style={{ fontSize: 11, color: "#64748B", fontWeight: 700 }}>pcs</span>
-                                <button
-                                  type="button"
-                                  onClick={() => removeColor(idx)}
-                                  title="Hapus warna"
-                                  style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", padding: "2px 4px", fontSize: 13, fontWeight: 800 }}
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     ) : (
@@ -2068,8 +2236,8 @@ export default function BuatPOProduksi() {
                     )}
                   </div>
 
-                  {/* Target & Catatan 2-Col */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  {/* Target, Supir & Instruksi */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
                     <div>
                       <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
                         Target Selesai Jahit
@@ -2082,17 +2250,39 @@ export default function BuatPOProduksi() {
                       />
                     </div>
                     <div>
-                      <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
-                        Instruksi Jahitan (Opsional)
+                      <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <Truck size={13} color="#059669" /> Supir Pengantar (TTD)
+                        </span>
+                        <Link href="/atur-vendor" style={{ fontSize: 10, color: "#059669", fontWeight: 700, textDecoration: "none" }}>
+                          + Kelola
+                        </Link>
                       </label>
-                      <input
-                        type="text"
-                        placeholder="Misal: Jahit benang emas jeans..."
+                      <select
                         style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1.5px solid #CBD5E1", fontSize: 12, color: "#0F172A", background: "#F8FAFC", outline: "none" }}
-                        value={form.catatan}
-                        onChange={e => setForm({ ...form, catatan: e.target.value })}
-                      />
+                        value={form.supir_id}
+                        onChange={e => setForm({ ...form, supir_id: e.target.value })}
+                      >
+                        <option value="">-- Pilih Supir Internal (Opsional) --</option>
+                        {supirList.filter((s: any) => s.aktif !== false).map((s: any) => (
+                          <option key={s.id} value={s.id}>
+                            {s.nama}{s.kendaraan ? ` (${s.kendaraan})` : ""}
+                          </option>
+                        ))}
+                      </select>
                     </div>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
+                      Instruksi Jahitan (Opsional — otomatis ditarik dari SPK Potong)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Misal: Jahit benang emas jeans..."
+                      style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1.5px solid #CBD5E1", fontSize: 12, color: "#0F172A", background: "#F8FAFC", outline: "none" }}
+                      value={form.catatan}
+                      onChange={e => setForm({ ...form, catatan: e.target.value })}
+                    />
                   </div>
                 </div>
 
@@ -2121,31 +2311,81 @@ export default function BuatPOProduksi() {
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      {selectedPemotongan && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const allSisa = selectedPemotongan.sizeBreakdown.map((s:any) => ({ size: s.size, jumlah: s.sisa, maxSisa: s.sisa }));
-                              setSizeBreakdown(allSisa);
-                              toast.success("Diisi penuh sesuai sisa stok");
-                            }}
-                            style={{ background: "#EFF6FF", color: "#2563EB", border: "1px solid #BFDBFE", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
-                          >
-                            Penuh
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSizeBreakdown(selectedPemotongan.sizeBreakdown.map((s:any) => ({ size: s.size, jumlah: 0, maxSisa: s.sisa })));
-                            }}
-                            style={{ background: "#F1F5F9", color: "#64748B", border: "1px solid #E2E8F0", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
-                          >
-                            Reset 0
-                          </button>
-                        </>
-                      )}
+                    <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                      {selectedPemotongan && (() => {
+                        const totalAvail = (selectedPemotongan.sizeBreakdown || []).reduce((s: number, x: any) => s + (Number(x.sisa) || 0), 0);
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyProportionalSizeAllocation(totalAvail);
+                                toast.success("Diisi penuh sesuai sisa stok");
+                              }}
+                              style={{ background: "#EFF6FF", color: "#2563EB", border: "1px solid #BFDBFE", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                            >
+                              Penuh
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyProportionalSizeAllocation(Math.round(totalAvail * 0.5));
+                                toast.success("Diambil 50% secara proporsional");
+                              }}
+                              style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                            >
+                              50%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyProportionalSizeAllocation(Math.round(totalAvail * 0.25));
+                                toast.success("Diambil 25% secara proporsional");
+                              }}
+                              style={{ background: "#F5F3FF", color: "#6D28D9", border: "1px solid #DDD6FE", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                            >
+                              25%
+                            </button>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 4px" }}>
+                              <input
+                                type="number"
+                                min="1"
+                                max={totalAvail}
+                                placeholder="Target pcs"
+                                value={quickTargetPcs}
+                                onChange={e => setQuickTargetPcs(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    const n = Number(quickTargetPcs) || 0;
+                                    if (n > 0) applyProportionalSizeAllocation(n);
+                                  }
+                                }}
+                                style={{ width: 68, border: "none", background: "transparent", fontSize: 11, fontWeight: 700, outline: "none", textAlign: "center" }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const n = Number(quickTargetPcs) || 0;
+                                  if (n <= 0) return toast.error("Masukkan target pcs terlebih dahulu");
+                                  applyProportionalSizeAllocation(n);
+                                  toast.success(`Dibagi proporsional ${Math.min(n, totalAvail)} pcs!`);
+                                }}
+                                style={{ background: "#0F172A", color: "white", border: "none", borderRadius: 4, padding: "2px 6px", fontSize: 10, fontWeight: 700, cursor: "pointer" }}
+                              >
+                                Bagi
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => applyProportionalSizeAllocation(0)}
+                              style={{ background: "#F1F5F9", color: "#64748B", border: "1px solid #E2E8F0", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                            >
+                              Reset 0
+                            </button>
+                          </>
+                        );
+                      })()}
                       <span style={{
                         background: totalPcs > 0 ? "#10B981" : "#F1F5F9",
                         color: totalPcs > 0 ? "white" : "#64748B",
@@ -2209,12 +2449,15 @@ export default function BuatPOProduksi() {
                             onChange={e => {
                               const val = parseInt(e.target.value) || 0;
                               if (val > item.maxSisa) return toast.error(`Maksimal sisa stok untuk size ${item.size} adalah ${item.maxSisa}`);
-                              const newB = [...sizeBreakdown];
-                              newB[idx].jumlah = val;
-                              setSizeBreakdown(newB);
+                              updateSingleSizeQty(idx, val);
                             }}
                             placeholder="0"
                           />
+                          {item.jumlah > 0 && (
+                            <span style={{ fontSize: 10, fontWeight: 700, color: "#1D4ED8" }}>
+                              {Math.floor(item.jumlah / perBundle)} ikt{item.jumlah % perBundle > 0 ? `+${item.jumlah % perBundle}` : ""}
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -2374,22 +2617,34 @@ export default function BuatPOProduksi() {
                                         🚨 {w.overdueCount} telat (+{w.maxOverdueDays} hr)
                                       </span>
                                     )}
-                                    {w.hargaPerPcs > 0 && (
-                                      <span style={{ fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 4, background: "#F8FAFC", color: "#475569", border: "1px solid #E2E8F0" }}>
-                                        Rp {w.hargaPerPcs.toLocaleString("id-ID")}/pcs
-                                      </span>
-                                    )}
+                                    {(() => {
+                                      const vRaw = allVendors.find(v => v.id === w.vendorId);
+                                      const tarif = getVendorTarifForModel(vRaw, selectedPemotongan?.model);
+                                      if (tarif <= 0) return null;
+                                      return (
+                                        <>
+                                          <span style={{ fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 4, background: "#F8FAFC", color: "#475569", border: "1px solid #E2E8F0" }}>
+                                            Rp {tarif.toLocaleString("id-ID")}/pcs
+                                          </span>
+                                          {totalPcs > 0 && (
+                                            <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 6px", borderRadius: 4, background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
+                                              Est. Upah: Rp {(tarif * totalPcs).toLocaleString("id-ID")}
+                                            </span>
+                                          )}
+                                        </>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
 
                                 {/* Skor Kelayakan */}
-                                <div style={{ textAlign: "center", flexShrink: 0 }}>
+                                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", flexShrink: 0, minWidth: 82 }}>
                                   <div style={{ width: 42, height: 42, borderRadius: "50%", background: `conic-gradient(${c.dot} ${w.score * 3.6}deg, #E2E8F0 0deg)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
                                     <div style={{ width: 34, height: 34, borderRadius: "50%", background: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, fontWeight: 900, color: c.fg }}>
                                       {w.score}
                                     </div>
                                   </div>
-                                  <div style={{ fontSize: 8.5, fontWeight: 700, color: c.fg, marginTop: 2, maxWidth: 65, lineHeight: 1.1 }}>
+                                  <div style={{ fontSize: 9, fontWeight: 700, color: c.fg, marginTop: 3, lineHeight: 1.15, whiteSpace: "nowrap" }}>
                                     {w.recommendation}
                                   </div>
                                 </div>
@@ -2517,7 +2772,7 @@ export default function BuatPOProduksi() {
                 <button
                   type="button"
                   onClick={() => {
-                    setForm({ pemotonganId: "", vendorId: "", warna: "", catatan: "", target_selesai: "" });
+                    setForm({ pemotonganId: "", vendorId: "", supir_id: "", warna: "", catatan: "", target_selesai: "" });
                     setSizeBreakdown([]);
                     setWarnaBreakdown([]);
                     setCustomWarnaInput("");
@@ -2549,7 +2804,17 @@ export default function BuatPOProduksi() {
               </div>
 
               {/* Right: Submit Button & Total Badge */}
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                {estUpahCmt > 0 && (
+                  <div style={{ textAlign: "right", paddingRight: 8, borderRight: "1px solid #E2E8F0" }}>
+                    <div style={{ fontSize: 10, color: "#64748B", fontWeight: 700 }}>
+                      Est. Upah CMT (@Rp {activeTarifPerPcs.toLocaleString("id-ID")})
+                    </div>
+                    <div style={{ fontSize: 14, fontWeight: 900, color: "#047857", lineHeight: 1.1 }}>
+                      Rp {estUpahCmt.toLocaleString("id-ID")}
+                    </div>
+                  </div>
+                )}
                 <div style={{ textAlign: "right", paddingRight: 4 }}>
                   <div style={{ fontSize: 10.5, color: "#64748B", fontWeight: 700 }}>Total Alokasi SPK</div>
                   <div style={{ fontSize: 16, fontWeight: 900, color: totalPcs > 0 ? "#10B981" : "#94A3B8", lineHeight: 1 }}>

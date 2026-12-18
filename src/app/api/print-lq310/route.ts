@@ -1,0 +1,663 @@
+export const dynamic = "force-dynamic";
+import { NextRequest, NextResponse } from "next/server";
+import { execFile, execSync } from "child_process";
+import fs from "fs";
+import path from "path";
+import os from "os";
+
+const ESC = "\x1B";
+const FF = "\x0C";
+const CRLF = "\r\n";
+
+// Konversi milimeter ke perintah feed Epson LQ-310 (ESC J = maju n/180", ESC j = mundur n/180")
+function buildFeedMmCmd(mm: number, reverse = false): string {
+  const safeMm = Math.max(0, Math.min(60, Number(mm) || 0));
+  if (safeMm <= 0) return "";
+  let units = Math.round((safeMm * 180) / 25.4);
+  const cmdChar = reverse ? "j" : "J";
+  let out = "";
+  while (units > 0) {
+    const chunk = Math.min(255, units);
+    out += `${ESC}${cmdChar}${String.fromCharCode(chunk)}`;
+    units -= chunk;
+  }
+  return out;
+}
+
+// Lebar cetak Epson LQ-310 pada kertas Continuous Form 9.5" (area cetak 8.0")
+// Mode Pica 10 CPI (ESC P) = 80 karakter per baris -> HURUF BESAR, TEBAL, & SANGAT JELAS (ramah mata / orang tua)
+const LINE_WIDTH = 80;
+
+function cleanAscii(text: unknown): string {
+  return String(text ?? "")
+    .replace(/[✓✔]/g, "v")
+    .replace(/[•·]/g, "-")
+    .replace(/[–—]/g, "-")
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\x20-\x7E]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function padR(str: string, width: number): string {
+  const s = cleanAscii(str);
+  if (s.length >= width) return s.slice(0, width);
+  return s + " ".repeat(width - s.length);
+}
+
+function padL(str: string, width: number): string {
+  const s = cleanAscii(str);
+  if (s.length >= width) return s.slice(0, width);
+  return " ".repeat(width - s.length) + s;
+}
+
+function centerText(str: string, width: number): string {
+  const s = cleanAscii(str);
+  if (s.length >= width) return s.slice(0, width);
+  const left = Math.floor((width - s.length) / 2);
+  return " ".repeat(left) + s + " ".repeat(width - s.length - left);
+}
+
+function wrapText(str: string, maxWidth: number): string[] {
+  const cleaned = cleanAscii(str);
+  if (!cleaned) return ["-"];
+  const words = cleaned.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const w of words) {
+    if (!current) {
+      if (w.length <= maxWidth) {
+        current = w;
+      } else {
+        for (let i = 0; i < w.length; i += maxWidth) {
+          lines.push(w.slice(i, i + maxWidth));
+        }
+      }
+    } else if (current.length + 1 + w.length <= maxWidth) {
+      current += " " + w;
+    } else {
+      lines.push(current);
+      if (w.length <= maxWidth) {
+        current = w;
+      } else {
+        for (let i = 0; i < w.length; i += maxWidth) {
+          lines.push(w.slice(i, i + maxWidth));
+        }
+        current = "";
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : ["-"];
+}
+
+function listCupsPrinters(): { printers: string[]; detectedLq310: string | null } {
+  const printers: string[] = [];
+  let detectedLq310: string | null = null;
+  try {
+    const output = execSync("lpstat -p", { encoding: "utf8" });
+    for (const line of output.split("\n")) {
+      const m = line.match(/^printer\s+([^\s]+)/i);
+      if (m && m[1]) {
+        printers.push(m[1]);
+        if (!detectedLq310 && /epson|lq[\-_ ]?310|lq[\-_ ]?2190|lx[\-_ ]?310|dot[\-_ ]?matrix/i.test(m[1])) {
+          detectedLq310 = m[1];
+        }
+      }
+    }
+  } catch {}
+  return { printers, detectedLq310 };
+}
+
+function buildEscpPoPotongan(payload: {
+  pemotongan: any;
+  tukang: any;
+  pengaturan: any;
+  paperSize: "half" | "full";
+  ply: "ncr" | "1" | "2" | "3";
+  tearOffMm?: number;
+  pullBackBeforePrint?: boolean;
+  plainPreview?: boolean;
+}): string {
+  const { pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm = 0, pullBackBeforePrint = false, plainPreview } = payload;
+  const W = LINE_WIDTH;
+  const BOLD_ON = plainPreview ? "" : `${ESC}E`;
+  const BOLD_OFF = plainPreview ? "" : `${ESC}F`;
+  const UL_ON = plainPreview ? "" : `${ESC}-1`;
+  const UL_OFF = plainPreview ? "" : `${ESC}-0`;
+
+  const lines: string[] = [];
+  const hrDouble = "=".repeat(W);
+  const hrSingle = "-".repeat(W);
+
+  const noDokumen = `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
+  const durasiHari =
+    pemotongan.tanggal && pemotongan.target_selesai
+      ? Math.max(
+          1,
+          Math.ceil(
+            (new Date(pemotongan.target_selesai).getTime() - new Date(pemotongan.tanggal).getTime()) /
+              (1000 * 60 * 60 * 24)
+          )
+        )
+      : null;
+
+  const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
+
+  // HEADER RINGKAS & BESAR (80 kolom — 10 CPI Pica, huruf 20% lebih besar & spasi lega!)
+  const titleRight = "SPK POTONG & SURAT JALAN";
+  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
+  const metaTop = `NO: ${noDokumen}  |  Tgl: ${pemotongan.tanggal || "-"}  |  Target: ${pemotongan.target_selesai || "-"}${durasiHari ? ` (${durasiHari} Hr)` : ""}`;
+  lines.push(`${BOLD_ON}${padR(metaTop, W)}${BOLD_OFF}`);
+  lines.push(hrDouble);
+
+  // INFO UTAMA (2 KOLOM LEGA: Kiri 42, Kanan 38 — huruf besar & mudah dibaca)
+  const colL = 42;
+  const colR = W - colL; // 38
+  lines.push(
+    `${BOLD_ON}${padR("Potong", 7)}: ${padR(`${cleanAscii(tukang?.nama || "-").toUpperCase()} [${cleanAscii(tukang?.kode || "-")}]`, colL - 9)}${padR("Kain", 8)}: ${padR(cleanAscii(pemotongan.nama_barang || "-"), colR - 10)}${BOLD_OFF}`
+  );
+  lines.push(
+    `${padR("Model", 7)}: ${padR(cleanAscii(pemotongan.model || "-"), colL - 9)}${padR("Panjang", 8)}: ${padR(`${Number(pemotongan.meter_kain || 0).toFixed(2)} M (${(pemotongan.selectedRolls || []).length} Roll)`, colR - 10)}`
+  );
+  const warnaStr = cleanAscii(pemotongan.target_warna || pemotongan.warna || "-");
+  const warnaWrapped = wrapText(`${warnaStr} (${pemotongan.pemakaian_cm || 0} cm/pcs)`, W - 9);
+  warnaWrapped.forEach((wl, idx) => {
+    lines.push(idx === 0 ? `Warna  : ${wl}` : `         ${wl}`);
+  });
+  lines.push(hrSingle);
+
+  // SECTION [A] SPESIFIKASI TEKNIS (RINGKAS & TEGAS)
+  lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+  const pushSpec = (label: string, val: string) => {
+    const wrapped = wrapText(val, W - 11);
+    wrapped.forEach((line, idx) => {
+      lines.push(idx === 0 ? `${padR(label, 9)}: ${line}` : `${" ".repeat(11)}${line}`);
+    });
+  };
+  pushSpec("Jahitan", pemotongan.jenis_jahitan || "Rantai (Chainstitch), Make-up Jeans");
+  pushSpec("Benang", pemotongan.tipe_benang || "Benang Astra Jeans 20/2");
+  pushSpec("Resleting", pemotongan.tipe_resleting || "Resleting YKK Metal Brass No. 5");
+  if (pemotongan.catatan_jahitan) {
+    pushSpec("Catatan", pemotongan.catatan_jahitan);
+  }
+  lines.push(hrSingle);
+
+  // SECTION [B] RINCIAN TARGET POTONGAN (SIZE HURUF KAPITAL & TEBAL AGAR TIDAK SALAH BACA)
+  const totalBadge = `TOTAL: ${pemotongan.total_pcs || 0} PCS`;
+  lines.push(`${BOLD_ON}${padR("[B] TARGET POTONGAN (SIZE)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+  // Lebar 80: NO(2) + 3 + UKURAN(9) + 3 + TARGET(10) + 3 + RINCIAN IKAT(40) + 3 + QC(7) = 80
+  lines.push(
+    `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("TARGET", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("QC", 7)}${BOLD_OFF}`
+  );
+  lines.push(hrSingle);
+
+  const sizes = Array.isArray(pemotongan.sizeBreakdown) ? pemotongan.sizeBreakdown : [];
+  const perBundle = Number(pemotongan.isi_per_bundle) || 20;
+  sizes.forEach((s: any, idx: number) => {
+    const qty = Number(s.jumlah) || 0;
+    const fullBundles = Math.floor(qty / perBundle);
+    const remainder = qty % perBundle;
+    let bundleText = "-";
+    if (qty > 0) {
+      if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+      else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
+      else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
+    }
+    const sizeUpper = cleanAscii(s.size).toUpperCase();
+    lines.push(
+      `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+    );
+  });
+  lines.push(hrSingle);
+  lines.push(
+    `${BOLD_ON}${padR(`TOTAL POTONGAN : ${pemotongan.total_pcs || 0} PCS`, 34)}  (Siap transfer ke Jahit / CMT)${BOLD_OFF}`
+  );
+  lines.push(hrSingle);
+
+  // SECTION [C] BAHAN PENDUKUNG & AKSESORIS KELUAR (RINGKAS & JELAS)
+  lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS KELUAR${BOLD_OFF}`);
+  const items = Array.isArray(pemotongan.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+  if (items.length > 0) {
+    items.forEach((it: any, idx: number) => {
+      const qtyStr = `${it.qty ?? 0} ${cleanAscii(it.satuan || "Pcs")}`;
+      lines.push(
+        ` ${idx + 1}. ${padR(it.nama_item || "-", 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  [ ] Sesuai`
+      );
+    });
+  } else {
+    lines.push(" - Tidak ada item pendukung tambahan.");
+  }
+  lines.push(hrSingle);
+
+  // TANDA TANGAN 4 PIHAK (GUDANG, SUPIR, TUKANG JAHIT, ADMIN — 4 x 20 = 80 KOLOM PAS!)
+  const colW = 20;
+  const supirLabel = pemotongan.supir_nama
+    ? `( ${cleanAscii(pemotongan.supir_nama).toUpperCase().slice(0, 14)} )`
+    : "( .............. )";
+  lines.push(
+    `${BOLD_ON}${centerText("DISERAHKAN", colW)}${centerText("SUPIR / PENGANTAR", colW)}${centerText("TUKANG JAHIT", colW)}${centerText("DIKETAHUI", colW)}${BOLD_OFF}`
+  );
+  lines.push("");
+  lines.push("");
+  if (paperSize === "full") lines.push("");
+  lines.push(
+    `${centerText("( .............. )", colW)}${BOLD_ON}${centerText(supirLabel, colW)}${BOLD_OFF}${centerText("( .............. )", colW)}${centerText("( .............. )", colW)}`
+  );
+
+  // FOOTER & LEGEND 3-PLY NCR (1 BARIS RAPI)
+  const c1 = ply === "1" ? "v" : " ";
+  const c2 = ply === "2" ? "v" : " ";
+  const c3 = ply === "3" ? "v" : " ";
+  const dateShort = new Date().toLocaleDateString("id-ID");
+  const plyLegend = `3-Ply:(${c1})Putih:Kantor (${c2})Merah:Jahit/CMT (${c3})Kuning:Gudang`;
+  lines.push(`${padR(plyLegend, W - dateShort.length - 1)} ${dateShort}`);
+
+  if (plainPreview) {
+    return lines.join("\n");
+  }
+
+  // ESC/P2 RAW COMMANDS KHUSUS EPSON LQ-310 (24-PIN DOT MATRIX — RAMAH MATA / ORANG TUA)
+  // ESC @     : Reset printer
+  // ESC O     : Matikan skip-over-perforation agar tidak melompat ke halaman 2
+  // ESC x 1   : Letter Quality (LQ) -> hasil cetak hitam pekat, halus, & sangat jelas dibaca
+  // ESC P     : 10 CPI (Pica, 80 kolom) -> huruf 20% lebih besar dan lebar daripada 12 CPI
+  // ESC 3 n   : Line spacing lega (hingga 29/180" ≈ 6.2 LPI) agar baris tidak saling menempel
+  // ESC C m   : Kunci panjang halaman tepat 5.5" (990/180") atau 11" (1980/180") pas di garis potong
+  const targetUnits180 = paperSize === "half" ? 990 : 1980;
+  const safeContentUnits = paperSize === "half" ? 915 : 1840;
+  const totalLines = lines.length;
+  const maxStep = paperSize === "half" ? 29 : 30; // ~6.2 LPI (sangat lega & nyaman dibaca!)
+  const minStep = 20;
+  const step180 = Math.max(minStep, Math.min(maxStep, Math.floor(safeContentUnits / Math.max(1, totalLines))));
+  const pageLengthLines = Math.max(totalLines + 1, Math.min(127, Math.round(targetUnits180 / step180)));
+
+  const lineSpacingCmd = `${ESC}3${String.fromCharCode(step180)}`;
+  const pageLengthCmd = `${ESC}C${String.fromCharCode(pageLengthLines)}`;
+
+  const pullBackCmd = pullBackBeforePrint && tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, true) : "";
+  const tearOffCmd = tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, false) : "";
+  const initSeq = `${ESC}@${pullBackCmd}${ESC}O${ESC}x\x01${ESC}P${lineSpacingCmd}${pageLengthCmd}`;
+  return initSeq + lines.join(CRLF) + FF + tearOffCmd;
+}
+
+function buildEscpSpkJahit(payload: {
+  po: any;
+  vendor: any;
+  pemotongan: any;
+  pengaturan: any;
+  supirNama?: string;
+  paperSize: "half" | "full";
+  ply: "ncr" | "1" | "2" | "3";
+  tearOffMm?: number;
+  pullBackBeforePrint?: boolean;
+  plainPreview?: boolean;
+}): string {
+  const { po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm = 0, pullBackBeforePrint = false, plainPreview } = payload;
+  const W = LINE_WIDTH; // 80 kolom (10 CPI Pica — besar, tebal, ramah mata)
+  const BOLD_ON = plainPreview ? "" : `${ESC}E`;
+  const BOLD_OFF = plainPreview ? "" : `${ESC}F`;
+
+  const lines: string[] = [];
+  const hrDouble = "=".repeat(W);
+  const hrSingle = "-".repeat(W);
+
+  const totalPcs = (po.sizeBreakdown || []).reduce((sum: number, b: any) => sum + (Number(b.jumlah) || 0), 0);
+  const tglTerbit = po.tanggalTerbit ? new Date(po.tanggalTerbit).toLocaleDateString("id-ID") : "-";
+  const targetRaw = po.target_selesai || pemotongan?.target_selesai || null;
+  const targetStr = targetRaw ? new Date(targetRaw).toLocaleDateString("id-ID") : "-";
+  const durasiHari =
+    po.tanggalTerbit && targetRaw
+      ? Math.max(1, Math.ceil((new Date(targetRaw).getTime() - new Date(po.tanggalTerbit).getTime()) / (1000 * 60 * 60 * 24)))
+      : null;
+
+  const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
+  const titleRight = "SPK JAHIT & PURCHASE ORDER (PO)";
+  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
+  const metaTop = `NO PO: ${cleanAscii(po.noPo || "-")}  |  Tgl: ${tglTerbit}  |  Target: ${targetStr}${durasiHari ? ` (${durasiHari} Hr)` : ""}`;
+  lines.push(`${BOLD_ON}${padR(metaTop, W)}${BOLD_OFF}`);
+  lines.push(hrDouble);
+
+  // INFO UTAMA 2 KOLOM (42 + 38 = 80)
+  const colL = 42;
+  const colR = W - colL;
+  const vendorLabel = `${cleanAscii(vendor?.nama || "-")}${vendor?.kodeVendor ? ` [${cleanAscii(vendor.kodeVendor)}]` : ""}`;
+  const asalLot = pemotongan
+    ? `PO-POT-${String(pemotongan.id).padStart(4, "0")} (${cleanAscii(pemotongan.nama_barang || "Kain")})`
+    : "Pemotongan Kain";
+
+  lines.push(
+    `${BOLD_ON}${padR("Vendor", 7)}: ${padR(vendorLabel, colL - 9)}${padR("Order", 7)}: ${padR(`${totalPcs} PCS`, colR - 9)}${BOLD_OFF}`
+  );
+  lines.push(
+    `${padR("Model", 7)}: ${padR(`${cleanAscii(po.model || "-")}${po.warna ? ` (${cleanAscii(po.warna)})` : ""}`, colL - 9)}${padR("Telp", 7)}: ${padR(cleanAscii(vendor?.telepon || vendor?.kontak || "-"), colR - 9)}`
+  );
+  lines.push(`${padR("Lot", 7)}: ${padR(asalLot, W - 9)}`);
+  lines.push(hrSingle);
+
+  // [A] SPESIFIKASI TEKNIS
+  lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+  const pushSpec = (label: string, val: string) => {
+    const wrapped = wrapText(val, W - 11);
+    wrapped.forEach((line, idx) => {
+      lines.push(idx === 0 ? `${padR(label, 9)}: ${line}` : `${" ".repeat(11)}${line}`);
+    });
+  };
+  pushSpec("Jahitan", po.jenis_jahitan || pemotongan?.jenis_jahitan || "Rantai (Chainstitch), Obras 5 Benang, Make-up Jeans");
+  pushSpec("Benang", po.tipe_benang || pemotongan?.tipe_benang || "Benang Astra Jeans 20/2");
+  pushSpec("Resleting", po.tipe_resleting || pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5");
+  if (po.catatan || pemotongan?.catatan_jahitan) {
+    pushSpec("Catatan", po.catatan || pemotongan?.catatan_jahitan);
+  }
+  lines.push(hrSingle);
+
+  // [B] RINCIAN POTONGAN & TARGET JAHIT
+  const totalBadge = `TOTAL: ${totalPcs} PCS`;
+  lines.push(`${BOLD_ON}${padR("[B] TARGET JAHIT (SIZE BREAKDOWN)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+  lines.push(
+    `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("JUMLAH", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("CHECK", 7)}${BOLD_OFF}`
+  );
+  lines.push(hrSingle);
+
+  const perBundle = Number(pemotongan?.isi_per_bundle) || 20;
+  (po.sizeBreakdown || []).forEach((s: any, idx: number) => {
+    const qty = Number(s.jumlah) || 0;
+    const fullBundles = Math.floor(qty / perBundle);
+    const remainder = qty % perBundle;
+    let bundleText = "-";
+    if (qty > 0) {
+      if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+      else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
+      else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
+    }
+    const sizeUpper = cleanAscii(s.size).toUpperCase();
+    lines.push(
+      `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+    );
+  });
+  lines.push(hrSingle);
+  lines.push(
+    `${BOLD_ON}${padR(`TOTAL KESELURUHAN : ${totalPcs} PCS`, 34)}  (Siap rakit / jahit Vendor CMT)${BOLD_OFF}`
+  );
+  lines.push(hrSingle);
+
+  // [C] BAHAN PENDUKUNG & AKSESORIS
+  lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS KELUAR${BOLD_OFF}`);
+  const items = Array.isArray(pemotongan?.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+  if (items.length > 0) {
+    items.forEach((it: any, idx: number) => {
+      const qtyStr = `${it.qty ?? 0} ${cleanAscii(it.satuan || "Pcs")}`;
+      lines.push(
+        ` ${idx + 1}. ${padR(it.nama_item || "-", 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  [ ] Sesuai`
+      );
+    });
+  } else {
+    lines.push(" - Sesuai stok gudang / mandiri vendor.");
+  }
+  lines.push(hrSingle);
+
+  // TANDA TANGAN 4 PIHAK (GUDANG, SUPIR PENGANTAR, CMT JAHIT, ADMIN — 4 x 20 = 80 KOLOM PAS!)
+  const colW = 20;
+  const resolvedSupir = cleanAscii(supirNama || po.supir_nama || pemotongan?.supir_nama || "");
+  const supirLabel = resolvedSupir ? `( ${resolvedSupir.toUpperCase().slice(0, 14)} )` : "( .............. )";
+  const cmtLabel = vendor?.nama ? `( ${cleanAscii(vendor.nama).toUpperCase().slice(0, 14)} )` : "( .............. )";
+
+  lines.push(
+    `${BOLD_ON}${centerText("DISERAHKAN", colW)}${centerText("SUPIR / PENGANTAR", colW)}${centerText("DITERIMA / CMT", colW)}${centerText("DIKETAHUI", colW)}${BOLD_OFF}`
+  );
+  lines.push("");
+  lines.push("");
+  if (paperSize === "full") lines.push("");
+  lines.push(
+    `${centerText("( .............. )", colW)}${BOLD_ON}${centerText(supirLabel, colW)}${centerText(cmtLabel, colW)}${BOLD_OFF}${centerText("( .............. )", colW)}`
+  );
+
+  // FOOTER & LEGEND 3-PLY NCR
+  const c1 = ply === "1" ? "v" : " ";
+  const c2 = ply === "2" ? "v" : " ";
+  const c3 = ply === "3" ? "v" : " ";
+  const dateShort = new Date().toLocaleDateString("id-ID");
+  const plyLegend = `3-Ply:(${c1})Putih:Kantor (${c2})Merah:CMT/Jahit (${c3})Kuning:Gudang`;
+  lines.push(`${padR(plyLegend, W - dateShort.length - 1)} ${dateShort}`);
+
+  if (plainPreview) {
+    return lines.join("\n");
+  }
+
+  const targetUnits180 = paperSize === "half" ? 990 : 1980;
+  const safeContentUnits = paperSize === "half" ? 915 : 1840;
+  const totalLines = lines.length;
+  const maxStep = paperSize === "half" ? 29 : 30;
+  const minStep = 20;
+  const step180 = Math.max(minStep, Math.min(maxStep, Math.floor(safeContentUnits / Math.max(1, totalLines))));
+  const pageLengthLines = Math.max(totalLines + 1, Math.min(127, Math.round(targetUnits180 / step180)));
+
+  const lineSpacingCmd = `${ESC}3${String.fromCharCode(step180)}`;
+  const pageLengthCmd = `${ESC}C${String.fromCharCode(pageLengthLines)}`;
+
+  const pullBackCmd = pullBackBeforePrint && tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, true) : "";
+  const tearOffCmd = tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, false) : "";
+  const initSeq = `${ESC}@${pullBackCmd}${ESC}O${ESC}x\x01${ESC}P${lineSpacingCmd}${pageLengthCmd}`;
+  return initSeq + lines.join(CRLF) + FF + tearOffCmd;
+}
+
+function getPrinterQueueStatus(printerName: string | null): {
+  state: "idle" | "printing" | "disabled" | "unknown";
+  pendingJobs: number;
+  statusText: string;
+} {
+  if (!printerName) {
+    return { state: "unknown", pendingJobs: 0, statusText: "Printer belum dipilih" };
+  }
+  let state: "idle" | "printing" | "disabled" | "unknown" = "unknown";
+  let statusText = "Tidak diketahui";
+  let pendingJobs = 0;
+
+  try {
+    const out = execSync(`lpstat -p ${JSON.stringify(printerName)}`, { encoding: "utf8" }).trim();
+    const firstLine = out.split("\n")[0] || out;
+    statusText = firstLine;
+    if (/disabled|dinonaktifkan/i.test(out)) {
+      state = "disabled";
+    } else if (/now printing|sekarang mencetak/i.test(out)) {
+      state = "printing";
+    } else if (/idle/i.test(out)) {
+      state = "idle";
+    }
+  } catch {}
+
+  try {
+    const jobsOut = execSync(`lpstat -o ${JSON.stringify(printerName)}`, { encoding: "utf8" }).trim();
+    if (jobsOut) {
+      pendingJobs = jobsOut.split("\n").filter((l) => l.trim().length > 0).length;
+    }
+  } catch {}
+
+  return { state, pendingJobs, statusText };
+}
+
+function tryEnablePrinter(printerName: string) {
+  try {
+    execSync(`/usr/sbin/cupsenable ${JSON.stringify(printerName)}`, { stdio: "ignore" });
+  } catch {}
+}
+
+export async function GET(req: NextRequest) {
+  const { printers, detectedLq310 } = listCupsPrinters();
+  const requested = req.nextUrl.searchParams.get("printer") || detectedLq310;
+  const printerStatus = getPrinterQueueStatus(requested);
+  return NextResponse.json({
+    ok: true,
+    printers,
+    detectedLq310,
+    printerStatus,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const action = String(body?.action || "print");
+    const { printers, detectedLq310 } = listCupsPrinters();
+    const requestedPrinter = String(body?.options?.printerName || body?.printerName || "").trim();
+    const printerName = requestedPrinter || detectedLq310 || "";
+
+    // AKSI 1: BERSIHKAN ANTREAN NYANGKUT & AKTIFKAN ULANG PRINTER
+    if (action === "reset_queue") {
+      if (!printerName) {
+        return NextResponse.json(
+          { ok: false, error: "Printer Epson LQ-310 belum dipilih atau belum terdeteksi." },
+          { status: 404 }
+        );
+      }
+      try {
+        execSync(`/usr/bin/cancel -a ${JSON.stringify(printerName)}`, { stdio: "ignore" });
+      } catch {}
+      try {
+        execSync(`/usr/sbin/cupsenable ${JSON.stringify(printerName)}`, { stdio: "ignore" });
+      } catch {}
+      try {
+        execSync(
+          `/usr/sbin/lpadmin -p ${JSON.stringify(printerName)} -o printer-error-policy=retry-job -o usb-unidir-default=true -o usb-no-reattach-default=true`,
+          { stdio: "ignore" }
+        );
+      } catch {}
+
+      const printerStatus = getPrinterQueueStatus(printerName);
+      return NextResponse.json({
+        ok: true,
+        printerName,
+        printerStatus,
+        message: `Antrean dibersihkan & printer "${printerName}" diaktifkan kembali!`,
+      });
+    }
+
+    // AKSI 2: TES CETAK 1 BARIS ("TEST LQ-310 OK")
+    if (action === "test_print") {
+      if (!printerName) {
+        return NextResponse.json(
+          { ok: false, code: "NO_LQ310_PRINTER", error: "Printer Epson LQ-310 belum terdeteksi." },
+          { status: 404 }
+        );
+      }
+      tryEnablePrinter(printerName);
+      const tmpTest = path.join(os.tmpdir(), `lq310_test_${Date.now()}.prn`);
+      fs.writeFileSync(tmpTest, Buffer.from(`${ESC}@TEST LQ-310 OK${CRLF}${CRLF}`, "latin1"));
+
+      return new Promise<NextResponse>((resolve) => {
+        execFile("/usr/bin/lp", ["-d", printerName, "-o", "raw", tmpTest], (err, _stdout, stderr) => {
+          try {
+            fs.unlinkSync(tmpTest);
+          } catch {}
+          if (err) {
+            return resolve(
+              NextResponse.json(
+                { ok: false, error: `Gagal tes cetak ke "${printerName}": ${stderr || err.message}` },
+                { status: 500 }
+              )
+            );
+          }
+          const printerStatus = getPrinterQueueStatus(printerName);
+          resolve(
+            NextResponse.json({
+              ok: true,
+              printerName,
+              printerStatus,
+              message: `Tes cetak "TEST LQ-310 OK" berhasil dikirim ke ${printerName}!`,
+            })
+          );
+        });
+      });
+    }
+
+    const docType = body?.docType === "po_jahit" ? "po_jahit" : "po_potongan";
+    const { pemotongan, tukang, pengaturan, po, vendor, supirNama } = body || {};
+    const paperSize: "half" | "full" = body?.options?.paperSize === "full" ? "full" : "half";
+    const ply: "ncr" | "1" | "2" | "3" = ["ncr", "1", "2", "3"].includes(body?.options?.ply)
+      ? body.options.ply
+      : "ncr";
+    const tearOffMm = Math.max(0, Math.min(60, Number(body?.options?.tearOffMm) || 0));
+    const pullBackBeforePrint = body?.options?.pullBackBeforePrint === true;
+    const previewOnly = body?.options?.previewOnly === true;
+
+    if (docType === "po_jahit") {
+      if (!po || !po.id) {
+        return NextResponse.json({ ok: false, error: "Data PO / SPK Jahit tidak valid" }, { status: 400 });
+      }
+    } else if (!pemotongan || !pemotongan.id) {
+      return NextResponse.json({ ok: false, error: "Data PO Potongan tidak valid" }, { status: 400 });
+    }
+
+    if (previewOnly) {
+      const previewText =
+        docType === "po_jahit"
+          ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, plainPreview: true })
+          : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
+      return NextResponse.json({ ok: true, previewText });
+    }
+
+    if (!printerName) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "NO_LQ310_PRINTER",
+          printers,
+          error:
+            "Printer Epson LQ-310 belum terdeteksi di sistem macOS. Colokkan kabel USB LQ-310 dan tambahkan printer di System Settings -> Printers & Scanners (atau sebagai Raw Queue CUPS).",
+        },
+        { status: 404 }
+      );
+    }
+
+    // Auto-enable agar printer tidak pernah tertahan dalam status disabled/paused
+    tryEnablePrinter(printerName);
+
+    const rawData =
+      docType === "po_jahit"
+        ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false })
+        : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
+
+    const docLabel =
+      docType === "po_jahit"
+        ? cleanAscii(po.noPo || `PO-${po.id}`)
+        : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
+    const tmpFile = path.join(os.tmpdir(), `lq310_${docType}_${Date.now()}.prn`);
+    fs.writeFileSync(tmpFile, Buffer.from(rawData, "latin1"));
+
+    return new Promise<NextResponse>((resolve) => {
+      execFile("/usr/bin/lp", ["-d", printerName, "-o", "raw", tmpFile], (err, _stdout, stderr) => {
+        try {
+          fs.unlinkSync(tmpFile);
+        } catch {}
+
+        if (err) {
+          console.error("[print-lq310] error:", err, stderr);
+          return resolve(
+            NextResponse.json(
+              {
+                ok: false,
+                error: `Gagal mencetak ke "${printerName}": ${stderr || err.message}`,
+                printerName,
+              },
+              { status: 500 }
+            )
+          );
+        }
+
+        const printerStatus = getPrinterQueueStatus(printerName);
+        resolve(
+          NextResponse.json({
+            ok: true,
+            printerName,
+            paperSize,
+            printerStatus,
+            message: `Berhasil mengirim ${docLabel} langsung ke ${printerName} (RAW ESC/P)!`,
+          })
+        );
+      });
+    });
+  } catch (error: any) {
+    return NextResponse.json({ ok: false, error: error?.message || "Internal server error" }, { status: 500 });
+  }
+}

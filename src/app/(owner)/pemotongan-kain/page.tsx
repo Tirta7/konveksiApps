@@ -43,6 +43,12 @@ export default function PemotonganKainPage() {
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "most_pcs" | "most_meter">("newest");
   
   const [submitStatus, setSubmitStatus] = useState("Selesai");
+  const [supirList, setSupirList] = useState<any[]>([]);
+  const [roundSmartToBundle, setRoundSmartToBundle] = useState<boolean>(true);
+  const [autoRebalanceSizes, setAutoRebalanceSizes] = useState<boolean>(true);
+  const [pinnedSizes, setPinnedSizes] = useState<Record<number, boolean>>({});
+  const [autoRebalanceColors, setAutoRebalanceColors] = useState<boolean>(true);
+  const [pinnedColors, setPinnedColors] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<{
     id?: number;
     tanggal: string;
@@ -50,6 +56,7 @@ export default function PemotonganKainPage() {
     meter_kain: number;
     pemakaian_cm: string;
     tukang_potong_id: string;
+    supir_id: string;
     model: string;
     target_warna: string;
     target_warna_breakdown?: { warna: string; jumlah: number }[];
@@ -68,6 +75,7 @@ export default function PemotonganKainPage() {
     meter_kain: 0, 
     pemakaian_cm: "", 
     tukang_potong_id: "", 
+    supir_id: "",
     model: "",
     target_warna: "",
     target_warna_breakdown: [],
@@ -84,18 +92,20 @@ export default function PemotonganKainPage() {
 
   const fetchData = async () => {
     try {
-      const [resPemotongan, resTukang, resKain, resKategori, resPendukung] = await Promise.all([
+      const [resPemotongan, resTukang, resKain, resKategori, resPendukung, resSupir] = await Promise.all([
         fetch("/api/pemotongan").then(r => r.json()),
         fetch("/api/tukang-potong").then(r => r.json()),
         fetch("/api/kain").then(r => r.json()),
         fetch("/api/kategori").then(r => r.json()),
-        fetch("/api/item-pendukung").then(r => r.json())
+        fetch("/api/item-pendukung").then(r => r.json()),
+        fetch("/api/supir").then(r => r.json()).catch(() => [])
       ]);
       setData(Array.isArray(resPemotongan) ? resPemotongan : []);
       setTukangPotong(Array.isArray(resTukang) ? resTukang : []);
       setDataKainList(Array.isArray(resKain) ? resKain : []);
       setKategoriList(Array.isArray(resKategori) ? resKategori : []);
       setItemPendukungList(Array.isArray(resPendukung) ? resPendukung : []);
+      setSupirList(Array.isArray(resSupir) ? resSupir : []);
     } catch (e) {
       toast.error("Gagal mengambil data");
     } finally {
@@ -464,6 +474,7 @@ export default function PemotonganKainPage() {
                 meter_kain: 0, 
                 pemakaian_cm: "", 
                 tukang_potong_id: "", 
+                supir_id: "",
                 model: "", 
                 target_warna: "",
                 target_warna_breakdown: [],
@@ -943,6 +954,7 @@ export default function PemotonganKainPage() {
                                 meter_kain: item.meter_kain,
                                 pemakaian_cm: item.pemakaian_cm,
                                 tukang_potong_id: String(item.tukang_potong_id),
+                                supir_id: item.supir_id ? String(item.supir_id) : "",
                                 model: item.model,
                                 target_warna: item.target_warna || item.warna || "",
                                 target_warna_breakdown: item.target_warna_breakdown || [],
@@ -1145,6 +1157,139 @@ export default function PemotonganKainPage() {
         const modalSisaBundlePcs = totalPcs % modalIsiPerBundle;
         const modalSelectedTukang = tukangPotong.find(tp => String(tp.id) === String(form.tukang_potong_id));
 
+        // ── REKOMENDASI CERDAS PEMBAGIAN UKURAN (SMART SIZE ALLOCATOR) ──
+        const SIZE_WEIGHTS: Record<string, number> = {
+          XS: 5, S: 8, M: 24, L: 30, XL: 26, XXL: 12, "2XL": 12, "3XL": 7, "4XL": 4,
+          "27": 5, "28": 8, "29": 12, "30": 18, "31": 18, "32": 18, "33": 12, "34": 8, "35": 6, "36": 6, "38": 5,
+          "2": 10, "4": 15, "6": 20, "8": 25, "10": 25, "12": 15,
+        };
+
+        const computeSmartSizeDistribution = (mode: "laris" | "rata") => {
+          const rows = form.sizeBreakdown.length > 0 ? form.sizeBreakdown : [{ size: "M", jumlah: "" }];
+          const n = rows.length;
+          if (modalPotensiPcsTeoritis <= 0 || n === 0) return [];
+
+          const weights = rows.map((r, i) => {
+            if (mode === "rata") return 1;
+            const key = String(r.size || "").trim().toUpperCase();
+            if (SIZE_WEIGHTS[key] !== undefined) return SIZE_WEIGHTS[key];
+            // Fallback kurva lonceng otomatis untuk ukuran custom
+            const mid = (n - 1) / 2;
+            const dist = Math.abs(i - mid);
+            return Math.max(1, Math.round((n - dist) * 10));
+          });
+          const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+
+          const unit = roundSmartToBundle ? modalIsiPerBundle : 1;
+          const totalUnits = Math.floor(modalPotensiPcsTeoritis / unit);
+          if (totalUnits <= 0) {
+            return rows.map((r) => ({ size: r.size, jumlah: 0 }));
+          }
+
+          // Largest Remainder Method agar jumlah tepat pas dengan totalUnits
+          const raw = weights.map((w) => (w / weightSum) * totalUnits);
+          const floors = raw.map((v) => Math.floor(v));
+          let rem = totalUnits - floors.reduce((a, b) => a + b, 0);
+          const order = raw
+            .map((v, idx) => ({ idx, frac: v - floors[idx] }))
+            .sort((a, b) => b.frac - a.frac);
+          for (let k = 0; k < rem; k++) {
+            floors[order[k % order.length].idx] += 1;
+          }
+
+          return rows.map((r, idx) => ({
+            size: r.size,
+            jumlah: floors[idx] * unit,
+          }));
+        };
+
+        const smartPreviewLaris = computeSmartSizeDistribution("laris");
+        const smartPreviewLarisTotal = smartPreviewLaris.reduce((s, r) => s + r.jumlah, 0);
+
+        const applySmartDistribution = (mode: "laris" | "rata") => {
+          const allocated = computeSmartSizeDistribution(mode);
+          if (!allocated.length) return;
+          const newTotal = allocated.reduce((s, r) => s + r.jumlah, 0);
+          // Jika ada varian warna yang sudah dipilih dan jumlahnya masih 0, sekalian bantu bagi rata ke warna
+          let updatedWarna = form.target_warna_breakdown || [];
+          if (updatedWarna.length > 0 && updatedWarna.every((w) => !w.jumlah)) {
+            const perColor = Math.floor(newTotal / updatedWarna.length);
+            let remColor = newTotal - perColor * updatedWarna.length;
+            updatedWarna = updatedWarna.map((w) => {
+              const extra = remColor > 0 ? 1 : 0;
+              if (remColor > 0) remColor--;
+              return { ...w, jumlah: perColor + extra };
+            });
+          }
+          setPinnedSizes({});
+          setForm({
+            ...form,
+            sizeBreakdown: allocated.map((a) => ({ size: a.size, jumlah: String(a.jumlah) })),
+            target_warna_breakdown: updatedWarna,
+          });
+          toast.success(
+            mode === "laris"
+              ? `Pembagian ukuran Proporsi Laris diterapkan (${newTotal.toLocaleString("id-ID")} pcs)!`
+              : `Pembagian ukuran Bagi Rata diterapkan (${newTotal.toLocaleString("id-ID")} pcs)!`
+          );
+        };
+
+        // ── AUTO-SEIMBANGKAN UKURAN LAIN SAAT 1 UKURAN DIUBAH ──
+        const handleSizeQtyChange = (editedIdx: number, rawValue: string) => {
+          const updated = form.sizeBreakdown.map((r) => ({ ...r }));
+          updated[editedIdx].jumlah = rawValue;
+
+          if (!autoRebalanceSizes || modalPotensiPcsTeoritis <= 0 || updated.length <= 1) {
+            setForm({ ...form, sizeBreakdown: updated });
+            return;
+          }
+
+          // Baris yang sedang diedit + baris yang dikunci (🔒) dipertahankan nilainya
+          const isLocked = (i: number) => i === editedIdx || !!pinnedSizes[i];
+          const lockedSum = updated.reduce((sum, r, i) => (isLocked(i) ? sum + (Number(r.jumlah) || 0) : sum), 0);
+          const otherIndices = updated.map((_, i) => i).filter((i) => !isLocked(i));
+
+          if (otherIndices.length === 0) {
+            setForm({ ...form, sizeBreakdown: updated });
+            return;
+          }
+
+          const remainingPcs = Math.max(0, modalPotensiPcsTeoritis - lockedSum);
+          const unit = roundSmartToBundle ? modalIsiPerBundle : 1;
+          const totalUnits = Math.floor(remainingPcs / unit);
+
+          if (totalUnits <= 0) {
+            otherIndices.forEach((i) => {
+              updated[i].jumlah = "0";
+            });
+            setForm({ ...form, sizeBreakdown: updated });
+            return;
+          }
+
+          // Hitung bobot proporsional ukuran lain agar tetap realistis
+          const weights = otherIndices.map((i) => {
+            const key = String(updated[i].size || "").trim().toUpperCase();
+            if (SIZE_WEIGHTS[key] !== undefined) return SIZE_WEIGHTS[key];
+            return 10;
+          });
+          const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+          const raw = weights.map((w) => (w / weightSum) * totalUnits);
+          const floors = raw.map((v) => Math.floor(v));
+          let rem = totalUnits - floors.reduce((a, b) => a + b, 0);
+          const order = raw
+            .map((v, idx) => ({ idx, frac: v - floors[idx] }))
+            .sort((a, b) => b.frac - a.frac);
+          for (let k = 0; k < rem; k++) {
+            floors[order[k % order.length].idx] += 1;
+          }
+
+          otherIndices.forEach((rowIdx, pos) => {
+            updated[rowIdx].jumlah = String(floors[pos] * unit);
+          });
+
+          setForm({ ...form, sizeBreakdown: updated });
+        };
+
         return (
           <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.75)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "16px" }}>
             <div style={{ background: "white", width: "98vw", maxWidth: 1600, borderRadius: 20, overflow: "hidden", boxShadow: "0 25px 80px rgba(0,0,0,0.35)", display: "flex", flexDirection: "column", maxHeight: "95vh" }}>
@@ -1309,6 +1454,28 @@ export default function PemotonganKainPage() {
                           )}
                         </div>
 
+                        <div style={{ marginBottom: 12 }}>
+                          <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span>Supir Pengantar (Karyawan Internal)</span>
+                            <Link href="/atur-vendor" style={{ fontSize: 10, color: "#059669", fontWeight: 700, textDecoration: "none" }}>
+                              + Kelola Supir
+                            </Link>
+                          </label>
+                          <select
+                            className="form-control"
+                            style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, border: "1px solid #CBD5E1" }}
+                            value={form.supir_id}
+                            onChange={e => setForm({ ...form, supir_id: e.target.value })}
+                          >
+                            <option value="">-- Pilih Supir Penanggung Jawab (Opsional) --</option>
+                            {supirList.filter(s => s.aktif !== false).map(s => (
+                              <option key={s.id} value={s.id}>
+                                {s.nama}{s.kendaraan ? ` (${s.kendaraan})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
                         <div>
                           <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
                             Model Pola / Kategori Produk <span style={{ color: "#EF4444" }}>*</span>
@@ -1459,87 +1626,138 @@ export default function PemotonganKainPage() {
                             </div>
                           )}
 
-                          {/* Alokasi Jumlah Pcs per Varian Warna */}
+                          {/* Alokasi Jumlah Pcs per Varian Warna (SMART AUTO-REBALANCE) */}
                           {(() => {
                             const colors = (form.target_warna || "").split(",").map(s => s.trim()).filter(Boolean);
                             if (colors.length === 0) return null;
                             const breakdown = form.target_warna_breakdown || [];
-                            const allocated = breakdown.reduce((s, b) => s + (Number(b.jumlah) || 0), 0);
-                            const isMatch = allocated === totalPcs && totalPcs > 0;
+                            const colorTargetTotal = totalPcs > 0 ? totalPcs : modalPotensiPcsTeoritis;
+                            const getQty = (w: string) => {
+                              const found = breakdown.find(b => b.warna.toLowerCase() === w.toLowerCase());
+                              return found ? Number(found.jumlah) || 0 : 0;
+                            };
+                            const allocated = colors.reduce((s, c) => s + getQty(c), 0);
+                            const isMatch = allocated === colorTargetTotal && colorTargetTotal > 0;
 
-                            const handleAutoDistribute = () => {
-                              if (!colors.length || totalPcs <= 0) return;
-                              const perCol = Math.floor(totalPcs / colors.length);
-                              let rem = totalPcs - (perCol * colors.length);
-                              const newBd = colors.map((c, i) => ({
-                                warna: c,
-                                jumlah: perCol + (i === 0 ? rem : 0)
-                              }));
+                            const handleAutoDistribute = (mode: "rata" | "prioritas") => {
+                              if (!colors.length || colorTargetTotal <= 0) return;
+                              setPinnedColors({});
+                              const weights = colors.map((_, i) => {
+                                if (mode === "rata" || colors.length === 1) return 1;
+                                if (colors.length === 2) return i === 0 ? 60 : 40;
+                                return i === 0 ? 50 : Math.round(50 / (colors.length - 1));
+                              });
+                              const wSum = weights.reduce((a, b) => a + b, 0) || 1;
+                              const raw = weights.map(w => (w / wSum) * colorTargetTotal);
+                              const floors = raw.map(v => Math.floor(v));
+                              let rem = colorTargetTotal - floors.reduce((a, b) => a + b, 0);
+                              const order = raw.map((v, i) => ({ i, frac: v - floors[i] })).sort((a, b) => b.frac - a.frac);
+                              for (let k = 0; k < rem; k++) floors[order[k % order.length].i] += 1;
+                              const newBd = colors.map((c, i) => ({ warna: c, jumlah: floors[i] }));
                               setForm({ ...form, target_warna_breakdown: newBd });
                             };
 
                             const handleUpdateQty = (w: string, val: number) => {
-                              const cur = [...breakdown];
-                              const idx = cur.findIndex(b => b.warna.toLowerCase() === w.toLowerCase());
-                              if (idx !== -1) {
-                                cur[idx] = { ...cur[idx], jumlah: val };
-                              } else {
-                                cur.push({ warna: w, jumlah: val });
+                              const nextMap = new Map<string, number>();
+                              colors.forEach(c => nextMap.set(c.toLowerCase(), getQty(c)));
+                              nextMap.set(w.toLowerCase(), Math.max(0, val));
+
+                              if (autoRebalanceColors && colorTargetTotal > 0 && colors.length > 1) {
+                                const isLocked = (c: string) => c.toLowerCase() === w.toLowerCase() || !!pinnedColors[c.toLowerCase()];
+                                const lockedSum = colors.reduce((s, c) => (isLocked(c) ? s + (nextMap.get(c.toLowerCase()) || 0) : s), 0);
+                                const unlocked = colors.filter(c => !isLocked(c));
+                                if (unlocked.length > 0) {
+                                  const remaining = Math.max(0, colorTargetTotal - lockedSum);
+                                  const perCol = Math.floor(remaining / unlocked.length);
+                                  let rem = remaining - perCol * unlocked.length;
+                                  unlocked.forEach((c) => {
+                                    const extra = rem > 0 ? 1 : 0;
+                                    if (rem > 0) rem--;
+                                    nextMap.set(c.toLowerCase(), perCol + extra);
+                                  });
+                                }
                               }
-                              setForm({ ...form, target_warna_breakdown: cur });
+
+                              const newBd = colors.map(c => ({ warna: c, jumlah: nextMap.get(c.toLowerCase()) || 0 }));
+                              setForm({ ...form, target_warna_breakdown: newBd });
                             };
 
                             return (
                               <div style={{ marginTop: 10, background: "#F1F5F9", border: "1.5px solid #CBD5E1", borderRadius: 10, padding: "10px 12px" }}>
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 6 }}>
                                   <div style={{ fontSize: 11, fontWeight: 800, color: "#1E293B", textTransform: "uppercase" }}>
                                     📊 Pembagian Pcs per Varian Warna:
                                   </div>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                    {colors.length > 1 && totalPcs > 0 && (
+                                  {colorTargetTotal > 0 && (
+                                    <span style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 800,
+                                      padding: "2px 8px",
+                                      borderRadius: 5,
+                                      background: isMatch ? "#DCFCE7" : allocated > colorTargetTotal ? "#FEE2E2" : "#FEF3C7",
+                                      color: isMatch ? "#166534" : allocated > colorTargetTotal ? "#991B1B" : "#92400E",
+                                      border: `1px solid ${isMatch ? "#BBF7D0" : allocated > colorTargetTotal ? "#FECACA" : "#FDE68A"}`
+                                    }}>
+                                      {isMatch
+                                        ? `✅ Alokasi Pas: ${allocated.toLocaleString("id-ID")} pcs`
+                                        : allocated > colorTargetTotal
+                                        ? `⚠️ Lebih +${(allocated - colorTargetTotal).toLocaleString("id-ID")} pcs`
+                                        : `⚠️ Alokasi: ${allocated.toLocaleString("id-ID")} / ${colorTargetTotal.toLocaleString("id-ID")} pcs`}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {colors.length > 1 && colorTargetTotal > 0 && (
+                                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                                    <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                                       <button
                                         type="button"
-                                        onClick={handleAutoDistribute}
-                                        style={{
-                                          fontSize: 10.5,
-                                          fontWeight: 800,
-                                          padding: "3px 8px",
-                                          borderRadius: 5,
-                                          background: "#EEF2FF",
-                                          color: "#4F46E5",
-                                          border: "1px solid #C7D2FE",
-                                          cursor: "pointer"
-                                        }}
+                                        onClick={() => handleAutoDistribute("rata")}
+                                        style={{ fontSize: 10, fontWeight: 800, padding: "3px 8px", borderRadius: 5, background: "#EEF2FF", color: "#4F46E5", border: "1px solid #C7D2FE", cursor: "pointer" }}
                                       >
-                                        ⚡ Bagi Rata Otomatis
+                                        ⚡ Bagi Rata
                                       </button>
-                                    )}
-                                    {totalPcs > 0 && (
-                                      <span style={{
-                                        fontSize: 10.5,
-                                        fontWeight: 800,
-                                        padding: "2px 8px",
-                                        borderRadius: 5,
-                                        background: isMatch ? "#DCFCE7" : "#FEF3C7",
-                                        color: isMatch ? "#166534" : "#92400E",
-                                        border: isMatch ? "1px solid #BBF7D0" : "1px solid #FDE68A"
-                                      }}>
-                                        {isMatch ? `✅ Alokasi Pas: ${allocated} pcs` : `⚠️ Alokasi: ${allocated} / ${totalPcs} pcs`}
-                                      </span>
-                                    )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAutoDistribute("prioritas")}
+                                        style={{ fontSize: 10, fontWeight: 800, padding: "3px 8px", borderRadius: 5, background: "#EFF6FF", color: "#1D4ED8", border: "1px solid #BFDBFE", cursor: "pointer" }}
+                                      >
+                                        🔥 Prioritas #1 ({colors.length === 2 ? "60/40" : "50%"})
+                                      </button>
+                                    </div>
+                                    <label
+                                      title="Saat Anda mengubah jumlah 1 warna, warna lain otomatis menyesuaikan dari sisa total pcs"
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 700, color: "#047857", cursor: "pointer" }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={autoRebalanceColors}
+                                        onChange={(e) => setAutoRebalanceColors(e.target.checked)}
+                                      />
+                                      ⚖️ Auto-Seimbangkan
+                                    </label>
                                   </div>
-                                </div>
+                                )}
 
                                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                                   {colors.map((w, idx) => {
-                                    const bd = breakdown.find(b => b.warna.toLowerCase() === w.toLowerCase());
-                                    const qty = bd ? bd.jumlah : "";
+                                    const qty = getQty(w);
+                                    const cKey = w.toLowerCase();
+                                    const isPinned = !!pinnedColors[cKey];
+                                    const cPct = colorTargetTotal > 0 ? Math.round((qty / colorTargetTotal) * 100) : 0;
+                                    const cIkat = modalIsiPerBundle > 0 ? Math.floor(qty / modalIsiPerBundle) : 0;
+                                    const cSisa = modalIsiPerBundle > 0 ? qty % modalIsiPerBundle : 0;
                                     return (
-                                      <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "white", padding: "6px 10px", borderRadius: 8, border: "1px solid #E2E8F0" }}>
+                                      <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "white", padding: "6px 10px", borderRadius: 8, border: isPinned ? "1.5px solid #2563EB" : "1px solid #E2E8F0", gap: 6 }}>
                                         <span style={{ fontSize: 12, fontWeight: 800, color: "#0F172A" }}>
                                           {idx + 1}. {w}
                                         </span>
-                                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                          {qty > 0 && (
+                                            <span style={{ fontSize: 10, fontWeight: 700, color: "#475569", background: "#F1F5F9", padding: "2px 6px", borderRadius: 5, whiteSpace: "nowrap" }}>
+                                              {cIkat} ikt{cSisa > 0 ? `+${cSisa}` : ""} · {cPct}%
+                                            </span>
+                                          )}
                                           <input
                                             type="number"
                                             min="0"
@@ -1547,18 +1765,28 @@ export default function PemotonganKainPage() {
                                             value={qty === 0 ? "" : qty}
                                             onChange={e => handleUpdateQty(w, Number(e.target.value) || 0)}
                                             style={{
-                                              width: 80,
-                                              padding: "4px 8px",
+                                              width: 72,
+                                              padding: "4px 7px",
                                               borderRadius: 6,
-                                              border: "1.5px solid #CBD5E1",
+                                              border: isPinned ? "1.5px solid #2563EB" : "1.5px solid #CBD5E1",
                                               fontSize: 12,
                                               fontWeight: 800,
                                               textAlign: "right",
                                               outline: "none",
-                                              background: "#F8FAFC"
+                                              background: isPinned ? "#EFF6FF" : "#F8FAFC"
                                             }}
                                           />
-                                          <span style={{ fontSize: 11, color: "#64748B", fontWeight: 700 }}>pcs</span>
+                                          <span style={{ fontSize: 10.5, color: "#64748B", fontWeight: 700 }}>pcs</span>
+                                          {autoRebalanceColors && colors.length > 1 && (
+                                            <button
+                                              type="button"
+                                              title={isPinned ? "Buka kunci warna ini" : "Kunci jumlah warna ini agar tidak berubah saat warna lain diedit"}
+                                              onClick={() => setPinnedColors(prev => ({ ...prev, [cKey]: !prev[cKey] }))}
+                                              style={{ border: "none", background: isPinned ? "#DBEAFE" : "transparent", borderRadius: 5, padding: "2px 4px", cursor: "pointer", fontSize: 11 }}
+                                            >
+                                              {isPinned ? "🔒" : "🔓"}
+                                            </button>
+                                          )}
                                         </div>
                                       </div>
                                     );
@@ -1863,42 +2091,75 @@ export default function PemotonganKainPage() {
 
                         {form.item_pendukung_used.length > 0 ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                            {form.item_pendukung_used.map((it, idx) => (
-                              <div key={idx} style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 28px", gap: 6, alignItems: "center", background: "#F8FAFC", padding: "7px 10px", borderRadius: 8, border: "none" }}>
-                                <select
-                                  className="form-control"
-                                  style={{ fontSize: 11, padding: "5px 6px", border: "1px solid #CBD5E1" }}
-                                  value={it.item_id}
-                                  onChange={e => handleItemPendukungChange(idx, "item_id", e.target.value)}
-                                >
-                                  {itemPendukungList.map(item => (
-                                    <option key={item.id} value={item.id}>
-                                      {item.nama} (Stok: {item.stok} {item.satuan})
-                                    </option>
-                                  ))}
-                                </select>
-
-                                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                  <input
-                                    type="number"
+                            {form.item_pendukung_used.map((it, idx) => {
+                              const matchedItem = itemPendukungList.find((ip: any) => Number(ip.id) === Number(it.item_id));
+                              const maxStok = matchedItem ? Number(matchedItem.stok) || 0 : null;
+                              const isOverStok = maxStok !== null && Number(it.qty) > maxStok;
+                              const isPerPcsUnit = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+                              return (
+                              <div key={idx} style={{ background: isOverStok ? "#FEF2F2" : "#F8FAFC", padding: "7px 10px", borderRadius: 8, border: isOverStok ? "1px solid #FCA5A5" : "none" }}>
+                                <div style={{ display: "grid", gridTemplateColumns: "1.65fr 1fr 24px", gap: 6, alignItems: "center" }}>
+                                  <select
                                     className="form-control"
-                                    placeholder="Jml"
-                                    style={{ fontSize: 11, padding: "5px 6px", width: "100%", border: "1px solid #CBD5E1" }}
-                                    value={it.qty}
-                                    onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
-                                  />
-                                  <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
-                                </div>
+                                    style={{ fontSize: 11, padding: "5px 6px", border: "1px solid #CBD5E1" }}
+                                    value={it.item_id}
+                                    onChange={e => handleItemPendukungChange(idx, "item_id", e.target.value)}
+                                  >
+                                    {itemPendukungList.map(item => (
+                                      <option key={item.id} value={item.id}>
+                                        {item.nama} (Stok: {item.stok} {item.satuan})
+                                      </option>
+                                    ))}
+                                  </select>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveItemPendukung(idx)}
-                                  style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-                                >
-                                  <X size={15} />
-                                </button>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                    <input
+                                      type="number"
+                                      className="form-control"
+                                      placeholder="Jml"
+                                      style={{ fontSize: 11, padding: "5px 6px", width: "100%", border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1" }}
+                                      value={it.qty}
+                                      onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
+                                    />
+                                    <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
+                                    {isPerPcsUnit && totalPcs > 0 && Number(it.qty) !== totalPcs && (
+                                      <button
+                                        type="button"
+                                        title={`Samakan jumlah dengan Total Potongan (${totalPcs} pcs)`}
+                                        onClick={() => handleItemPendukungChange(idx, "qty", String(totalPcs))}
+                                        style={{
+                                          fontSize: 9.5,
+                                          padding: "3px 6px",
+                                          borderRadius: 5,
+                                          border: "1px solid #A7F3D0",
+                                          background: "#ECFDF5",
+                                          color: "#047857",
+                                          fontWeight: 800,
+                                          cursor: "pointer",
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        ={totalPcs}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveItemPendukung(idx)}
+                                    style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+                                  >
+                                    <X size={15} />
+                                  </button>
+                                </div>
+                                {isOverStok && (
+                                  <div style={{ fontSize: 10, fontWeight: 700, color: "#B91C1C", marginTop: 4 }}>
+                                    ⚠️ Jumlah ({Number(it.qty).toLocaleString("id-ID")} {it.satuan}) melebihi stok gudang ({maxStok?.toLocaleString("id-ID")} {it.satuan})
+                                  </div>
+                                )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <div style={{ fontSize: 11, color: "#64748B", fontStyle: "italic", textAlign: "center", padding: "12px 0", background: "#F8FAFC", borderRadius: 8 }}>
@@ -1943,51 +2204,193 @@ export default function PemotonganKainPage() {
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10, maxHeight: 200, overflowY: "auto", paddingRight: 4 }}>
-                          {form.sizeBreakdown.map((row, idx) => (
-                            <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr 28px", gap: 6, alignItems: "center" }}>
-                              <input
-                                type="text"
-                                className="form-control"
-                                placeholder="Size"
-                                style={{ padding: "6px 8px", fontSize: 12, fontWeight: 800, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
-                                value={row.size}
-                                onChange={e => {
-                                  const updated = [...form.sizeBreakdown];
-                                  updated[idx].size = e.target.value;
-                                  setForm({ ...form, sizeBreakdown: updated });
+                        {/* PANEL REKOMENDASI CERDAS PEMBAGIAN UKURAN DARI ROLL & KONSUMSI */}
+                        {modalPotensiPcsTeoritis > 0 && (
+                          <div style={{ background: "linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%)", border: "1px solid #C7D2FE", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                              <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
+                                ✨ Estimasi Otomatis: <span style={{ color: "#2563EB" }}>{modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs</span>{" "}
+                                <span style={{ fontWeight: 600, color: "#475569" }}>
+                                  ({modalMeterKain.toLocaleString("id-ID")}m ÷ {modalEstimasiCm}cm ≈ {Math.floor(modalPotensiPcsTeoritis / modalIsiPerBundle)} ikat)
+                                </span>
+                              </div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#3730A3", cursor: "pointer" }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={roundSmartToBundle}
+                                    onChange={(e) => setRoundSmartToBundle(e.target.checked)}
+                                  />
+                                  Bulatkan per Ikat (@{modalIsiPerBundle})
+                                </label>
+                                <label
+                                  title="Saat Anda mengubah 1 ukuran (misal L jadi 550), ukuran lain otomatis menghitung ulang dari sisa kapasitas kain"
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#047857", cursor: "pointer" }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={autoRebalanceSizes}
+                                    onChange={(e) => setAutoRebalanceSizes(e.target.checked)}
+                                  />
+                                  ⚖️ Auto-Seimbangkan Ukuran Lain
+                                </label>
+                              </div>
+                            </div>
+
+                            {smartPreviewLaris.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+                                {smartPreviewLaris.map((item, i) => (
+                                  <span
+                                    key={i}
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      background: "white",
+                                      color: "#0F172A",
+                                      border: "1px solid #CBD5E1",
+                                      padding: "2px 7px",
+                                      borderRadius: 6,
+                                    }}
+                                  >
+                                    {item.size || `#${i + 1}`}: <strong style={{ color: "#2563EB" }}>{item.jumlah}</strong>{" "}
+                                    <span style={{ color: "#64748B", fontWeight: 600 }}>({Math.floor(item.jumlah / modalIsiPerBundle)} ikt)</span>
+                                  </span>
+                                ))}
+                                <span style={{ fontSize: 10.5, fontWeight: 800, color: "#059669", padding: "2px 4px" }}>
+                                  = {smartPreviewLarisTotal.toLocaleString("id-ID")} pcs
+                                  {modalPotensiPcsTeoritis - smartPreviewLarisTotal > 0 && (
+                                    <span style={{ color: "#64748B", fontWeight: 600 }}> (cadangan {modalPotensiPcsTeoritis - smartPreviewLarisTotal} pcs)</span>
+                                  )}
+                                </span>
+                              </div>
+                            )}
+
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => applySmartDistribution("laris")}
+                                style={{
+                                  flex: 1,
+                                  padding: "6px 10px",
+                                  borderRadius: 7,
+                                  border: "none",
+                                  background: "#2563EB",
+                                  color: "white",
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  cursor: "pointer",
                                 }}
-                              />
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              >
+                                ✨ Terapkan Proporsi Laris
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applySmartDistribution("rata")}
+                                style={{
+                                  padding: "6px 12px",
+                                  borderRadius: 7,
+                                  border: "1px solid #93C5FD",
+                                  background: "white",
+                                  color: "#1D4ED8",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                ⚖️ Bagi Rata
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10, maxHeight: 220, overflowY: "auto", paddingRight: 4 }}>
+                          {form.sizeBreakdown.map((row, idx) => {
+                            const rowQty = Number(row.jumlah) || 0;
+                            const rowIkat = modalIsiPerBundle > 0 ? Math.floor(rowQty / modalIsiPerBundle) : 0;
+                            const rowSisa = modalIsiPerBundle > 0 ? rowQty % modalIsiPerBundle : 0;
+                            const rowPct = totalPcs > 0 ? Math.round((rowQty / totalPcs) * 100) : 0;
+                            return (
+                              <div key={idx} style={{ display: "grid", gridTemplateColumns: "0.55fr 2.1fr 22px", gap: 8, alignItems: "center" }}>
                                 <input
-                                  type="number"
+                                  type="text"
                                   className="form-control"
-                                  placeholder="Jumlah Pcs"
-                                  style={{ padding: "6px 8px", fontSize: 12, fontWeight: 800, borderRadius: 6, border: "1px solid #CBD5E1" }}
-                                  value={row.jumlah}
+                                  placeholder="Size"
+                                  style={{ padding: "6px 8px", fontSize: 12, fontWeight: 800, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
+                                  value={row.size}
                                   onChange={e => {
                                     const updated = [...form.sizeBreakdown];
-                                    updated[idx].jumlah = e.target.value;
+                                    updated[idx].size = e.target.value;
                                     setForm({ ...form, sizeBreakdown: updated });
                                   }}
                                 />
-                                <span style={{ fontSize: 11, color: "#64748B", minWidth: 24 }}>pcs</span>
+                                <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                  <input
+                                    type="number"
+                                    className="form-control"
+                                    placeholder="Jumlah Pcs"
+                                    style={{
+                                      padding: "6px 8px",
+                                      fontSize: 12,
+                                      fontWeight: 800,
+                                      borderRadius: 6,
+                                      border: pinnedSizes[idx] ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
+                                      background: pinnedSizes[idx] ? "#EFF6FF" : "#FFF",
+                                      flex: 1,
+                                      minWidth: 64,
+                                    }}
+                                    value={row.jumlah}
+                                    onChange={e => handleSizeQtyChange(idx, e.target.value)}
+                                  />
+                                  <span style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>pcs</span>
+                                  {rowQty > 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        color: "#334155",
+                                        background: "#F1F5F9",
+                                        padding: "2px 6px",
+                                        borderRadius: 5,
+                                        whiteSpace: "nowrap",
+                                      }}
+                                    >
+                                      {rowIkat} ikt{rowSisa > 0 ? `+${rowSisa}` : ""} · {rowPct}%
+                                    </span>
+                                  )}
+                                  {autoRebalanceSizes && modalPotensiPcsTeoritis > 0 && (
+                                    <button
+                                      type="button"
+                                      title={pinnedSizes[idx] ? "Buka kunci ukuran ini agar ikut diseimbangkan" : "Kunci jumlah ukuran ini agar tidak berubah saat ukuran lain diedit"}
+                                      onClick={() => setPinnedSizes((prev) => ({ ...prev, [idx]: !prev[idx] }))}
+                                      style={{
+                                        border: "none",
+                                        background: pinnedSizes[idx] ? "#DBEAFE" : "transparent",
+                                        borderRadius: 5,
+                                        padding: "2px 4px",
+                                        cursor: "pointer",
+                                        fontSize: 11,
+                                      }}
+                                    >
+                                      {pinnedSizes[idx] ? "🔒" : "🔓"}
+                                    </button>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = form.sizeBreakdown.filter((_, i) => i !== idx);
+                                    setForm({ ...form, sizeBreakdown: updated });
+                                  }}
+                                  style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+                                >
+                                  <X size={15} />
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const updated = form.sizeBreakdown.filter((_, i) => i !== idx);
-                                  setForm({ ...form, sizeBreakdown: updated });
-                                }}
-                                style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-                              >
-                                <X size={15} />
-                              </button>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
 
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                           <button
                             type="button"
                             onClick={() => setForm({ ...form, sizeBreakdown: [...form.sizeBreakdown, { size: "", jumlah: "" }] })}
@@ -2001,6 +2404,33 @@ export default function PemotonganKainPage() {
                             Subtotal Rincian Ukuran: <span style={{ color: "#059669" }}>{totalPcs.toLocaleString("id-ID")} pcs</span>
                           </div>
                         </div>
+
+                        {/* INDIKATOR SISA / KELEBIHAN ALOKASI KAIN LIVE */}
+                        {modalPotensiPcsTeoritis > 0 && totalPcs > 0 && (() => {
+                          const diff = modalPotensiPcsTeoritis - totalPcs;
+                          const isOver = diff < 0;
+                          const isFit = diff >= 0 && diff <= modalIsiPerBundle;
+                          return (
+                            <div
+                              style={{
+                                marginBottom: 10,
+                                padding: "6px 10px",
+                                borderRadius: 7,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: isOver ? "#FEF2F2" : isFit ? "#ECFDF5" : "#FFFBEB",
+                                border: `1px solid ${isOver ? "#FECACA" : isFit ? "#A7F3D0" : "#FDE68A"}`,
+                                color: isOver ? "#B91C1C" : isFit ? "#065F46" : "#92400E",
+                              }}
+                            >
+                              {isOver
+                                ? `⚠️ Melebihi potensi kain (+${Math.abs(diff).toLocaleString("id-ID")} pcs di atas estimasi ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs)`
+                                : isFit
+                                ? `✓ Pas dengan potensi kain (${totalPcs.toLocaleString("id-ID")} / ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs · cadangan susut ${diff} pcs)`
+                                : `💡 Masih ada sisa potensi kain +${diff.toLocaleString("id-ID")} pcs (~${Math.floor(diff / modalIsiPerBundle)} ikat belum teralokasi)`}
+                            </div>
+                          );
+                        })()}
 
                         {/* ISI PER BUNDLE */}
                         <div style={{ background: "#F8FAFC", padding: "10px 14px", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
@@ -2078,7 +2508,12 @@ export default function PemotonganKainPage() {
                               )}
                             </div>
                             <div style={{ fontSize: 9, color: "#059669", marginTop: 2, fontWeight: 600 }}>
-                              Total rincian S s/d XXL
+                              {(() => {
+                                const validSizes = form.sizeBreakdown.map((r) => String(r.size || "").trim()).filter(Boolean);
+                                if (validSizes.length === 0) return "Belum ada ukuran";
+                                if (validSizes.length === 1) return `Total rincian ${validSizes[0]}`;
+                                return `Total rincian ${validSizes[0]} s/d ${validSizes[validSizes.length - 1]}`;
+                              })()}
                             </div>
                           </div>
                         </div>

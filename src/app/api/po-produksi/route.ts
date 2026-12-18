@@ -87,6 +87,8 @@ export async function GET() {
       vendor_tipe: vendorObj?.tipe || null,
       vendor_kontak: vendorObj?.kontak || null,
       vendor: vendorObj,
+      supir_id: po.supir_id ?? pemotongan?.supir_id ?? null,
+      supir_nama: po.supir_nama || pemotongan?.supir_nama || "",
       totalDiambil,
       sisa,
       sizeProgress,
@@ -197,6 +199,15 @@ export async function POST(req: NextRequest) {
     sizeBreakdown, // e.g. [{ size: 'M', jumlah: 100 }]
     jumlahTerbit: Number(jumlahTerbit),
     vendorId: Number(vendorId),
+    supir_id: body.supir_id ? Number(body.supir_id) : (pemotongan.supir_id || null),
+    supir_nama: (() => {
+      const sid = body.supir_id ? Number(body.supir_id) : (pemotongan.supir_id || null);
+      if (sid) {
+        const sp = ((data as any).supir_internal || []).find((s: any) => Number(s.id) === sid);
+        if (sp?.nama) return sp.nama;
+      }
+      return String(body.supir_nama || pemotongan.supir_nama || "");
+    })(),
     status: "Open",
     catatan: catatan || "",
     target_selesai: body.target_selesai || null,

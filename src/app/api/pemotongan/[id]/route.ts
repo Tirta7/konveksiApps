@@ -107,6 +107,13 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     meter_kain: Number(meter_kain) || 0,
     pemakaian_cm: Number(pemakaian_cm) || 0,
     tukang_potong_id: Number(tukang_potong_id),
+    supir_id: body.supir_id !== undefined ? (body.supir_id ? Number(body.supir_id) : null) : (existingData.supir_id || null),
+    supir_nama: (() => {
+      const sid = body.supir_id !== undefined ? (body.supir_id ? Number(body.supir_id) : null) : (existingData.supir_id || null);
+      if (!sid) return "";
+      const sp = ((data as any).supir_internal || []).find((s: any) => Number(s.id) === sid);
+      return sp ? sp.nama : (body.supir_nama || existingData.supir_nama || "");
+    })(),
     model,
     target_warna: body.target_warna !== undefined ? body.target_warna : (existingData.target_warna || ""),
     target_warna_breakdown: body.target_warna_breakdown !== undefined ? body.target_warna_breakdown : (existingData.target_warna_breakdown || []),

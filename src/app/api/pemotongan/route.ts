@@ -5,9 +5,10 @@ import { readData, writeData, nextId } from "@/lib/data-store";
 export async function GET() {
   const data = readData();
   
-  // Join dengan data tukang potong & PO Produksi
+  // Join dengan data tukang potong, supir internal & PO Produksi
   const pemotongan = (data.pemotongan_kain || []).map((p: any) => {
     const tp = (data.tukang_potong || []).find((t: any) => t.id === p.tukang_potong_id);
+    const sp = ((data as any).supir_internal || []).find((s: any) => Number(s.id) === Number(p.supir_id));
     
     // Ambil history PO berdasarkan pemotongan_id (snake_case)
     const poList = (data.po_produksi || []).filter((po: any) => String(po.pemotongan_id) === String(p.id));
@@ -27,6 +28,8 @@ export async function GET() {
       ...p,
       tukang_potong_nama: tp ? tp.nama : "Unknown",
       tukang_potong_kode: tp ? tp.kode : "??",
+      supir_nama: sp ? sp.nama : (p.supir_nama || ""),
+      supir_kendaraan: sp ? (sp.kendaraan || "") : "",
       distribusi
     };
   }).reverse();
@@ -56,6 +59,11 @@ export async function POST(req: Request) {
     meter_kain: Number(meter_kain) || 0,
     pemakaian_cm: Number(pemakaian_cm) || 0,
     tukang_potong_id: Number(tukang_potong_id),
+    supir_id: body.supir_id ? Number(body.supir_id) : null,
+    supir_nama: (() => {
+      const sp = ((data as any).supir_internal || []).find((s: any) => Number(s.id) === Number(body.supir_id));
+      return sp ? sp.nama : String(body.supir_nama || "");
+    })(),
     model,
     target_warna: body.target_warna || body.warna || "",
     target_warna_breakdown: body.target_warna_breakdown || [],
