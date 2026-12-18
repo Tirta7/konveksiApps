@@ -247,6 +247,28 @@ export default function CetakPOPage() {
     ? Math.max(1, Math.ceil((new Date(targetSelesai).getTime() - new Date(po.tanggalTerbit).getTime()) / (1000 * 60 * 60 * 24)))
     : null;
 
+  // Gunakan item_pendukung_used yang sudah proporsional terhadap porsi PO
+  const poItemsUsed: any[] = (() => {
+    if (Array.isArray(po.item_pendukung_used) && po.item_pendukung_used.length > 0) return po.item_pendukung_used;
+    const src = Array.isArray(pemotongan?.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+    const pTotal = Number(pemotongan?.total_pcs) || 0;
+    if (pTotal > 0 && totalPcs > 0 && totalPcs < pTotal) {
+      return src.map((it: any) => {
+        const origQty = Number(it.qty) || 0;
+        const isPerPcs = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+        const scaledQty = isPerPcs && origQty === pTotal
+          ? totalPcs
+          : Math.max(origQty > 0 ? 1 : 0, Math.round((origQty * totalPcs) / pTotal));
+        return { ...it, qty: scaledQty };
+      });
+    }
+    return src;
+  })();
+
+  // Hindari menampilkan Catatan Pengerjaan yang hanya mengulang Jahitan | Benang | Resleting
+  const rawCatatan = String(po.catatan || pemotongan?.catatan_jahitan || "").trim();
+  const displayCatatan = /^Jahitan:\s*.+\|\s*Benang:/i.test(rawCatatan) ? "" : rawCatatan;
+
   // Ply configurations for 3-ply continuous paper
   const plyConfig = {
     "1": { label: "LEMBAR 1: ASLI", warna: "PUTIH", tujuan: "Arsip Kantor / Admin Produksi", badgeColor: "#0F172A", borderStyle: "solid" },
@@ -415,28 +437,28 @@ export default function CetakPOPage() {
                 </tr>
                 {po.warna && (
                   <tr>
-                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Varian Warna / Washing</td>
-                    <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>
+                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Varian Warna</td>
+                    <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>
                       : <strong>{po.warna}</strong>
                       {po.warna_breakdown && po.warna_breakdown.length > 1 && (
                         <span> [Rincian: {po.warna_breakdown.map((w: any) => `${w.warna}: ${w.jumlah} pcs`).join(" · ")}]</span>
                       )}
-                      {" "}(Target Finishing / Washing)
+                      {" "}(Target Washing)
                     </td>
                   </tr>
                 )}
                 <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type / Warna Benang</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan?.tipe_benang || "Benang Astra Jeans 20/2 (Gold Jeans / Kuning Emas)"}</strong></td>
+                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type / Warna Benang</td>
+                  <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_benang || "Benang Astra Jeans 20/2 (Gold Jeans / Kuning Emas)"}</strong></td>
                 </tr>
                 <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type Resleting</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5 (Gigi Kuningan)"}</strong></td>
+                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type Resleting</td>
+                  <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5 (Gigi Kuningan)"}</strong></td>
                 </tr>
-                {(pemotongan?.catatan_jahitan || po.catatan) && (
+                {displayCatatan && (
                   <tr>
                     <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Catatan Pengerjaan</td>
-                    <td style={{ padding: "1.5px 0", verticalAlign: "top", wordBreak: "break-word" }}>: {po.catatan || pemotongan?.catatan_jahitan}</td>
+                    <td style={{ padding: "1.5px 0", verticalAlign: "top", wordBreak: "break-word" }}>: {displayCatatan}</td>
                   </tr>
                 )}
               </tbody>
@@ -530,7 +552,7 @@ export default function CetakPOPage() {
             <span style={{ whiteSpace: "nowrap" }}>[C] SURAT JALAN BAHAN PENDUKUNG & AKSESORIS KELUAR</span>
             <span style={{ fontSize: 8, fontWeight: "normal", whiteSpace: "nowrap" }}>Diserahkan bersama potongan kain</span>
           </div>
-          {pemotongan?.item_pendukung_used && pemotongan.item_pendukung_used.length > 0 ? (
+          {poItemsUsed.length > 0 ? (
             <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9 }}>
               <colgroup>
                 <col style={{ width: "5%" }} />
@@ -551,7 +573,7 @@ export default function CetakPOPage() {
                 </tr>
               </thead>
               <tbody>
-                {pemotongan.item_pendukung_used.map((it: any, idx: number) => (
+                {poItemsUsed.map((it: any, idx: number) => (
                   <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "center", whiteSpace: "nowrap" }}>{idx + 1}</td>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 8px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>{it.nama_item}</td>

@@ -70,6 +70,23 @@ export async function GET() {
     // Vendor details lookup
     const vendorObj = (data.vendors || []).find((v: any) => v.id === po.vendorId) || null;
 
+    // Hitung aksesoris proporsional sesuai porsi PO terhadap total batch pemotongan
+    const pemoTotal = Number(pemotongan?.total_pcs) || 0;
+    const poQty = Number(po.jumlahTerbit) || 0;
+    const rawItems = Array.isArray(po.item_pendukung_used)
+      ? po.item_pendukung_used
+      : (Array.isArray(pemotongan?.item_pendukung_used) ? pemotongan.item_pendukung_used : []);
+    const scaledItems = (pemoTotal > 0 && poQty > 0 && poQty < pemoTotal && !po.item_pendukung_scaled)
+      ? rawItems.map((it: any) => {
+          const origQty = Number(it.qty) || 0;
+          const isPerPcs = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+          const scaledQty = isPerPcs && origQty === pemoTotal
+            ? poQty
+            : Math.max(origQty > 0 ? 1 : 0, Math.round((origQty * poQty) / pemoTotal));
+          return { ...it, qty: scaledQty };
+        })
+      : rawItems;
+
     return {
       ...po,
       warna: po.warna || pemotongan?.target_warna || "",
@@ -79,7 +96,7 @@ export async function GET() {
       tipe_benang: po.tipe_benang || pemotongan?.tipe_benang || "",
       tipe_resleting: po.tipe_resleting || pemotongan?.tipe_resleting || "",
       catatan_jahitan: po.catatan_jahitan || pemotongan?.catatan_jahitan || "",
-      item_pendukung_used: po.item_pendukung_used || pemotongan?.item_pendukung_used || [],
+      item_pendukung_used: scaledItems,
       target_selesai: targetSelesai,
       pemotongan_target_selesai: pemotongan?.target_selesai || null,
       vendor_nama: vendorObj?.nama || null,
@@ -195,7 +212,23 @@ export async function POST(req: NextRequest) {
     tipe_benang: pemotongan.tipe_benang || "",
     tipe_resleting: pemotongan.tipe_resleting || "",
     catatan_jahitan: pemotongan.catatan_jahitan || "",
-    item_pendukung_used: pemotongan.item_pendukung_used || [],
+    item_pendukung_scaled: true,
+    item_pendukung_used: (() => {
+      const src = Array.isArray(pemotongan.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+      const pTotal = Number(pemotongan.total_pcs) || 0;
+      const q = Number(jumlahTerbit) || 0;
+      if (pTotal > 0 && q > 0 && q < pTotal) {
+        return src.map((it: any) => {
+          const origQty = Number(it.qty) || 0;
+          const isPerPcs = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+          const scaledQty = isPerPcs && origQty === pTotal
+            ? q
+            : Math.max(origQty > 0 ? 1 : 0, Math.round((origQty * q) / pTotal));
+          return { ...it, qty: scaledQty };
+        });
+      }
+      return src;
+    })(),
     sizeBreakdown, // e.g. [{ size: 'M', jumlah: 100 }]
     jumlahTerbit: Number(jumlahTerbit),
     vendorId: Number(vendorId),

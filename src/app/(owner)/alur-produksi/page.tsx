@@ -35,7 +35,9 @@ import {
   ExternalLink,
   MessageCircle,
   Play,
-  AlertOctagon
+  AlertOctagon,
+  Printer,
+  Trash2
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -1920,6 +1922,46 @@ export default function AlurProduksiPage() {
                             {liveStatus.effectiveStatus === "Dikerjakan" ? "Sedang Dikerjakan" : "Dalam Proses"}
                           </span>
                         )}
+
+                        {po.supir_nama && (
+                          <span
+                            title="Supir Pengantar (Karyawan Internal)"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              padding: "3px 8px",
+                              borderRadius: 12,
+                              background: "#F0FDF4",
+                              border: "1px solid #BBF7D0",
+                              color: "#166534",
+                              fontSize: 10.5,
+                              fontWeight: 700
+                            }}
+                          >
+                            <Truck size={11} /> {po.supir_nama}
+                          </span>
+                        )}
+
+                        <Link
+                          href={`/cetak-po/${po.id}`}
+                          title="Buka halaman cetak SPK Jahit (Epson LQ-310)"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            padding: "3px 8px",
+                            borderRadius: 12,
+                            background: "#F8FAFC",
+                            border: "1px solid #CBD5E1",
+                            color: "#334155",
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            textDecoration: "none"
+                          }}
+                        >
+                          <Printer size={11} /> Cetak SPK
+                        </Link>
                       </div>
 
                       <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", marginTop: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -2016,13 +2058,9 @@ export default function AlurProduksiPage() {
                         </div>
                         {p.selisihLebih > 0 && (
                           <div style={{ marginTop: 6, fontSize: 10, fontWeight: 800, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "4px 8px" }}>
-                            ⚠️ Jumlah tercatat melebihi total PO sebanyak {fmtN(p.selisihLebih)} pcs — kemungkinan ada kiriman ganda, mohon cek riwayat pengiriman.
+                            ⚠️ Jumlah tercatat melebihi total PO sebanyak {fmtN(p.selisihLebih)} pcs — klik tombol <b>Batal</b> pada kiriman ganda di bawah untuk membersihkan.
                           </div>
                         )}
-                        <div style={{ marginTop: 6, fontSize: 9.5, color: "#64748B", lineHeight: 1.45, borderTop: "1px dashed #E2E8F0", paddingTop: 5 }}>
-                          💡 <b>Cara membaca:</b> semua angka adalah bagian dari total PO ({fmtN(p.total)} pcs), sehingga jika dijumlahkan hasilnya sama dengan total PO.
-                          Persentase pada lingkaran kanan atas = barang yang sudah <b>selesai di pos terakhir</b> dibanding total PO.
-                        </div>
                       </div>
                     );
                   })()}
@@ -2397,7 +2435,7 @@ export default function AlurProduksiPage() {
                                           </div>
                                         )}
                                       </div>
-                                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                                         <strong style={{ color: isReject ? "#DC2626" : isRework ? "#92400E" : "#0F172A" }}>{Number(tf.jumlah_kirim || 0).toLocaleString("id-ID")} pcs</strong>
                                         
                                         {/* Status Chip */}
@@ -2466,35 +2504,69 @@ export default function AlurProduksiPage() {
                                           </span>
                                         )}
 
-                                        {/* Tombol Langsung Verifikasi Terima di Gudang */}
+                                        {/* Tombol Langsung Verifikasi Terima & Batal Kiriman Ganda di Gudang */}
                                         {isMenungguVerifikasi && (
-                                          <button
-                                            type="button"
-                                            id={`verif-gudang-${tf.id}`}
-                                            title="Verifikasi terima barang ini masuk ke stok Gudang"
-                                            onClick={() => handleVerifikasiGudang(tf)}
-                                            style={{
-                                              fontSize: 9.5,
-                                              fontWeight: 800,
-                                              padding: "3px 8px",
-                                              borderRadius: 5,
-                                              border: "none",
-                                              background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
-                                              color: "#FFFFFF",
-                                              cursor: "pointer",
-                                              whiteSpace: "nowrap",
-                                              display: "inline-flex",
-                                              alignItems: "center",
-                                              gap: 4,
-                                              boxShadow: "0 1px 3px rgba(16,185,129,0.3)"
-                                            }}
-                                          >
-                                            <CheckCircle2 size={11} /> Verifikasi Terima
-                                          </button>
+                                          <>
+                                            <button
+                                              type="button"
+                                              id={`verif-gudang-${tf.id}`}
+                                              title="Verifikasi terima barang ini masuk ke stok Gudang"
+                                              onClick={() => handleVerifikasiGudang(tf)}
+                                              style={{
+                                                fontSize: 9.5,
+                                                fontWeight: 800,
+                                                padding: "3px 8px",
+                                                borderRadius: 5,
+                                                border: "none",
+                                                background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
+                                                color: "#FFFFFF",
+                                                cursor: "pointer",
+                                                whiteSpace: "nowrap",
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: 4,
+                                                boxShadow: "0 1px 3px rgba(16,185,129,0.3)"
+                                              }}
+                                            >
+                                              <CheckCircle2 size={11} /> Verifikasi Terima
+                                            </button>
+                                            <button
+                                              type="button"
+                                              title="Batalkan / hapus kiriman ini jika merupakan kiriman ganda"
+                                              onClick={async () => {
+                                                if (!confirm(`Batalkan & hapus kiriman ${Number(tf.jumlah_kirim || 0)} pcs ini?`)) return;
+                                                try {
+                                                  const res = await fetch(`/api/produksi-transfer?id=${tf.id}`, { method: "DELETE" });
+                                                  const d = await res.json();
+                                                  if (!res.ok) throw new Error(d.error || "Gagal membatalkan kiriman");
+                                                  toast.success("Kiriman berhasil dibatalkan & dihapus!");
+                                                  fetchAll(true);
+                                                } catch (err: any) {
+                                                  toast.error(err?.message || "Gagal menghapus kiriman");
+                                                }
+                                              }}
+                                              style={{
+                                                fontSize: 9.5,
+                                                fontWeight: 700,
+                                                padding: "3px 7px",
+                                                borderRadius: 5,
+                                                border: "1px solid #FECACA",
+                                                background: "#FEF2F2",
+                                                color: "#DC2626",
+                                                cursor: "pointer",
+                                                whiteSpace: "nowrap",
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: 3
+                                              }}
+                                            >
+                                              <Trash2 size={10} /> Batal
+                                            </button>
+                                          </>
                                         )}
 
-                                        {/* Forward button if ready */}
-                                        {!isReject && readyTotal > 0 && (
+                                        {/* Forward button if ready (sembunyikan jika sudah di pos Gudang) */}
+                                        {!isReject && !isGudang && readyTotal > 0 && (
                                           <button
                                             type="button"
                                             id={`kirim-hasil-${tf.id}`}

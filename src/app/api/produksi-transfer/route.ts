@@ -55,6 +55,30 @@ export async function POST(req: NextRequest) {
   const nowIso = new Date().toISOString();
   const actorName = actor || "Admin";
 
+  // Proteksi kiriman ganda ke Gudang: total kiriman ke Gudang tidak boleh melebihi total PO
+  if (isKeGudang) {
+    const poRec = (data.po_produksi || []).find((p: any) => String(p.id) === String(po_id));
+    const poMax = Number(poRec?.jumlahTerbit || 0);
+    if (poMax > 0) {
+      const existingGudang = (data.produksi_transfers || [])
+        .filter((t: any) => {
+          if (String(t.po_id) !== String(po_id)) return false;
+          if (t.status === "Ditolak" || t.status === "Ditarik Penuh") return false;
+          const tk = String(t.ke || "").toLowerCase();
+          return tk === "gudang" || tk.includes("gudang") || tk.includes("qc");
+        })
+        .reduce((s: number, t: any) => s + Number(t.jumlah_kirim || 0), 0);
+      if (existingGudang + usedTotal > poMax) {
+        return NextResponse.json(
+          {
+            error: `Kiriman ganda dicegah: sudah tercatat ${existingGudang} pcs ke Gudang dari total PO ${poMax} pcs (sisa maks ${Math.max(0, poMax - existingGudang)} pcs).`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
   // ── 1. VALIDASI (belum ada perubahan data) ──
   let origin: any = null;
   let mode: "holding" | "cmt_pool" | "vendor_active" | "legacy" | null = null;
@@ -438,4 +462,27 @@ export async function PATCH(req: NextRequest) {
   data.produksi_transfers[idx] = t;
   writeData(data);
   return NextResponse.json({ ...t, nota_reject: notaObj, rework_transfer: reworkTransferObj });
+}
+
+export async function DELETE(req: NextRequest) {
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "Parameter id wajib diisi" }, { status: 400 });
+  }
+  const data = readData();
+  if (!Array.isArray(data.produksi_transfers)) data.produksi_transfers = [];
+  const idx = data.produksi_transfers.findIndex((t: any) => String(t.id) === String(id));
+  if (idx === -1) {
+    return NextResponse.json({ error: "Data pengiriman tidak ditemukan" }, { status: 404 });
+  }
+  const target = data.produksi_transfers[idx];
+  if (target.status === "Selesai" || target.status === "Diterima") {
+    return NextResponse.json(
+      { error: "Pengiriman yang sudah diverifikasi masuk Gudang tidak dapat dihapus." },
+      { status: 400 }
+    );
+  }
+  data.produksi_transfers.splice(idx, 1);
+  writeData(data);
+  return NextResponse.json({ success: true, deletedId: id });
 }

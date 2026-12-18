@@ -507,20 +507,13 @@ export default function BuatPOProduksi() {
     setPinnedColors({});
     setQuickTargetPcs("");
     if (p) {
-      // Auto-isi supir, target selesai, dan ringkasan spesifikasi jahitan dari SPK Potong
-      const specSummary = [
-        p.jenis_jahitan ? `Jahitan: ${p.jenis_jahitan}` : "",
-        p.tipe_benang ? `Benang: ${p.tipe_benang}` : "",
-        p.tipe_resleting ? `Resleting: ${p.tipe_resleting}` : "",
-        p.catatan_jahitan || ""
-      ].filter(Boolean).join(" | ");
-
+      // Auto-isi supir, target selesai, dan catatan khusus (tanpa mengulang jenis jahitan/benang/resleting yang sudah otomatis tampil di Surat Jalan)
       setForm(prev => ({
         ...prev,
         pemotonganId: id,
         supir_id: p.supir_id ? String(p.supir_id) : prev.supir_id,
         target_selesai: p.target_selesai || prev.target_selesai,
-        catatan: prev.catatan || specSummary,
+        catatan: prev.catatan || p.catatan_jahitan || "",
       }));
 
       let nextSizes: { size: string; jumlah: number; maxSisa: number }[];
@@ -910,41 +903,77 @@ export default function BuatPOProduksi() {
 
   // SUCCESS SCREEN AFTER ISSUING PO
   if (result) {
+    const resVendor = allVendors.find((v: any) => String(v.id) === String(result.vendorId || form.vendorId));
+    const resSupir = supirList.find((s: any) => String(s.id) === String(result.supir_id || form.supir_id));
+    const resSupirNama = result.supir_nama || resSupir?.nama || "-";
+    const resTarif = getVendorTarifForModel(resVendor, result.model);
+    const resEstUpah = (Number(result.jumlahTerbit) || 0) * resTarif;
+    const waText = `Halo ${resVendor?.nama || "Mitra CMT"}, SPK Jahit *${result.noPo}* telah diterbitkan:\n• Model: ${result.model}\n• Jumlah: ${result.jumlahTerbit} pcs\n• Supir Pengantar: ${resSupirNama}\n• Target Selesai: ${result.target_selesai || form.target_selesai || "-"}\nMohon dicek saat barang tiba. Terima kasih!`;
+    const waUrl = waLink(resVendor?.kontak || resVendor?.telepon || resVendor?.no_hp, waText);
+
     return (
       <div style={{ padding: "32px 32px 48px 32px", background: "var(--bg-app)", minHeight: "100%", display: "flex", justifyContent: "center", alignItems: "center" }}>
-        <div className="card" style={{ maxWidth: 680, width: "100%", textAlign: "center", padding: "40px 36px", boxShadow: "0 20px 40px rgba(0,0,0,0.08)", borderRadius: 20 }}>
-          <div style={{ display: "inline-flex", justifyContent: "center", alignItems: "center", width: 72, height: 72, borderRadius: "50%", background: "var(--color-success-bg)", color: "var(--color-success)", marginBottom: 20, boxShadow: "0 8px 20px rgba(16,185,129,0.2)" }}>
-            <CheckCircle2 size={38} />
+        <div className="card" style={{ maxWidth: 720, width: "100%", textAlign: "center", padding: "36px 32px", boxShadow: "0 20px 40px rgba(0,0,0,0.08)", borderRadius: 20 }}>
+          <div style={{ display: "inline-flex", justifyContent: "center", alignItems: "center", width: 68, height: 68, borderRadius: "50%", background: "var(--color-success-bg)", color: "var(--color-success)", marginBottom: 16, boxShadow: "0 8px 20px rgba(16,185,129,0.2)" }}>
+            <CheckCircle2 size={36} />
           </div>
-          <h1 style={{ fontSize: 24, fontWeight: 900, color: "var(--text-primary)", marginBottom: 8, letterSpacing: "-0.5px" }}>
+          <h1 style={{ fontSize: 23, fontWeight: 900, color: "var(--text-primary)", marginBottom: 8, letterSpacing: "-0.5px" }}>
             PO Produksi & Barcode Berhasil Diterbitkan!
           </h1>
-          <p style={{ color: "var(--text-secondary)", fontSize: 14, marginBottom: 24, lineHeight: 1.6 }}>
-            Nomor PO <strong style={{ color: "#2563EB", fontFamily: "monospace", fontSize: 16 }}>{result.noPo}</strong> untuk model <strong style={{ color: "#0F172A" }}>{result.model}</strong> sejumlah <strong style={{ color: "#10B981" }}>{result.jumlahTerbit} pcs</strong> telah resmi dicatat ke Ledger Produksi & CMT.
+          <p style={{ color: "var(--text-secondary)", fontSize: 13.5, marginBottom: 20, lineHeight: 1.6 }}>
+            Nomor PO <strong style={{ color: "#2563EB", fontFamily: "monospace", fontSize: 15 }}>{result.noPo}</strong> untuk model <strong style={{ color: "#0F172A" }}>{result.model}</strong> sejumlah <strong style={{ color: "#10B981" }}>{result.jumlahTerbit} pcs</strong> telah resmi dicatat ke Ledger Produksi &amp; CMT.
           </p>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, background: "#F8FAFC", padding: 16, borderRadius: 14, border: "1px solid #E2E8F0", marginBottom: 28 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, background: "#F8FAFC", padding: 14, borderRadius: 14, border: "1px solid #E2E8F0", marginBottom: 12 }}>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>No. PO</div>
-              <div style={{ fontSize: 16, fontWeight: 900, color: "#0F172A", marginTop: 4, fontFamily: "monospace" }}>{result.noPo}</div>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>No. PO</div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: "#0F172A", marginTop: 3, fontFamily: "monospace" }}>{result.noPo}</div>
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Total Quantity</div>
-              <div style={{ fontSize: 16, fontWeight: 900, color: "#10B981", marginTop: 4 }}>{result.jumlahTerbit} pcs</div>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Total Quantity</div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: "#10B981", marginTop: 3 }}>{result.jumlahTerbit} pcs</div>
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Barcode Dibuat</div>
-              <div style={{ fontSize: 16, fontWeight: 900, color: "#2563EB", marginTop: 4 }}>{result.jumlahTerbit} buah</div>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Barcode Dibuat</div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: "#2563EB", marginTop: 3 }}>{result.jumlahTerbit} buah</div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, background: "#F0FDF4", padding: 12, borderRadius: 12, border: "1px solid #BBF7D0", marginBottom: 24 }}>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#166534", textTransform: "uppercase" }}>Mitra CMT</div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", marginTop: 2 }}>{resVendor?.nama || "-"}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#166534", textTransform: "uppercase" }}>🚚 Supir Pengantar</div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", marginTop: 2 }}>{resSupirNama}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#166534", textTransform: "uppercase" }}>Est. Upah CMT</div>
+              <div style={{ fontSize: 13, fontWeight: 900, color: "#047857", marginTop: 2 }}>
+                {resEstUpah > 0 ? `Rp ${resEstUpah.toLocaleString("id-ID")}` : "-"}
+              </div>
             </div>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginBottom: 16 }}>
-            <Link href={`/cetak-po/${result.id}`} className="btn btn-secondary" style={{ display: "flex", alignItems: "center", gap: 8, background: "white" }}>
-              <Printer size={16} /> Cetak Surat Jalan PO
+            <Link href={`/cetak-po/${result.id}`} className="btn btn-primary" style={{ display: "flex", alignItems: "center", gap: 8, background: "#059669", borderColor: "#059669" }}>
+              <Printer size={16} /> Cetak SPK (LQ-310)
             </Link>
             <Link href="/barcode-produksi" className="btn btn-primary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <QrCode size={16} /> Cetak Barcode Bundle
             </Link>
+            {waUrl && (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                style={{ display: "flex", alignItems: "center", gap: 8, background: "#ECFDF5", color: "#047857", borderColor: "#6EE7B7", fontWeight: 700 }}
+              >
+                <Send size={15} /> Kirim Info ke WA CMT
+              </a>
+            )}
             <Link href="/dashboard-cmt" className="btn btn-secondary" style={{ display: "flex", alignItems: "center", gap: 8, background: "white" }}>
               <Activity size={16} /> Dashboard CMT
             </Link>

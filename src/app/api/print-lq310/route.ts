@@ -347,8 +347,9 @@ function buildEscpSpkJahit(payload: {
   pushSpec("Jahitan", po.jenis_jahitan || pemotongan?.jenis_jahitan || "Rantai (Chainstitch), Obras 5 Benang, Make-up Jeans");
   pushSpec("Benang", po.tipe_benang || pemotongan?.tipe_benang || "Benang Astra Jeans 20/2");
   pushSpec("Resleting", po.tipe_resleting || pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5");
-  if (po.catatan || pemotongan?.catatan_jahitan) {
-    pushSpec("Catatan", po.catatan || pemotongan?.catatan_jahitan);
+  const rawPoCatatan = String(po.catatan || pemotongan?.catatan_jahitan || "").trim();
+  if (rawPoCatatan && !/^Jahitan:\s*.+\|\s*Benang:/i.test(rawPoCatatan)) {
+    pushSpec("Catatan", rawPoCatatan);
   }
   lines.push(hrSingle);
 
@@ -382,9 +383,24 @@ function buildEscpSpkJahit(payload: {
   );
   lines.push(hrSingle);
 
-  // [C] BAHAN PENDUKUNG & AKSESORIS
+  // [C] BAHAN PENDUKUNG & AKSESORIS (Proporsional sesuai porsi PO)
   lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS KELUAR${BOLD_OFF}`);
-  const items = Array.isArray(pemotongan?.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+  const items = (() => {
+    if (Array.isArray(po.item_pendukung_used) && po.item_pendukung_used.length > 0) return po.item_pendukung_used;
+    const src = Array.isArray(pemotongan?.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
+    const pTotal = Number(pemotongan?.total_pcs) || 0;
+    if (pTotal > 0 && totalPcs > 0 && totalPcs < pTotal) {
+      return src.map((it: any) => {
+        const origQty = Number(it.qty) || 0;
+        const isPerPcs = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+        const scaledQty = isPerPcs && origQty === pTotal
+          ? totalPcs
+          : Math.max(origQty > 0 ? 1 : 0, Math.round((origQty * totalPcs) / pTotal));
+        return { ...it, qty: scaledQty };
+      });
+    }
+    return src;
+  })();
   if (items.length > 0) {
     items.forEach((it: any, idx: number) => {
       const qtyStr = `${it.qty ?? 0} ${cleanAscii(it.satuan || "Pcs")}`;
