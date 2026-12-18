@@ -2301,13 +2301,32 @@ export default function BuatPOProduksi() {
                       </select>
                     </div>
                   </div>
+                  {selectedPemotongan && (selectedPemotongan.jenis_jahitan || selectedPemotongan.tipe_benang || selectedPemotongan.tipe_resleting) && (
+                    <div style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 8, padding: "7px 10px", marginBottom: 10, fontSize: 11, color: "#334155", lineHeight: 1.45 }}>
+                      <div style={{ fontSize: 10, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 3 }}>
+                        🧵 Spesifikasi Jahitan dari SPK Potong (Otomatis Tercetak di Surat Jalan):
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 12px" }}>
+                        {selectedPemotongan.jenis_jahitan && (
+                          <span><strong>Jahitan:</strong> {selectedPemotongan.jenis_jahitan}</span>
+                        )}
+                        {selectedPemotongan.tipe_benang && (
+                          <span><strong>Benang:</strong> {selectedPemotongan.tipe_benang}</span>
+                        )}
+                        {selectedPemotongan.tipe_resleting && (
+                          <span><strong>Resleting:</strong> {selectedPemotongan.tipe_resleting}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
-                      Instruksi Jahitan (Opsional — otomatis ditarik dari SPK Potong)
+                      Catatan Tambahan / Instruksi Khusus untuk CMT (Opsional)
                     </label>
                     <input
                       type="text"
-                      placeholder="Misal: Jahit benang emas jeans..."
+                      placeholder="Misal: Tolong jahit lebih rapi di bagian saku belakang..."
                       style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1.5px solid #CBD5E1", fontSize: 12, color: "#0F172A", background: "#F8FAFC", outline: "none" }}
                       value={form.catatan}
                       onChange={e => setForm({ ...form, catatan: e.target.value })}
