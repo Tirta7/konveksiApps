@@ -1729,7 +1729,7 @@ export default function AlurProduksiPage() {
           </p>
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))", gap: 16 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))", gap: 16, alignItems: "start" }}>
           {filteredActivePoItems.map(({ po_id, stageEntry }) => {
             const po = getPO(po_id);
             if (!po) return null;
@@ -2395,8 +2395,9 @@ export default function AlurProduksiPage() {
                                   return (
                                     <div key={i} title={info.hint} style={{ 
                                       display: "flex", 
+                                      flexDirection: isReject || isRework ? "column" : "row",
                                       justifyContent: "space-between", 
-                                      alignItems: "center", 
+                                      alignItems: isReject || isRework ? "stretch" : "center", 
                                       fontSize: 11, 
                                       color: "#475569", 
                                       background: isReject ? "#FFFBFB" : isRework ? "#FFFBEB" : "#FFFFFF", 
@@ -2660,25 +2661,44 @@ export default function AlurProduksiPage() {
                     </Link>
 
                     <div style={{ display: "flex", gap: 6 }}>
-                      <button
-                        onClick={() => openTransferModal(po, activeStageObj)}
-                        style={{
-                          padding: "7px 14px",
-                          fontSize: 12,
-                          borderRadius: 8,
-                          border: "none",
-                          background: "linear-gradient(135deg, #1E40AF 0%, #2563EB 100%)",
-                          color: "#FFFFFF",
-                          fontWeight: 800,
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          boxShadow: "0 2px 6px rgba(37,99,235,0.2)"
-                        }}
-                      >
-                        <Send size={13} /> Kirim ke Pos Berikutnya
-                      </button>
+                      {isPoComplete || liveStatus?.isPipelineFullyDone ? (
+                        <span
+                          style={{
+                            padding: "7px 12px",
+                            fontSize: 11.5,
+                            borderRadius: 8,
+                            background: "#ECFDF5",
+                            border: "1px solid #A7F3D0",
+                            color: "#065F46",
+                            fontWeight: 800,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5
+                          }}
+                        >
+                          <CheckCircle2 size={13} /> Selesai di Gudang (100%)
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => openTransferModal(po, activeStageObj)}
+                          style={{
+                            padding: "7px 14px",
+                            fontSize: 12,
+                            borderRadius: 8,
+                            border: "none",
+                            background: "linear-gradient(135deg, #1E40AF 0%, #2563EB 100%)",
+                            color: "#FFFFFF",
+                            fontWeight: 800,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            boxShadow: "0 2px 6px rgba(37,99,235,0.2)"
+                          }}
+                        >
+                          <Send size={13} /> Kirim ke Pos Berikutnya
+                        </button>
+                      )}
                     </div>
                   </div>
 
