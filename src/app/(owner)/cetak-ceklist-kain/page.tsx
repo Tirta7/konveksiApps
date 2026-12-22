@@ -432,7 +432,7 @@ function CetakCeklistKainInner() {
         {rawPreviewText !== null && (
           <div style={{ background: "#0F172A", color: "#E2E8F0", borderRadius: 8, padding: 12, overflowX: "auto" }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#38BDF8", marginBottom: 6 }}>
-              Preview RAW ESC/P2 Epson LQ-310 (80 Kolom / 10 CPI Pica — Besar &amp; Lega untuk Ditulis Pulpen):
+              Preview RAW ESC/P2 Epson LQ-310 (96 Kolom / 12 CPI Elite — Format Spreadsheet Tulis Tangan):
             </div>
             <pre style={{ margin: 0, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11, lineHeight: 1.4 }}>
               {rawPreviewText}
@@ -513,23 +513,18 @@ function CetakCeklistKainInner() {
                   </tr>
                 </thead>
                 <tbody>
-                  {Array.from({ length: totalRows }).map((_, idx) => {
-                    const roll = allRolls[idx];
-                    return (
+                  {Array.from({ length: totalRows }).map((_, idx) => (
                       <tr key={idx}>
                         <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", fontWeight: 700 }}>{idx + 1}</td>
-                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}>[ &nbsp; ]</td>
-                        <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right", fontWeight: 800 }}>
-                          {roll ? (Number.isInteger(roll.meter) ? roll.meter : roll.meter.toFixed(1)) : ""}
-                        </td>
+                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", whiteSpace: "nowrap" }}>[ ]</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right" }}></td>
                         <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
                         <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
                         {activeSizes.map((sz) => (
                           <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 22 }}></td>
                         ))}
                       </tr>
-                    );
-                  })}
+                    ))}
                   <tr style={{ background: "#F1F5F9", fontWeight: 900 }}>
                     <td colSpan={2} style={{ border: "1.5px solid #000", padding: "4px 4px", textAlign: "center" }}>TOTAL</td>
                     <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>

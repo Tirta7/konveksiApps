@@ -551,12 +551,9 @@ function buildEscpCeklistKain(payload: {
   const blankSizeCells = sizeCols.map(() => " ".repeat(eachSizeW)).join("|");
 
   for (let i = 0; i < maxRows; i++) {
-    const roll = allRolls[i];
     const noStr = padL(String(i + 1), 2);
     const cekStr = "[ ]";
-    const rollStr = roll
-      ? padL(Number.isInteger(roll.meter) ? String(roll.meter) : roll.meter.toFixed(1), 6) + " "
-      : "       ";
+    const rollStr = "       "; // Dikosongkan agar tukang potong mengisi manual panjang roll yang dipakai
     const tikelStr = "     ";
     const pcsStr = "     ";
     lines.push(`${noStr}|${cekStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
