@@ -216,14 +216,17 @@ function buildEscpPoPotongan(payload: {
   );
   lines.push(hrSingle);
 
-  // SECTION [C] BAHAN PENDUKUNG & AKSESORIS KELUAR (RINGKAS & JELAS)
-  lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS KELUAR${BOLD_OFF}`);
+  // SECTION [C] BAHAN PENDUKUNG & AKSESORIS (RINGKAS & JELAS)
+  lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS${BOLD_OFF}`);
   const items = Array.isArray(pemotongan.item_pendukung_used) ? pemotongan.item_pendukung_used : [];
   if (items.length > 0) {
     items.forEach((it: any, idx: number) => {
-      const qtyStr = `${it.qty ?? 0} ${cleanAscii(it.satuan || "Pcs")}`;
+      const isCmt = it.sumber === "cmt";
+      const srcTag = isCmt ? " [Dari CMT]" : it.sumber === "beli_order" ? " [Beli]" : "";
+      const qtyStr = Number(it.qty) > 0 ? `${it.qty} ${cleanAscii(it.satuan || "Pcs")}` : (isCmt ? "Dari CMT" : "-");
+      const rightCheck = isCmt ? "Info CMT" : "[ ] OK";
       lines.push(
-        ` ${idx + 1}. ${padR(it.nama_item || "-", 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  [ ] Sesuai`
+        ` ${idx + 1}. ${padR(`${cleanAscii(it.nama_item || "-")}${srcTag}`, 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  ${rightCheck}`
       );
     });
   } else {
@@ -403,9 +406,12 @@ function buildEscpSpkJahit(payload: {
   })();
   if (items.length > 0) {
     items.forEach((it: any, idx: number) => {
-      const qtyStr = `${it.qty ?? 0} ${cleanAscii(it.satuan || "Pcs")}`;
+      const isCmt = it.sumber === "cmt";
+      const srcTag = isCmt ? " [Dari CMT]" : it.sumber === "beli_order" ? " [Beli]" : "";
+      const qtyStr = Number(it.qty) > 0 ? `${it.qty} ${cleanAscii(it.satuan || "Pcs")}` : (isCmt ? "Dari CMT" : "-");
+      const rightCheck = isCmt ? "Info CMT" : "[ ] OK";
       lines.push(
-        ` ${idx + 1}. ${padR(it.nama_item || "-", 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  [ ] Sesuai`
+        ` ${idx + 1}. ${padR(`${cleanAscii(it.nama_item || "-")}${srcTag}`, 44)} : ${BOLD_ON}${padL(qtyStr, 13)}${BOLD_OFF}  ${rightCheck}`
       );
     });
   } else {

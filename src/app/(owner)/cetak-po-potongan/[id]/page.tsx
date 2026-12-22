@@ -507,8 +507,8 @@ export default function CetakPOPotonganPage() {
             display: "flex", 
             justifyContent: "space-between" 
           }}>
-            <span style={{ whiteSpace: "nowrap" }}>[C] SURAT JALAN BAHAN PENDUKUNG & AKSESORIS KELUAR</span>
-            <span style={{ fontSize: 8, fontWeight: "normal", whiteSpace: "nowrap" }}>Stok Gudang Terpotong</span>
+            <span style={{ whiteSpace: "nowrap" }}>[C] BAHAN PENDUKUNG &amp; AKSESORIS</span>
+            <span style={{ fontSize: 8, fontWeight: "normal", whiteSpace: "nowrap" }}>Pendataan &amp; Serah Terima Aksesoris</span>
           </div>
           {pemotongan.item_pendukung_used && pemotongan.item_pendukung_used.length > 0 ? (
             <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9 }}>
@@ -534,11 +534,13 @@ export default function CetakPOPotonganPage() {
                 {pemotongan.item_pendukung_used.map((it: any, idx: number) => (
                   <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "center", whiteSpace: "nowrap" }}>{idx + 1}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 8px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>{it.nama_item}</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "2px 8px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>
+                      {it.nama_item}{it.sumber === "cmt" ? " [Dari CMT]" : it.sumber === "beli_order" ? " [Beli Order]" : ""}
+                    </td>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{it.kategori}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>{it.qty}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{it.satuan}</td>
-                    <td style={{ padding: "2px 8px", color: "#333", fontSize: 8, whiteSpace: "nowrap" }}>[✓] Sesuai Fisik</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>{Number(it.qty) > 0 ? it.qty : "-"}</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{Number(it.qty) > 0 ? it.satuan : (it.sumber === "cmt" ? "CMT" : it.satuan)}</td>
+                    <td style={{ padding: "2px 8px", color: "#333", fontSize: 8, whiteSpace: "nowrap" }}>{it.sumber === "cmt" ? "Disediakan CMT" : "[ ] Sesuai Fisik"}</td>
                   </tr>
                 ))}
               </tbody>

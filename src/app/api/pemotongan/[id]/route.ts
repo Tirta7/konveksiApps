@@ -63,9 +63,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const isOldSelesai = existingData.status !== "Draft";
     const isNewSelesai = finalStatus !== "Draft";
 
-    // Revert old item pendukung stock if previously Selesai
+    // Revert old item pendukung stock if previously Selesai & sumber === "gudang"
     if (isOldSelesai && Array.isArray(existingData.item_pendukung_used)) {
       for (const oldItem of existingData.item_pendukung_used) {
+        if (oldItem.sumber && oldItem.sumber !== "gudang") continue;
         const itIdx = data.item_pendukung.findIndex((ip: any) => ip.id === Number(oldItem.item_id));
         if (itIdx !== -1) {
           data.item_pendukung[itIdx].stok = (Number(data.item_pendukung[itIdx].stok) || 0) + (Number(oldItem.qty) || 0);
@@ -73,9 +74,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       }
     }
 
-    // Deduct new item pendukung stock if new status is Selesai
+    // Deduct new item pendukung stock ONLY if new status is Selesai & sumber === "gudang"
     if (isNewSelesai && Array.isArray(body.item_pendukung_used)) {
       for (const newItem of body.item_pendukung_used) {
+        if (newItem.sumber !== "gudang") continue;
         const itIdx = data.item_pendukung.findIndex((ip: any) => ip.id === Number(newItem.item_id));
         if (itIdx !== -1) {
           data.item_pendukung[itIdx].stok = Math.max(0, (Number(data.item_pendukung[itIdx].stok) || 0) - (Number(newItem.qty) || 0));

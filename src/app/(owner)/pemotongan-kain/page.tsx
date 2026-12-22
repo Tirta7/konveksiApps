@@ -68,7 +68,7 @@ export default function PemotonganKainPage() {
     tipe_resleting: string;
     catatan_jahitan: string;
     isi_per_bundle: number;
-    item_pendukung_used: { item_id: number; nama_item: string; kategori: string; qty: number | ""; satuan: string }[];
+    item_pendukung_used: { item_id: number; nama_item: string; kategori: string; qty: number | ""; satuan: string; sumber?: "beli_order" | "cmt" | "gudang" }[];
   }>({ 
     tanggal: new Date().toISOString().split("T")[0], 
     nama_barang: "", 
@@ -162,6 +162,7 @@ export default function PemotonganKainPage() {
       return toast.error("Belum ada data item pendukung di Data Kain & Gudang");
     }
     const defaultItem = itemPendukungList[0];
+    const isBenang = /benang/i.test(String(defaultItem.kategori || defaultItem.nama || ""));
     setForm({
       ...form,
       item_pendukung_used: [
@@ -171,7 +172,8 @@ export default function PemotonganKainPage() {
           nama_item: defaultItem.nama,
           kategori: defaultItem.kategori,
           qty: "",
-          satuan: defaultItem.satuan || "Pcs"
+          satuan: defaultItem.satuan || "Pcs",
+          sumber: isBenang ? "cmt" : "beli_order"
         }
       ]
     });
@@ -182,12 +184,14 @@ export default function PemotonganKainPage() {
     if (field === "item_id") {
       const selected = itemPendukungList.find(it => it.id === Number(value));
       if (selected) {
+        const isBenang = /benang/i.test(String(selected.kategori || selected.nama || ""));
         updated[index] = {
           ...updated[index],
           item_id: selected.id,
           nama_item: selected.nama,
           kategori: selected.kategori,
-          satuan: selected.satuan || "Pcs"
+          satuan: selected.satuan || "Pcs",
+          sumber: isBenang ? "cmt" : (updated[index].sumber === "gudang" ? "gudang" : "beli_order")
         };
       }
     } else {
@@ -235,7 +239,7 @@ export default function PemotonganKainPage() {
         ...form, 
         total_pcs: totalPcs, 
         status: submitStatus,
-        item_pendukung_used: form.item_pendukung_used.filter(it => Number(it.qty) > 0)
+        item_pendukung_used: form.item_pendukung_used.filter(it => Number(it.qty) > 0 || it.sumber === "cmt")
       };
       const url = form.id ? `/api/pemotongan/${form.id}` : "/api/pemotongan";
       const method = form.id ? "PUT" : "POST";
@@ -2093,21 +2097,26 @@ export default function PemotonganKainPage() {
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                             {form.item_pendukung_used.map((it, idx) => {
                               const matchedItem = itemPendukungList.find((ip: any) => Number(ip.id) === Number(it.item_id));
+                              const isBenangItem = /benang/i.test(String(it.kategori || it.nama_item || ""));
+                              const sumber: "beli_order" | "cmt" | "gudang" = it.sumber || (isBenangItem ? "cmt" : "beli_order");
                               const maxStok = matchedItem ? Number(matchedItem.stok) || 0 : null;
-                              const isOverStok = maxStok !== null && Number(it.qty) > maxStok;
+                              const isOverStok = sumber === "gudang" && maxStok !== null && Number(it.qty) > maxStok;
                               const isPerPcsUnit = /^(pcs|pc|biji|buah|set|pasang)$/i.test(String(it.satuan || "").trim());
+                              const estHarga = sumber === "beli_order" && matchedItem?.harga_beli && Number(it.qty) > 0
+                                ? Number(matchedItem.harga_beli) * Number(it.qty)
+                                : 0;
                               return (
-                              <div key={idx} style={{ background: isOverStok ? "#FEF2F2" : "#F8FAFC", padding: "7px 10px", borderRadius: 8, border: isOverStok ? "1px solid #FCA5A5" : "none" }}>
+                              <div key={idx} style={{ background: isOverStok ? "#FEF2F2" : sumber === "cmt" ? "#F5F3FF" : "#F8FAFC", padding: "7px 10px", borderRadius: 8, border: isOverStok ? "1px solid #FCA5A5" : sumber === "cmt" ? "1px solid #DDD6FE" : "1px solid #E2E8F0" }}>
                                 <div style={{ display: "grid", gridTemplateColumns: "1.65fr 1fr 24px", gap: 6, alignItems: "center" }}>
                                   <select
                                     className="form-control"
-                                    style={{ fontSize: 11, padding: "5px 6px", border: "1px solid #CBD5E1" }}
+                                    style={{ fontSize: 11, padding: "5px 6px", border: "1px solid #CBD5E1", background: "#FFF" }}
                                     value={it.item_id}
                                     onChange={e => handleItemPendukungChange(idx, "item_id", e.target.value)}
                                   >
                                     {itemPendukungList.map(item => (
                                       <option key={item.id} value={item.id}>
-                                        {item.nama} (Stok: {item.stok} {item.satuan})
+                                        {item.nama} ({item.satuan})
                                       </option>
                                     ))}
                                   </select>
@@ -2116,8 +2125,8 @@ export default function PemotonganKainPage() {
                                     <input
                                       type="number"
                                       className="form-control"
-                                      placeholder="Jml"
-                                      style={{ fontSize: 11, padding: "5px 6px", width: "100%", border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1" }}
+                                      placeholder={sumber === "cmt" ? "Catat" : "Jml"}
+                                      style={{ fontSize: 11, padding: "5px 6px", width: "100%", border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1", background: "#FFF" }}
                                       value={it.qty}
                                       onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
                                     />
@@ -2151,6 +2160,46 @@ export default function PemotonganKainPage() {
                                   >
                                     <X size={15} />
                                   </button>
+                                </div>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 5 }}>
+                                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                    {[
+                                      { key: "beli_order", label: "🛒 Beli Sesuai Order", activeBg: "#EFF6FF", activeFg: "#1D4ED8", activeBd: "#93C5FD" },
+                                      { key: "cmt", label: "🧵 Dari CMT", activeBg: "#EDE9FE", activeFg: "#6D28D9", activeBd: "#C4B5FD" },
+                                      { key: "gudang", label: `📦 Stok Gudang (${maxStok ?? 0})`, activeBg: "#ECFDF5", activeFg: "#047857", activeBd: "#6EE7B7" },
+                                    ].map(opt => {
+                                      const active = sumber === opt.key;
+                                      return (
+                                        <button
+                                          key={opt.key}
+                                          type="button"
+                                          onClick={() => handleItemPendukungChange(idx, "sumber", opt.key)}
+                                          style={{
+                                            fontSize: 9.5,
+                                            fontWeight: active ? 800 : 600,
+                                            padding: "2px 6px",
+                                            borderRadius: 5,
+                                            border: `1px solid ${active ? opt.activeBd : "#E2E8F0"}`,
+                                            background: active ? opt.activeBg : "#FFF",
+                                            color: active ? opt.activeFg : "#64748B",
+                                            cursor: "pointer",
+                                          }}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {estHarga > 0 && (
+                                    <span style={{ fontSize: 10, fontWeight: 700, color: "#1D4ED8" }}>
+                                      Est. Beli: Rp {estHarga.toLocaleString("id-ID")}
+                                    </span>
+                                  )}
+                                  {sumber === "cmt" && (
+                                    <span style={{ fontSize: 10, fontWeight: 700, color: "#6D28D9" }}>
+                                      Disediakan CMT (dicatat di SPK)
+                                    </span>
+                                  )}
                                 </div>
                                 {isOverStok && (
                                   <div style={{ fontSize: 10, fontWeight: 700, color: "#B91C1C", marginTop: 4 }}>

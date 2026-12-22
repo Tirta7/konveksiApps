@@ -109,9 +109,10 @@ export async function POST(req: Request) {
     }
   }
 
-  // Kurangi stok item pendukung (benang, resleting, kancing, dll) jika bukan Draft
+  // Kurangi stok item pendukung HANYA jika sumber === "gudang" (jika beli_order / cmt tidak memotong stok gudang)
   if (finalStatus !== "Draft" && data.item_pendukung && Array.isArray(body.item_pendukung_used)) {
     for (const itemUsed of body.item_pendukung_used) {
+      if (itemUsed.sumber !== "gudang") continue;
       const itIdx = data.item_pendukung.findIndex((ip: any) => ip.id === Number(itemUsed.item_id));
       if (itIdx !== -1) {
         const qtyUsed = Number(itemUsed.qty) || 0;
