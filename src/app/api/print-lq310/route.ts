@@ -514,6 +514,9 @@ function buildEscpCeklistKain(payload: {
   });
 
   const totalStokM = activeKains.reduce((s: number, k: any) => s + (Number(k.stok_meter) || 0), 0);
+  const kainInfoName = activeKains.length > 0
+    ? activeKains.map((k: any) => `${cleanAscii(k.nama_kain)}${k.warna ? ` (${cleanAscii(k.warna)})` : ""}`).join(", ")
+    : "-";
 
   const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
   const titleRight = "NOTA KAIN & SPK POTONG (ROLL / TIKEL / PCS)";
@@ -522,9 +525,13 @@ function buildEscpCeklistKain(payload: {
   const tglStr = cleanAscii(tanggalBeli) || "-";
   const tpStr = cleanAscii(tukangNama) || "__________________";
   const mdlStr = cleanAscii(modelNama) || "__________________";
-  const notaBlank = "Nota Kain: ______________________________";
-  const stokAndDate = `Stok: ${totalStokM.toFixed(1)}m (${allRolls.length} Roll) | Tgl Beli: ${tglStr}`;
-  lines.push(`${BOLD_ON}${notaBlank}${BOLD_OFF}${padL(stokAndDate, W - notaBlank.length)}`);
+  const notaBlank = "Nota Kain: ______________________";
+  const rightBudget = W - notaBlank.length - 1; // 62 char
+  const tailInfo = ` | ${totalStokM.toFixed(1)}m (${allRolls.length} Roll) | Beli: ${tglStr}`;
+  const maxNameLen = Math.max(8, rightBudget - 6 - tailInfo.length); // 6 = "Info: ".length
+  const shortKainName = kainInfoName.length > maxNameLen ? kainInfoName.slice(0, maxNameLen) : kainInfoName;
+  const stokAndDate = `Info: ${shortKainName}${tailInfo}`;
+  lines.push(`${BOLD_ON}${notaBlank}${BOLD_OFF} ${padL(stokAndDate, rightBudget)}`);
   lines.push(padR(`Tukang Potong: ${tpStr}  |  Model: ${mdlStr}  |  Warna: ________________`, W));
   lines.push(hrDouble);
 

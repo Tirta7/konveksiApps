@@ -538,7 +538,7 @@ function CetakCeklistKainInner() {
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontWeight: 900, fontSize: 12 }}>NOTA KAIN &amp; SPK POTONG (ROLL / TIKEL / PCS)</div>
                   <div style={{ fontSize: 10, fontWeight: 700, marginTop: 2 }}>
-                    Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl Beli: {tanggalBeliKain}
+                    Info Kain: <strong>{chosenKains.map((k) => `${k.nama_kain}${k.warna ? ` (${k.warna})` : ""}`).join(", ") || "-"}</strong> · Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl Beli: {tanggalBeliKain}
                   </div>
                 </div>
               </div>
