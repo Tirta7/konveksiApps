@@ -580,8 +580,15 @@ function buildEscpCeklistKain(payload: {
   lines.push(
     `${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}`
   );
-  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin setelah potong.";
-  const footR = paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\"";
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const min = String(now.getMinutes()).padStart(2, "0");
+  const printedAtStr = `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin.";
+  const footR = `Cetak: ${printedAtStr} | ${paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\""}`;
   lines.push(`${padR(footL, W - footR.length)}${footR}`);
 
   if (plainPreview) {

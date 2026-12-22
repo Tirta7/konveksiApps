@@ -642,7 +642,13 @@ function CetakCeklistKainInner() {
 
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
                 <span>Tikel = jumlah bolak-balik gelaran 1 roll kain. Serahkan ke Admin setelah potong.</span>
-                <span>Epson LQ-310 Ready · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
+                <span>
+                  Dicetak: {(() => {
+                    const n = new Date();
+                    const p = (v: number) => String(v).padStart(2, "0");
+                    return `${p(n.getDate())}/${p(n.getMonth() + 1)}/${n.getFullYear()} ${p(n.getHours())}:${p(n.getMinutes())}`;
+                  })()} · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}
+                </span>
               </div>
             </div>
           );
