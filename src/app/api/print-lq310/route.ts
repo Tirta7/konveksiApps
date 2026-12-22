@@ -523,8 +523,8 @@ function buildEscpCeklistKain(payload: {
   lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
 
   const tglStr = cleanAscii(tanggalBeli) || "-";
-  const tpStr = cleanAscii(tukangNama) || "__________________";
-  const mdlStr = cleanAscii(modelNama) || "__________________";
+  const tpStr = cleanAscii(tukangNama) || "______________";
+  const mdlStr = cleanAscii(modelNama) || "______________";
   const notaBlank = "Nota Kain: ______________________";
   const rightBudget = W - notaBlank.length - 1; // 62 char
   const tailInfo = ` | ${totalStokM.toFixed(1)}m (${allRolls.length} Roll) | Beli: ${tglStr}`;
@@ -532,7 +532,7 @@ function buildEscpCeklistKain(payload: {
   const shortKainName = kainInfoName.length > maxNameLen ? kainInfoName.slice(0, maxNameLen) : kainInfoName;
   const stokAndDate = `Info: ${shortKainName}${tailInfo}`;
   lines.push(`${BOLD_ON}${notaBlank}${BOLD_OFF} ${padL(stokAndDate, rightBudget)}`);
-  lines.push(padR(`Tukang Potong: ${tpStr}  |  Model: ${mdlStr}  |  Warna: ________________`, W));
+  lines.push(padR(`Tgl Potong: __/__/__ | Tukang: ${tpStr} | Model: ${mdlStr} | Warna: ___________`, W));
   lines.push(hrDouble);
 
   // Hitung lebar kolom SIZE dinamis agar pas 96 kolom

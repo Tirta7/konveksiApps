@@ -4,8 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Printer, ArrowLeft, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
 
 const SIZE_PRESETS: Record<string, { label: string; sizes: string[] }> = {
-  xs_5l: { label: "XS – 5L (Format Spreadsheet)", sizes: ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "4L", "5L"] },
-  s_xxxl: { label: "S – XXXL (6 Ukuran)", sizes: ["S", "M", "L", "XL", "XXL", "XXXL"] },
+  xs_5l: { label: "XS – 5L (Format Spreadsheet)", sizes: ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"] },
+  s_xxxl: { label: "S – 3XL (6 Ukuran)", sizes: ["S", "M", "L", "XL", "XXL", "3XL"] },
   jeans: { label: "Jeans 28 – 36", sizes: ["28", "29", "30", "31", "32", "33", "34", "36"] },
   anak: { label: "Anak 4 – 12", sizes: ["4", "6", "8", "10", "12"] },
 };
@@ -273,11 +273,12 @@ function CetakCeklistKainInner() {
         return;
       }
       if (data.printerStatus) setPrinterStatus(data.printerStatus);
-      setPrintFeedback(
-        res.ok && data.ok
-          ? { type: "ok", text: data.message || "Form Ceklist Kain berhasil dikirim ke Epson LQ-310!" }
-          : { type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" }
-      );
+      if (res.ok && data.ok) {
+        setPrintFeedback({ type: "ok", text: data.message || "Form Ceklist Kain berhasil dikirim ke Epson LQ-310!" });
+        setTimeout(() => loadPrinters(selectedPrinter || detectedLq310 || undefined), 2500);
+      } else {
+        setPrintFeedback({ type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" });
+      }
     } catch (err: any) {
       setPrintFeedback({ type: "err", text: err?.message || "Gagal menghubungi server cetak" });
     } finally {
@@ -349,32 +350,56 @@ function CetakCeklistKainInner() {
 
         {/* PANEL PRINTER LQ-310 */}
         <div style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 8, padding: "8px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 800, color: "#0F172A" }}>🖨️ Printer LQ-310:</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#0F172A", whiteSpace: "nowrap" }}>🖨️ LQ-310:</span>
             <select
               value={selectedPrinter}
               onChange={(e) => {
                 setSelectedPrinter(e.target.value);
                 loadPrinters(e.target.value);
               }}
-              style={{ fontSize: 11.5, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", fontWeight: 600 }}
+              style={{ fontSize: 11, padding: "4px 7px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", fontWeight: 600, maxWidth: 180 }}
             >
-              <option value="">{detectedLq310 ? `Otomatis (${detectedLq310})` : "-- Belum ada printer LQ-310 --"}</option>
+              <option value="">{detectedLq310 ? `Otomatis (${detectedLq310})` : "-- Belum ada printer --"}</option>
               {printers.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
             {printerStatus && (selectedPrinter || detectedLq310) && (
-              <span style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 8px", borderRadius: 999, background: printerStatus.state === "idle" ? "#DCFCE7" : "#FEE2E2", color: printerStatus.state === "idle" ? "#166534" : "#991B1B" }}>
-                {printerStatus.state === "idle" ? "● Siap Cetak" : printerStatus.state === "disabled" ? "● Ter-pause" : `● Mencetak (${printerStatus.pendingJobs})`}
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  padding: "3px 8px",
+                  borderRadius: 999,
+                  whiteSpace: "nowrap",
+                  background:
+                    printerStatus.state === "idle"
+                      ? "#DCFCE7"
+                      : printerStatus.state === "printing"
+                      ? "#DBEAFE"
+                      : "#FEE2E2",
+                  color:
+                    printerStatus.state === "idle"
+                      ? "#166534"
+                      : printerStatus.state === "printing"
+                      ? "#1D4ED8"
+                      : "#991B1B",
+                }}
+              >
+                {printerStatus.state === "idle"
+                  ? "● Siap Cetak"
+                  : printerStatus.state === "disabled"
+                  ? "● Ter-pause"
+                  : `● Mencetak (${printerStatus.pendingJobs})`}
               </span>
             )}
-            <button onClick={() => loadPrinters(selectedPrinter || detectedLq310 || undefined)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", cursor: "pointer", fontSize: 11, fontWeight: 600 }}>
-              <RefreshCw size={12} /> Cek Ulang
+            <button onClick={() => loadPrinters(selectedPrinter || detectedLq310 || undefined)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", cursor: "pointer", fontSize: 10.5, fontWeight: 600, whiteSpace: "nowrap" }}>
+              <RefreshCw size={11} /> Cek Ulang
             </button>
-            <button onClick={handleResetQueue} disabled={isResettingQueue} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid #FDBA74", background: "#FFF7ED", cursor: "pointer", fontSize: 11, color: "#9A3412", fontWeight: 700 }}>
+            <button onClick={handleResetQueue} disabled={isResettingQueue} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #FDBA74", background: "#FFF7ED", cursor: "pointer", fontSize: 10.5, color: "#9A3412", fontWeight: 700, whiteSpace: "nowrap" }}>
               🧹 {isResettingQueue ? "Membersihkan..." : "Bersihkan & Aktifkan"}
             </button>
-            <button onClick={handleTestPrint} disabled={isTestingPrint} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", cursor: "pointer", fontSize: 11, color: "#1D4ED8", fontWeight: 700 }}>
-              🧪 {isTestingPrint ? "Tes..." : "Tes Cetak (LQ-310 OK)"}
+            <button onClick={handleTestPrint} disabled={isTestingPrint} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", cursor: "pointer", fontSize: 10.5, color: "#1D4ED8", fontWeight: 700, whiteSpace: "nowrap" }}>
+              🧪 {isTestingPrint ? "Tes..." : "Tes Cetak"}
             </button>
           </div>
 
@@ -531,22 +556,23 @@ function CetakCeklistKainInner() {
                   <div style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>
                     {pengaturan.nama_usaha || "KONVEKSI APPS"}
                   </div>
-                  <div style={{ fontSize: 11, fontWeight: 800, marginTop: 2 }}>
-                    Nota Kain: <span style={{ display: "inline-block", minWidth: 210, borderBottom: "1px solid #000" }}>&nbsp;</span>
+                  <div style={{ fontSize: 11, fontWeight: 800, marginTop: 3 }}>
+                    Nota Kain: <span style={{ fontWeight: 400 }}>______________________</span>
                   </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontWeight: 900, fontSize: 12 }}>NOTA KAIN &amp; SPK POTONG (ROLL / TIKEL / PCS)</div>
-                  <div style={{ fontSize: 10, fontWeight: 700, marginTop: 2 }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, marginTop: 3 }}>
                     Info Kain: <strong>{chosenKains.map((k) => `${k.nama_kain}${k.warna ? ` (${k.warna})` : ""}`).join(", ") || "-"}</strong> · Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl Beli: {tanggalBeliKain}
                   </div>
                 </div>
               </div>
 
-              <div style={{ fontSize: 10.5, marginBottom: 8, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-                <span>Tukang Potong: <strong>{selectedTukangNama || "__________________"}</strong></span>
-                <span>Model Pola: <strong>{selectedModelNama || "__________________"}</strong></span>
-                <span>Varian Warna: <strong>__________________</strong></span>
+              <div style={{ fontSize: 10, marginBottom: 8, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                <span>Tgl Potong: <strong>___/___/_____</strong></span>
+                <span>Tukang Potong: <strong>{selectedTukangNama || "______________"}</strong></span>
+                <span>Model Pola: <strong>{selectedModelNama || "______________"}</strong></span>
+                <span>Warna: <strong>____________</strong></span>
               </div>
 
               {/* TABEL SPREADSHEET: NO | CEK | ROLL | TIKEL | PCS | SIZE (XS .. 5L) */}
