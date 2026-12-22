@@ -4,7 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Printer, ArrowLeft, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
 
 const SIZE_PRESETS: Record<string, { label: string; sizes: string[] }> = {
-  s_xxxl: { label: "S – XXXL (Standar)", sizes: ["S", "M", "L", "XL", "XXL", "XXXL"] },
+  xs_5l: { label: "XS – 5L (Format Spreadsheet)", sizes: ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "4L", "5L"] },
+  s_xxxl: { label: "S – XXXL (6 Ukuran)", sizes: ["S", "M", "L", "XL", "XXL", "XXXL"] },
   jeans: { label: "Jeans 28 – 36", sizes: ["28", "29", "30", "31", "32", "33", "34", "36"] },
   anak: { label: "Anak 4 – 12", sizes: ["4", "6", "8", "10", "12"] },
 };
@@ -20,7 +21,7 @@ function CetakCeklistKainInner() {
   const [kategoriList, setKategoriList] = useState<any[]>([]);
   const [selectedTukangNama, setSelectedTukangNama] = useState("");
   const [selectedModelNama, setSelectedModelNama] = useState("");
-  const [sizePresetKey, setSizePresetKey] = useState<"s_xxxl" | "jeans" | "anak">("s_xxxl");
+  const [sizePresetKey, setSizePresetKey] = useState<"xs_5l" | "s_xxxl" | "jeans" | "anak">("xs_5l");
 
   const [pengaturan, setPengaturan] = useState<any>({
     nama_usaha: "KONVEKSI APPS | JEANS PRODUCTION",
@@ -440,126 +441,133 @@ function CetakCeklistKainInner() {
         )}
       </div>
 
-      {/* PRINTABLE SHEET PREVIEW (BROWSER & REFERENCE) */}
+      {/* PRINTABLE SHEET PREVIEW (FORMAT SPREADSHEET: NO | CEK | ROLL | TIKEL | PCS | SIZE XS-5L) */}
       <div className="print-container" style={{ width: "100%", maxWidth: 840 }}>
-        <div
-          className="dotmatrix-sheet"
-          style={{
-            background: "white",
-            color: "#000",
-            fontFamily: "'Courier New', Courier, monospace",
-            fontSize: 11,
-            lineHeight: 1.35,
-            padding: "16px 20px",
-            border: "1px dashed #334155",
-          }}
-        >
-          {/* HEADER */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #000", paddingBottom: 6, marginBottom: 8 }}>
-            <div>
-              <div style={{ fontSize: 15, fontWeight: 800, textTransform: "uppercase" }}>
-                {pengaturan.nama_usaha || "KONVEKSI APPS"}
-              </div>
-              <div style={{ fontSize: 10 }}>
-                Tgl: {new Date().toLocaleDateString("id-ID")} | Tukang Potong: <strong>{selectedTukangNama || "__________________"}</strong> | Model: <strong>{selectedModelNama || "__________________"}</strong>
-              </div>
-            </div>
-            <div style={{ textAlign: "right", fontWeight: 800, fontSize: 13 }}>
-              FORM CEKLIST KAIN &amp; HASIL POTONG
-            </div>
-          </div>
+        {(() => {
+          const allRolls: { kain: string; meter: number }[] = [];
+          chosenKains.forEach((k) => {
+            (Array.isArray(k.rolls) ? k.rolls : []).forEach((r: any) => {
+              allRolls.push({ kain: k.nama_kain, meter: Number(r.meter || 0) });
+            });
+          });
+          const totalStokM = chosenKains.reduce((s, k) => s + (Number(k.stok_meter) || 0), 0);
+          const minRows = paperSize === "half" ? 10 : 16;
+          const totalRows = Math.max(minRows, allRolls.length);
 
-          {/* [1] DAFTAR ROLL KAIN */}
-          <div style={{ border: "1px solid #000", marginBottom: 10 }}>
-            <div style={{ background: "#F1F5F9", borderBottom: "1px solid #000", padding: "4px 8px", fontWeight: 800, fontSize: 10.5 }}>
-              [1] CEKLIST ROLL KAIN YANG DIAMBIL (CENTANG [✓] ROLL YANG DIPOTONG)
-            </div>
-            <div style={{ padding: "8px 10px" }}>
-              {chosenKains.length === 0 ? (
-                <div style={{ fontStyle: "italic", color: "#64748B" }}>Pilih minimal 1 kain di panel atas.</div>
-              ) : (
-                chosenKains.map((k) => {
-                  const rolls = Array.isArray(k.rolls) ? k.rolls : [];
-                  return (
-                    <div key={k.id} style={{ marginBottom: 8 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, borderBottom: "1px dotted #94A3B8", paddingBottom: 3, marginBottom: 6 }}>
-                        <span>KAIN: {k.nama_kain} {k.warna ? `(${k.warna})` : ""}</span>
-                        <span>Stok Gudang: {Number(k.stok_meter || 0).toFixed(1)} M ({rolls.length} Roll)</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px 12px" }}>
-                        {rolls.map((r: any, idx: number) => (
-                          <div key={r.id || idx} style={{ fontSize: 11, fontWeight: 700 }}>
-                            [ &nbsp; ] Roll #{idx + 1} ({Number(r.meter || 0).toFixed(1)} m)
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-              <div style={{ borderTop: "1px dashed #94A3B8", paddingTop: 6, marginTop: 4, fontWeight: 700, fontSize: 10.5 }}>
-                Total Diambil: ______ Roll &nbsp;|&nbsp; Total Meter: _________ M &nbsp;|&nbsp; Varian Warna: _______________________
+          return (
+            <div
+              className="dotmatrix-sheet"
+              style={{
+                background: "white",
+                color: "#000",
+                fontFamily: "'Courier New', Courier, monospace",
+                fontSize: 10.5,
+                lineHeight: 1.3,
+                padding: "14px 18px",
+                border: "1px dashed #334155",
+              }}
+            >
+              {/* HEADER */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "2px solid #000", paddingBottom: 5, marginBottom: 6 }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>
+                    {pengaturan.nama_usaha || "KONVEKSI APPS"}
+                  </div>
+                  <div style={{ fontSize: 11, fontWeight: 800, marginTop: 2 }}>
+                    Nota Kain: <span style={{ textDecoration: "underline" }}>{chosenKains.map((k) => `${k.nama_kain}${k.warna ? ` (${k.warna})` : ""}`).join(", ") || "-"}</span>
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontWeight: 900, fontSize: 12 }}>NOTA KAIN &amp; SPK POTONG (ROLL / TIKEL / PCS)</div>
+                  <div style={{ fontSize: 10, fontWeight: 700, marginTop: 2 }}>
+                    Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl: {new Date().toLocaleDateString("id-ID")}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
 
-          {/* [2] FORM TULIS MANUAL HASIL POTONGAN */}
-          <div style={{ border: "1px solid #000", marginBottom: 10 }}>
-            <div style={{ background: "#F1F5F9", borderBottom: "1px solid #000", padding: "4px 8px", fontWeight: 800, fontSize: 10.5 }}>
-              [2] HASIL POTONGAN PER UKURAN (DIISI MANUAL TUKANG POTONG → SERAHKAN KE ADMIN)
-            </div>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC" }}>
-                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "12%" }}>SIZE</th>
-                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "28%" }}>HASIL POTONG (PCS)</th>
-                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "25%" }}>JUMLAH IKAT (@20)</th>
-                  <th style={{ padding: "4px 8px", textAlign: "left", width: "35%" }}>CATATAN / WARNA</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeSizes.map((sz) => (
-                  <tr key={sz} style={{ borderBottom: "1px dotted #94A3B8" }}>
-                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px", fontWeight: 900 }}>{sz}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>______________ pcs</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>____________ ikat</td>
-                    <td style={{ padding: "5px 8px" }}>___________________________</td>
+              <div style={{ fontSize: 10.5, marginBottom: 8, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                <span>Tukang Potong: <strong>{selectedTukangNama || "__________________"}</strong></span>
+                <span>Model Pola: <strong>{selectedModelNama || "__________________"}</strong></span>
+                <span>Varian Warna: <strong>__________________</strong></span>
+              </div>
+
+              {/* TABEL SPREADSHEET: NO | CEK | ROLL | TIKEL | PCS | SIZE (XS .. 5L) */}
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10, tableLayout: "fixed" }}>
+                <thead>
+                  <tr style={{ background: "#F1F5F9" }}>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "4%", textAlign: "center" }}>NO</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "5%", textAlign: "center" }}>CEK</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "9%", textAlign: "center" }}>Roll<br />(m)</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "8%", textAlign: "center" }}>Tikel<br />(Lps)</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "8%", textAlign: "center" }}>Pcs</th>
+                    <th colSpan={activeSizes.length} style={{ border: "1px solid #000", padding: "3px 4px", textAlign: "center", fontWeight: 900 }}>
+                      SIZE (DIISI PCS OLEH TUKANG POTONG)
+                    </th>
                   </tr>
-                ))}
-                <tr style={{ borderTop: "1.5px solid #000", fontWeight: 800, background: "#F8FAFC" }}>
-                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>TOTAL</td>
-                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>______________ pcs</td>
-                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>____________ ikat</td>
-                  <td style={{ padding: "5px 8px" }}>Konsumsi: _______ cm/pcs</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                  <tr style={{ background: "#F8FAFC" }}>
+                    {activeSizes.map((sz) => (
+                      <th key={sz} style={{ border: "1px solid #000", padding: "3px 2px", textAlign: "center", fontWeight: 900 }}>
+                        {sz}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: totalRows }).map((_, idx) => {
+                    const roll = allRolls[idx];
+                    return (
+                      <tr key={idx}>
+                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", fontWeight: 700 }}>{idx + 1}</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}>[ &nbsp; ]</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right", fontWeight: 800 }}>
+                          {roll ? (Number.isInteger(roll.meter) ? roll.meter : roll.meter.toFixed(1)) : ""}
+                        </td>
+                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                        {activeSizes.map((sz) => (
+                          <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 22 }}></td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                  <tr style={{ background: "#F1F5F9", fontWeight: 900 }}>
+                    <td colSpan={2} style={{ border: "1.5px solid #000", padding: "4px 4px", textAlign: "center" }}>TOTAL</td>
+                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
+                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
+                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
+                    {activeSizes.map((sz) => (
+                      <td key={sz} style={{ border: "1.5px solid #000", padding: "4px 2px" }}></td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
 
-          {/* [3] TANDA TANGAN */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center", gap: 12, paddingTop: 6 }}>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 10.5 }}>TUKANG POTONG</div>
-              <div style={{ height: 30 }} />
-              <div>( .................... )</div>
-            </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 10.5 }}>GUDANG KAIN</div>
-              <div style={{ height: 30 }} />
-              <div>( .................... )</div>
-            </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 10.5 }}>ADMIN INPUT</div>
-              <div style={{ height: 30 }} />
-              <div>( .................... )</div>
-            </div>
-          </div>
+              {/* TANDA TANGAN 3 PIHAK */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center", gap: 12, paddingTop: 10 }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 10 }}>TUKANG POTONG</div>
+                  <div style={{ height: 26 }} />
+                  <div>( .................... )</div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 10 }}>GUDANG KAIN</div>
+                  <div style={{ height: 26 }} />
+                  <div>( .................... )</div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 10 }}>ADMIN INPUT</div>
+                  <div style={{ height: 26 }} />
+                  <div>( .................... )</div>
+                </div>
+              </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
-            <span>Serahkan lembar ini ke Admin untuk input ulang / menerbitkan SPK Potong.</span>
-            <span>Epson LQ-310 Ready · Continuous Form {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
-          </div>
-        </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
+                <span>Tikel = jumlah bolak-balik gelaran 1 roll kain. Serahkan ke Admin setelah potong.</span>
+                <span>Epson LQ-310 Ready · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

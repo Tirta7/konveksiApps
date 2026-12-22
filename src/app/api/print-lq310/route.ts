@@ -478,7 +478,7 @@ function buildEscpCeklistKain(payload: {
   const {
     kainList,
     pengaturan,
-    sizes = ["S", "M", "L", "XL", "XXL", "XXXL"],
+    sizes = ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"],
     tukangNama = "",
     modelNama = "",
     paperSize,
@@ -487,7 +487,9 @@ function buildEscpCeklistKain(payload: {
     plainPreview,
   } = payload;
 
-  const W = LINE_WIDTH; // 80 kolom (10 CPI Pica — besar, tegas, nyaman ditulis tangan)
+  // Format Spreadsheet (NO | CEK | ROLL | TIKEL | PCS | SIZE: XS..5L)
+  // Mode 12 CPI Elite (ESC M) = 96 kolom pada Continuous Form 9.5" -> kotak tulis tangan lega & tajam (LQ)
+  const W = 96;
   const BOLD_ON = plainPreview ? "" : `${ESC}E`;
   const BOLD_OFF = plainPreview ? "" : `${ESC}F`;
 
@@ -495,84 +497,85 @@ function buildEscpCeklistKain(payload: {
   const hrDouble = "=".repeat(W);
   const hrSingle = "-".repeat(W);
 
-  const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
-  const titleRight = "FORM CEKLIST KAIN & HASIL POTONG";
-  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
-
-  const tglStr = new Date().toLocaleDateString("id-ID");
-  const tpStr = cleanAscii(tukangNama) || "________________";
-  const mdlStr = cleanAscii(modelNama) || "________________";
-  lines.push(padR(`Tgl: ${tglStr} | Tukang Potong: ${tpStr} | Model: ${mdlStr}`, W));
-  lines.push(hrDouble);
-
-  // [1] DAFTAR ROLL KAIN TERSEDIA (CEKLIST [ ] ROLL YANG DIAMBIL)
-  lines.push(`${BOLD_ON}[1] CEKLIST ROLL KAIN YANG DIAMBIL (CENTANG [v] ROLL YANG DIPOTONG):${BOLD_OFF}`);
-
   const activeKains = (Array.isArray(kainList) ? kainList : []).filter(
     (k: any) => (Array.isArray(k.rolls) && k.rolls.length > 0) || Number(k.stok_meter) > 0
   );
 
-  if (activeKains.length === 0) {
-    lines.push(" (Tidak ada stok roll kain tersedia di gudang)");
-  } else {
-    activeKains.forEach((k: any) => {
-      const rolls = Array.isArray(k.rolls) ? k.rolls : [];
-      const headerKain = `KAIN: ${cleanAscii(k.nama_kain || "-").toUpperCase()}${k.warna ? ` (${cleanAscii(k.warna).toUpperCase()})` : ""}`;
-      const stokInfo = `Stok: ${Number(k.stok_meter || 0).toFixed(1)} M (${rolls.length} Roll)`;
-      lines.push(`${BOLD_ON}${padR(headerKain, W - stokInfo.length)}${stokInfo}${BOLD_OFF}`);
-
-      if (rolls.length > 0) {
-        // 3 kolom roll per baris (26 char x 3 = 78 char — lega untuk dicentang pulpen)
-        for (let i = 0; i < rolls.length; i += 3) {
-          const chunk = rolls.slice(i, i + 3);
-          const rowText = chunk
-            .map((r: any, offset: number) => {
-              const num = i + offset + 1;
-              const m = Number(r.meter || 0);
-              const mStr = Number.isInteger(m) ? `${m}m` : `${m.toFixed(1)}m`;
-              return padR(`[ ] Roll #${num} (${mStr})`, 26);
-            })
-            .join("");
-          lines.push(` ${rowText.trimEnd()}`);
-        }
-      } else {
-        lines.push(" [ ] Diambil: ________ M (Roll tidak dirinci)");
-      }
+  // Gabungkan semua roll dari kain terpilih
+  const allRolls: { kain: string; meter: number }[] = [];
+  activeKains.forEach((k: any) => {
+    const kName = cleanAscii(k.nama_kain || "-");
+    const rolls = Array.isArray(k.rolls) ? k.rolls : [];
+    rolls.forEach((r: any) => {
+      allRolls.push({ kain: kName, meter: Number(r.meter || 0) });
     });
-  }
-  lines.push("Total Diambil: _____ Roll | Total Meter: _______ M | Warna: ___________________");
-  lines.push(hrSingle);
-
-  // [2] FORM TULIS MANUAL HASIL POTONGAN PER UKURAN
-  lines.push(`${BOLD_ON}[2] HASIL POTONGAN PER UKURAN (DIISI TUKANG POTONG -> SERAHKAN KE ADMIN):${BOLD_OFF}`);
-  lines.push(
-    `${BOLD_ON}${padR("SIZE", 6)} | ${padR("HASIL POTONG (PCS)", 20)} | ${padR("JUMLAH IKAT (@20)", 19)} | ${padR("CATATAN / WARNA", 26)}${BOLD_OFF}`
-  );
-  lines.push(hrSingle);
-
-  const sizeRows = sizes.length > 0 ? sizes : ["S", "M", "L", "XL", "XXL", "XXXL"];
-  sizeRows.forEach((sz) => {
-    lines.push(
-      `${BOLD_ON}${padR(cleanAscii(sz).toUpperCase(), 6)}${BOLD_OFF} | ____________ pcs     | __________ ikat     | __________________________`
-    );
   });
-  lines.push(hrSingle);
-  lines.push(
-    `${BOLD_ON}${padR("TOTAL", 6)}${BOLD_OFF} | ____________ pcs     | __________ ikat     | Konsumsi: ______ cm/pcs`
+
+  const kainHeaderText = activeKains.length > 0
+    ? activeKains.map((k: any) => `${cleanAscii(k.nama_kain)}${k.warna ? ` (${cleanAscii(k.warna)})` : ""}`).join(", ")
+    : "-";
+  const totalStokM = activeKains.reduce((s: number, k: any) => s + (Number(k.stok_meter) || 0), 0);
+
+  const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
+  const titleRight = "NOTA KAIN & SPK POTONG (ROLL / TIKEL / PCS)";
+  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
+
+  const tglStr = new Date().toLocaleDateString("id-ID");
+  const tpStr = cleanAscii(tukangNama) || "______________";
+  const mdlStr = cleanAscii(modelNama) || "______________";
+  lines.push(`${BOLD_ON}Nota Kain: ${padR(kainHeaderText, 46)}${BOLD_OFF}${padL(`Stok: ${totalStokM.toFixed(1)}m (${allRolls.length} Roll)`, W - 57)}`);
+  lines.push(padR(`Tgl: ${tglStr} | Tukang Potong: ${tpStr} | Model: ${mdlStr} | Warna: ____________`, W));
+  lines.push(hrDouble);
+
+  // Hitung lebar kolom SIZE dinamis agar pas 96 kolom
+  // Kolom kiri: NO(2)|[ ](3)|ROLL(7)|TIKEL(5)|PCS(5) => 2+1+3+1+7+1+5+1+5+1 = 27 char
+  // Sisa untuk SIZE = 96 - 27 = 69 char
+  const sizeCols = (sizes.length > 0 ? sizes : ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"]).map((s) =>
+    cleanAscii(s).toUpperCase().replace("XXXL", "3XL")
   );
+  const leftMetaW = 27;
+  const sizeAreaW = W - leftMetaW; // 69 char
+  const eachSizeW = Math.max(5, Math.floor((sizeAreaW - (sizeCols.length - 1)) / sizeCols.length));
+
+  // Header Baris 1 & 2 (tanpa cleanAscii collapse agar garis vertikal | sejajar 100% dengan baris data)
+  const sizeBanner = centerText("SIZE (DIISI PCS OLEH TUKANG POTONG)", sizeCols.length * eachSizeW + (sizeCols.length - 1));
+  lines.push(`${BOLD_ON}NO|CEK| ROLL  |TIKEL| PCS |${sizeBanner}${BOLD_OFF}`);
+
+  const sizeSubHeader = sizeCols.map((sz) => centerText(sz, eachSizeW)).join("|");
+  lines.push(`${BOLD_ON}  |[v]|  (m)  |(Lps)|     |${sizeSubHeader}${BOLD_OFF}`);
   lines.push(hrSingle);
 
-  // [3] TANDA TANGAN SERAH TERIMA
-  const colW = 26;
+  // Jumlah baris: minimal 10 baris di Half (5.5") atau 16 baris di Full (11"), selalu muat semua roll
+  const minRows = paperSize === "half" ? 10 : 16;
+  const maxRows = paperSize === "half" ? Math.max(minRows, Math.min(14, allRolls.length)) : Math.max(minRows, allRolls.length);
+  const blankSizeCells = sizeCols.map(() => " ".repeat(eachSizeW)).join("|");
+
+  for (let i = 0; i < maxRows; i++) {
+    const roll = allRolls[i];
+    const noStr = padL(String(i + 1), 2);
+    const cekStr = "[ ]";
+    const rollStr = roll
+      ? padL(Number.isInteger(roll.meter) ? String(roll.meter) : roll.meter.toFixed(1), 6) + " "
+      : "       ";
+    const tikelStr = "     ";
+    const pcsStr = "     ";
+    lines.push(`${noStr}|${cekStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
+  }
+
+  lines.push(hrSingle);
+  lines.push(`${BOLD_ON}TOTAL |       |     |     |${blankSizeCells}${BOLD_OFF}`);
+  lines.push(hrSingle);
+
+  // TANDA TANGAN 3 PIHAK
+  const colW = 32;
   lines.push(
     `${BOLD_ON}${centerText("TUKANG POTONG", colW)}${centerText("GUDANG KAIN", colW)}${centerText("ADMIN INPUT", colW)}${BOLD_OFF}`
   );
   lines.push("");
-  if (paperSize === "full") lines.push("");
   lines.push(
-    `${centerText("( ............... )", colW)}${centerText("( ............... )", colW)}${centerText("( ............... )", colW)}`
+    `${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}`
   );
-  const footL = "Serahkan lembar ini ke Admin untuk input ulang / terbitkan SPK.";
+  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin setelah potong.";
   const footR = paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\"";
   lines.push(`${padR(footL, W - footR.length)}${footR}`);
 
@@ -583,8 +586,8 @@ function buildEscpCeklistKain(payload: {
   const targetUnits180 = paperSize === "half" ? 990 : 1980;
   const safeContentUnits = paperSize === "half" ? 915 : 1840;
   const totalLines = lines.length;
-  const maxStep = paperSize === "half" ? 30 : 32; // sangat lega (~6 LPI) agar mudah ditulis pulpen!
-  const minStep = 20;
+  const maxStep = paperSize === "half" ? 34 : 36; // ekstra lega untuk tulis tangan pulpen per baris!
+  const minStep = 22;
   const step180 = Math.max(minStep, Math.min(maxStep, Math.floor(safeContentUnits / Math.max(1, totalLines))));
   const pageLengthLines = Math.max(totalLines + 1, Math.min(127, Math.round(targetUnits180 / step180)));
 
@@ -593,7 +596,8 @@ function buildEscpCeklistKain(payload: {
 
   const pullBackCmd = pullBackBeforePrint && tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, true) : "";
   const tearOffCmd = tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, false) : "";
-  const initSeq = `${ESC}@${pullBackCmd}${ESC}O${ESC}x\x01${ESC}P${lineSpacingCmd}${pageLengthCmd}`;
+  // ESC M = 12 CPI Elite (96 kolom) + ESC x 1 = Letter Quality hitam pekat
+  const initSeq = `${ESC}@${pullBackCmd}${ESC}O${ESC}x\x01${ESC}M${lineSpacingCmd}${pageLengthCmd}`;
   return initSeq + lines.join(CRLF) + FF + tearOffCmd;
 }
 
