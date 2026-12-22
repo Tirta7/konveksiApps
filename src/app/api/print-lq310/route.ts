@@ -458,6 +458,139 @@ function buildEscpSpkJahit(payload: {
   return initSeq + lines.join(CRLF) + FF + tearOffCmd;
 }
 
+function buildEscpCeklistKain(payload: {
+  kainList: any[];
+  pengaturan: any;
+  sizes?: string[];
+  tukangNama?: string;
+  modelNama?: string;
+  paperSize: "half" | "full";
+  tearOffMm?: number;
+  pullBackBeforePrint?: boolean;
+  plainPreview?: boolean;
+}): string {
+  const {
+    kainList,
+    pengaturan,
+    sizes = ["S", "M", "L", "XL", "XXL", "XXXL"],
+    tukangNama = "",
+    modelNama = "",
+    paperSize,
+    tearOffMm = 0,
+    pullBackBeforePrint = false,
+    plainPreview,
+  } = payload;
+
+  const W = LINE_WIDTH; // 80 kolom (10 CPI Pica — besar, tegas, nyaman ditulis tangan)
+  const BOLD_ON = plainPreview ? "" : `${ESC}E`;
+  const BOLD_OFF = plainPreview ? "" : `${ESC}F`;
+
+  const lines: string[] = [];
+  const hrDouble = "=".repeat(W);
+  const hrSingle = "-".repeat(W);
+
+  const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
+  const titleRight = "FORM CEKLIST KAIN & HASIL POTONG";
+  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
+
+  const tglStr = new Date().toLocaleDateString("id-ID");
+  const tpStr = cleanAscii(tukangNama) || "________________";
+  const mdlStr = cleanAscii(modelNama) || "________________";
+  lines.push(padR(`Tgl: ${tglStr} | Tukang Potong: ${tpStr} | Model: ${mdlStr}`, W));
+  lines.push(hrDouble);
+
+  // [1] DAFTAR ROLL KAIN TERSEDIA (CEKLIST [ ] ROLL YANG DIAMBIL)
+  lines.push(`${BOLD_ON}[1] CEKLIST ROLL KAIN YANG DIAMBIL (CENTANG [v] ROLL YANG DIPOTONG):${BOLD_OFF}`);
+
+  const activeKains = (Array.isArray(kainList) ? kainList : []).filter(
+    (k: any) => (Array.isArray(k.rolls) && k.rolls.length > 0) || Number(k.stok_meter) > 0
+  );
+
+  if (activeKains.length === 0) {
+    lines.push(" (Tidak ada stok roll kain tersedia di gudang)");
+  } else {
+    activeKains.forEach((k: any) => {
+      const rolls = Array.isArray(k.rolls) ? k.rolls : [];
+      const headerKain = `KAIN: ${cleanAscii(k.nama_kain || "-").toUpperCase()}${k.warna ? ` (${cleanAscii(k.warna).toUpperCase()})` : ""}`;
+      const stokInfo = `Stok: ${Number(k.stok_meter || 0).toFixed(1)} M (${rolls.length} Roll)`;
+      lines.push(`${BOLD_ON}${padR(headerKain, W - stokInfo.length)}${stokInfo}${BOLD_OFF}`);
+
+      if (rolls.length > 0) {
+        // 3 kolom roll per baris (26 char x 3 = 78 char — lega untuk dicentang pulpen)
+        for (let i = 0; i < rolls.length; i += 3) {
+          const chunk = rolls.slice(i, i + 3);
+          const rowText = chunk
+            .map((r: any, offset: number) => {
+              const num = i + offset + 1;
+              const m = Number(r.meter || 0);
+              const mStr = Number.isInteger(m) ? `${m}m` : `${m.toFixed(1)}m`;
+              return padR(`[ ] Roll #${num} (${mStr})`, 26);
+            })
+            .join("");
+          lines.push(` ${rowText.trimEnd()}`);
+        }
+      } else {
+        lines.push(" [ ] Diambil: ________ M (Roll tidak dirinci)");
+      }
+    });
+  }
+  lines.push("Total Diambil: _____ Roll | Total Meter: _______ M | Warna: ___________________");
+  lines.push(hrSingle);
+
+  // [2] FORM TULIS MANUAL HASIL POTONGAN PER UKURAN
+  lines.push(`${BOLD_ON}[2] HASIL POTONGAN PER UKURAN (DIISI TUKANG POTONG -> SERAHKAN KE ADMIN):${BOLD_OFF}`);
+  lines.push(
+    `${BOLD_ON}${padR("SIZE", 6)} | ${padR("HASIL POTONG (PCS)", 20)} | ${padR("JUMLAH IKAT (@20)", 19)} | ${padR("CATATAN / WARNA", 26)}${BOLD_OFF}`
+  );
+  lines.push(hrSingle);
+
+  const sizeRows = sizes.length > 0 ? sizes : ["S", "M", "L", "XL", "XXL", "XXXL"];
+  sizeRows.forEach((sz) => {
+    lines.push(
+      `${BOLD_ON}${padR(cleanAscii(sz).toUpperCase(), 6)}${BOLD_OFF} | ____________ pcs     | __________ ikat     | __________________________`
+    );
+  });
+  lines.push(hrSingle);
+  lines.push(
+    `${BOLD_ON}${padR("TOTAL", 6)}${BOLD_OFF} | ____________ pcs     | __________ ikat     | Konsumsi: ______ cm/pcs`
+  );
+  lines.push(hrSingle);
+
+  // [3] TANDA TANGAN SERAH TERIMA
+  const colW = 26;
+  lines.push(
+    `${BOLD_ON}${centerText("TUKANG POTONG", colW)}${centerText("GUDANG KAIN", colW)}${centerText("ADMIN INPUT", colW)}${BOLD_OFF}`
+  );
+  lines.push("");
+  if (paperSize === "full") lines.push("");
+  lines.push(
+    `${centerText("( ............... )", colW)}${centerText("( ............... )", colW)}${centerText("( ............... )", colW)}`
+  );
+  const footL = "Serahkan lembar ini ke Admin untuk input ulang / terbitkan SPK.";
+  const footR = paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\"";
+  lines.push(`${padR(footL, W - footR.length)}${footR}`);
+
+  if (plainPreview) {
+    return lines.join("\n");
+  }
+
+  const targetUnits180 = paperSize === "half" ? 990 : 1980;
+  const safeContentUnits = paperSize === "half" ? 915 : 1840;
+  const totalLines = lines.length;
+  const maxStep = paperSize === "half" ? 30 : 32; // sangat lega (~6 LPI) agar mudah ditulis pulpen!
+  const minStep = 20;
+  const step180 = Math.max(minStep, Math.min(maxStep, Math.floor(safeContentUnits / Math.max(1, totalLines))));
+  const pageLengthLines = Math.max(totalLines + 1, Math.min(127, Math.round(targetUnits180 / step180)));
+
+  const lineSpacingCmd = `${ESC}3${String.fromCharCode(step180)}`;
+  const pageLengthCmd = `${ESC}C${String.fromCharCode(pageLengthLines)}`;
+
+  const pullBackCmd = pullBackBeforePrint && tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, true) : "";
+  const tearOffCmd = tearOffMm > 0 ? buildFeedMmCmd(tearOffMm, false) : "";
+  const initSeq = `${ESC}@${pullBackCmd}${ESC}O${ESC}x\x01${ESC}P${lineSpacingCmd}${pageLengthCmd}`;
+  return initSeq + lines.join(CRLF) + FF + tearOffCmd;
+}
+
 function getPrinterQueueStatus(printerName: string | null): {
   state: "idle" | "printing" | "disabled" | "unknown";
   pendingJobs: number;
@@ -587,8 +720,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const docType = body?.docType === "po_jahit" ? "po_jahit" : "po_potongan";
-    const { pemotongan, tukang, pengaturan, po, vendor, supirNama } = body || {};
+    const docType =
+      body?.docType === "po_jahit"
+        ? "po_jahit"
+        : body?.docType === "ceklist_kain"
+        ? "ceklist_kain"
+        : "po_potongan";
+    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama } = body || {};
     const paperSize: "half" | "full" = body?.options?.paperSize === "full" ? "full" : "half";
     const ply: "ncr" | "1" | "2" | "3" = ["ncr", "1", "2", "3"].includes(body?.options?.ply)
       ? body.options.ply
@@ -601,6 +739,10 @@ export async function POST(req: NextRequest) {
       if (!po || !po.id) {
         return NextResponse.json({ ok: false, error: "Data PO / SPK Jahit tidak valid" }, { status: 400 });
       }
+    } else if (docType === "ceklist_kain") {
+      if (!Array.isArray(kainList) || kainList.length === 0) {
+        return NextResponse.json({ ok: false, error: "Pilih minimal 1 data kain untuk dicetak" }, { status: 400 });
+      }
     } else if (!pemotongan || !pemotongan.id) {
       return NextResponse.json({ ok: false, error: "Data PO Potongan tidak valid" }, { status: 400 });
     }
@@ -609,6 +751,8 @@ export async function POST(req: NextRequest) {
       const previewText =
         docType === "po_jahit"
           ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, plainPreview: true })
+          : docType === "ceklist_kain"
+          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, paperSize, plainPreview: true })
           : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
       return NextResponse.json({ ok: true, previewText });
     }
@@ -632,11 +776,15 @@ export async function POST(req: NextRequest) {
     const rawData =
       docType === "po_jahit"
         ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false })
+        : docType === "ceklist_kain"
+        ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
         : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
 
     const docLabel =
       docType === "po_jahit"
         ? cleanAscii(po.noPo || `PO-${po.id}`)
+        : docType === "ceklist_kain"
+        ? "Form Ceklist Kain & Hasil Potong"
         : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
     const tmpFile = path.join(os.tmpdir(), `lq310_${docType}_${Date.now()}.prn`);
     fs.writeFileSync(tmpFile, Buffer.from(rawData, "latin1"));

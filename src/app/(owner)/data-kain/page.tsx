@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState, useRef } from "react";
-import { Plus, Edit2, Trash2, Save, X, ShoppingCart, Eye, Package, Scissors, Sparkles, AlertCircle, ArrowUpRight, Search, CheckCircle2 } from "lucide-react";
+import { Plus, Edit2, Trash2, Save, X, ShoppingCart, Eye, Package, Scissors, Sparkles, AlertCircle, ArrowUpRight, Search, CheckCircle2, Printer } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 export default function DataKainPage() {
@@ -345,6 +346,14 @@ export default function DataKainPage() {
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {activeTab === "kain" ? (
             <>
+              <Link
+                href="/cetak-ceklist-kain"
+                className="btn btn-secondary"
+                style={{ background: "#ECFDF5", color: "#047857", border: "1px solid #6EE7B7", display: "flex", alignItems: "center", gap: 6, fontWeight: 700, textDecoration: "none" }}
+                title="Cetak Form Ceklist Roll Kain & Hasil Potong S-XXXL ke Epson LQ-310"
+              >
+                <Printer size={16} /> Cetak Ceklist Potong (LQ-310)
+              </Link>
               <button 
                 className="btn btn-secondary" 
                 style={{ background: "white", display: "flex", alignItems: "center", gap: 6 }}
@@ -754,6 +763,16 @@ export default function DataKainPage() {
                     </td>
                     <td style={{ textAlign: "right" }}>
                       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                        {Number(item.stok_meter) > 0 && (
+                          <Link
+                            href={`/cetak-ceklist-kain?kainId=${item.id}`}
+                            className="btn btn-secondary"
+                            style={{ padding: "6px 12px", background: "#ECFDF5", color: "#059669", border: "none", display: "inline-flex", alignItems: "center" }}
+                            title="Cetak Form Ceklist Roll & Hasil Potong untuk kain ini (LQ-310)"
+                          >
+                            <Printer size={16} />
+                          </Link>
+                        )}
                         <button className="btn btn-secondary" onClick={() => setViewRolls(item)} style={{ padding: "6px 12px", background: "#EFF6FF", color: "#3B82F6", border: "none" }} title="Lihat Detail Roll">
                           <Eye size={16} />
                         </button>

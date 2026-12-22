@@ -1,0 +1,574 @@
+"use client";
+import { useEffect, useState, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Printer, ArrowLeft, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
+
+const SIZE_PRESETS: Record<string, { label: string; sizes: string[] }> = {
+  s_xxxl: { label: "S – XXXL (Standar)", sizes: ["S", "M", "L", "XL", "XXL", "XXXL"] },
+  jeans: { label: "Jeans 28 – 36", sizes: ["28", "29", "30", "31", "32", "33", "34", "36"] },
+  anak: { label: "Anak 4 – 12", sizes: ["4", "6", "8", "10", "12"] },
+};
+
+function CetakCeklistKainInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialKainId = searchParams.get("kainId");
+
+  const [kainList, setKainList] = useState<any[]>([]);
+  const [selectedKainIds, setSelectedKainIds] = useState<number[]>([]);
+  const [tukangList, setTukangList] = useState<any[]>([]);
+  const [kategoriList, setKategoriList] = useState<any[]>([]);
+  const [selectedTukangNama, setSelectedTukangNama] = useState("");
+  const [selectedModelNama, setSelectedModelNama] = useState("");
+  const [sizePresetKey, setSizePresetKey] = useState<"s_xxxl" | "jeans" | "anak">("s_xxxl");
+
+  const [pengaturan, setPengaturan] = useState<any>({
+    nama_usaha: "KONVEKSI APPS | JEANS PRODUCTION",
+    alamat: "Jl. Industri Konveksi No. 88",
+    telepon: "",
+    divisi: "Divisi Cutting & Bahan",
+  });
+
+  // Kontrol Printer LQ-310
+  const [paperSize, setPaperSize] = useState<"half" | "full">("half");
+  const [tearOffMm, setTearOffMm] = useState<number>(0);
+  const [pullBackBeforePrint, setPullBackBeforePrint] = useState<boolean>(false);
+  const [printers, setPrinters] = useState<string[]>([]);
+  const [selectedPrinter, setSelectedPrinter] = useState<string>("");
+  const [detectedLq310, setDetectedLq310] = useState<string | null>(null);
+  const [printerStatus, setPrinterStatus] = useState<{ state: string; pendingJobs: number; statusText: string } | null>(null);
+  const [isPrintingRaw, setIsPrintingRaw] = useState(false);
+  const [isResettingQueue, setIsResettingQueue] = useState(false);
+  const [isTestingPrint, setIsTestingPrint] = useState(false);
+  const [printFeedback, setPrintFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [rawPreviewText, setRawPreviewText] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    async function loadAll() {
+      try {
+        const [kRes, tRes, katRes, sRes] = await Promise.all([
+          fetch("/api/kain", { cache: "no-store" }),
+          fetch("/api/tukang-potong", { cache: "no-store" }).catch(() => null),
+          fetch("/api/kategori", { cache: "no-store" }).catch(() => null),
+          fetch("/api/pengaturan", { cache: "no-store" }).catch(() => null),
+        ]);
+        const kData = kRes.ok ? await kRes.json() : [];
+        const available = (Array.isArray(kData) ? kData : []).filter(
+          (k: any) => Number(k.stok_meter) > 0 || (Array.isArray(k.rolls) && k.rolls.length > 0)
+        );
+        setKainList(available);
+
+        if (initialKainId && available.some((k: any) => String(k.id) === String(initialKainId))) {
+          setSelectedKainIds([Number(initialKainId)]);
+        } else {
+          setSelectedKainIds(available.map((k: any) => Number(k.id)));
+        }
+
+        if (tRes && tRes.ok) {
+          const td = await tRes.json();
+          setTukangList(Array.isArray(td) ? td : []);
+        }
+        if (katRes && katRes.ok) {
+          const kd = await katRes.json();
+          setKategoriList(Array.isArray(kd) ? kd : []);
+        }
+        if (sRes && sRes.ok) {
+          const sd = await sRes.json();
+          setPengaturan((prev: any) => ({ ...prev, ...sd }));
+        }
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadAll();
+    loadPrinters();
+    try {
+      const savedMm = localStorage.getItem("lq310_tearoff_mm");
+      if (savedMm !== null) setTearOffMm(Math.max(0, Math.min(60, Number(savedMm) || 0)));
+      const savedPb = localStorage.getItem("lq310_pullback");
+      if (savedPb !== null) setPullBackBeforePrint(savedPb === "1");
+    } catch {}
+  }, [initialKainId]);
+
+  async function loadPrinters(targetPrinter?: string) {
+    try {
+      const qs = targetPrinter ? `?printer=${encodeURIComponent(targetPrinter)}` : "";
+      const res = await fetch(`/api/print-lq310${qs}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const d = await res.json();
+      setPrinters(Array.isArray(d.printers) ? d.printers : []);
+      setDetectedLq310(d.detectedLq310 || null);
+      if (d.printerStatus) setPrinterStatus(d.printerStatus);
+      if (!targetPrinter && d.detectedLq310) {
+        setSelectedPrinter(d.detectedLq310);
+      }
+    } catch {}
+  }
+
+  function updateTearOff(mm: number) {
+    const clamped = Math.max(0, Math.min(60, mm));
+    setTearOffMm(clamped);
+    try { localStorage.setItem("lq310_tearoff_mm", String(clamped)); } catch {}
+  }
+
+  function togglePullBack(checked: boolean) {
+    setPullBackBeforePrint(checked);
+    try { localStorage.setItem("lq310_pullback", checked ? "1" : "0"); } catch {}
+  }
+
+  const chosenKains = kainList.filter((k) => selectedKainIds.includes(Number(k.id)));
+  const activeSizes = SIZE_PRESETS[sizePresetKey].sizes;
+
+  async function handleResetQueue() {
+    setPrintFeedback(null);
+    setIsResettingQueue(true);
+    try {
+      const res = await fetch("/api/print-lq310", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reset_queue",
+          printerName: selectedPrinter || detectedLq310 || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data.printerStatus) setPrinterStatus(data.printerStatus);
+      setPrintFeedback(
+        res.ok && data.ok
+          ? { type: "ok", text: data.message }
+          : { type: "err", text: data.error || "Gagal membersihkan antrean printer" }
+      );
+    } catch (err: any) {
+      setPrintFeedback({ type: "err", text: err?.message || "Gagal menghubungi server cetak" });
+    } finally {
+      setIsResettingQueue(false);
+    }
+  }
+
+  async function handleTestPrint() {
+    setPrintFeedback(null);
+    setIsTestingPrint(true);
+    try {
+      const res = await fetch("/api/print-lq310", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "test_print",
+          printerName: selectedPrinter || detectedLq310 || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data.printerStatus) setPrinterStatus(data.printerStatus);
+      if (res.ok && data.ok) {
+        setPrintFeedback({ type: "ok", text: data.message });
+        setTimeout(() => loadPrinters(selectedPrinter || detectedLq310 || undefined), 2000);
+      } else {
+        setPrintFeedback({ type: "err", text: data.error || "Gagal tes cetak" });
+      }
+    } catch (err: any) {
+      setPrintFeedback({ type: "err", text: err?.message || "Gagal menghubungi server cetak" });
+    } finally {
+      setIsTestingPrint(false);
+    }
+  }
+
+  async function handlePrintLq310(previewOnly = false) {
+    if (chosenKains.length === 0) {
+      setPrintFeedback({ type: "err", text: "Pilih minimal 1 jenis kain yang tersedia untuk dicetak." });
+      return;
+    }
+    setPrintFeedback(null);
+    if (previewOnly) {
+      if (rawPreviewText !== null) {
+        setRawPreviewText(null);
+        return;
+      }
+    } else {
+      setIsPrintingRaw(true);
+    }
+    try {
+      const res = await fetch("/api/print-lq310", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          docType: "ceklist_kain",
+          kainList: chosenKains,
+          pengaturan,
+          sizes: activeSizes,
+          tukangNama: selectedTukangNama,
+          modelNama: selectedModelNama,
+          options: {
+            paperSize,
+            printerName: selectedPrinter || undefined,
+            tearOffMm,
+            pullBackBeforePrint,
+            previewOnly,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (previewOnly) {
+        if (data.ok && data.previewText) setRawPreviewText(data.previewText);
+        return;
+      }
+      if (data.printerStatus) setPrinterStatus(data.printerStatus);
+      setPrintFeedback(
+        res.ok && data.ok
+          ? { type: "ok", text: data.message || "Form Ceklist Kain berhasil dikirim ke Epson LQ-310!" }
+          : { type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" }
+      );
+    } catch (err: any) {
+      setPrintFeedback({ type: "err", text: err?.message || "Gagal menghubungi server cetak" });
+    } finally {
+      setIsPrintingRaw(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div style={{ padding: 60, textAlign: "center", fontFamily: "monospace", fontSize: 15 }}>
+        Memuat Daftar Roll Kain Gudang...
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ background: "#E2E8F0", minHeight: "100vh", padding: "18px 14px", display: "flex", flexDirection: "column", alignItems: "center" }}>
+      <style>{`
+        @page {
+          size: ${paperSize === "half" ? "241mm 140mm" : "241mm 279mm"};
+          margin: 3mm 4mm 3mm 4mm;
+        }
+        @media print {
+          html, body { background: #FFF !important; margin: 0 !important; padding: 0 !important; }
+          body * { visibility: hidden; }
+          .print-container, .print-container * { visibility: visible; }
+          .print-container { position: absolute; left: 0; top: 0; width: 100% !important; max-width: 100% !important; }
+          .no-print { display: none !important; }
+          .dotmatrix-sheet { box-shadow: none !important; border: 1px solid #000 !important; width: 100% !important; max-width: 100% !important; }
+        }
+      `}</style>
+
+      {/* CONTROL PANEL (NO PRINT) */}
+      <div className="no-print" style={{ width: "100%", maxWidth: 840, marginBottom: 12, background: "white", padding: "12px 16px", borderRadius: 10, boxShadow: "0 4px 10px rgba(0,0,0,0.06)", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <button
+            onClick={() => router.back()}
+            className="btn"
+            style={{ background: "#F1F5F9", color: "#334155", display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 13 }}
+          >
+            <ArrowLeft size={16} /> Kembali ke Data Kain
+          </button>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              onClick={() => handlePrintLq310(true)}
+              className="btn"
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", fontWeight: 700, fontSize: 12, background: rawPreviewText !== null ? "#0F172A" : "#F1F5F9", color: rawPreviewText !== null ? "#FFF" : "#334155" }}
+            >
+              <Eye size={14} /> {rawPreviewText !== null ? "Tutup Preview Teks" : "Preview ESC/P"}
+            </button>
+            <button
+              onClick={() => handlePrintLq310(false)}
+              disabled={isPrintingRaw || chosenKains.length === 0}
+              className="btn btn-primary"
+              style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", fontWeight: 800, fontSize: 13, background: "#059669", borderColor: "#059669", opacity: isPrintingRaw ? 0.7 : 1 }}
+            >
+              <Zap size={16} /> {isPrintingRaw ? "Mengirim ke LQ-310..." : "Cetak Ceklist ke LQ-310 (RAW)"}
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="btn"
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", fontWeight: 700, fontSize: 12.5, background: "#1E293B", color: "#FFFFFF" }}
+            >
+              <Printer size={15} /> Cetak Browser
+            </button>
+          </div>
+        </div>
+
+        {/* PANEL PRINTER LQ-310 */}
+        <div style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 8, padding: "8px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#0F172A" }}>🖨️ Printer LQ-310:</span>
+            <select
+              value={selectedPrinter}
+              onChange={(e) => {
+                setSelectedPrinter(e.target.value);
+                loadPrinters(e.target.value);
+              }}
+              style={{ fontSize: 11.5, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", fontWeight: 600 }}
+            >
+              <option value="">{detectedLq310 ? `Otomatis (${detectedLq310})` : "-- Belum ada printer LQ-310 --"}</option>
+              {printers.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+            {printerStatus && (selectedPrinter || detectedLq310) && (
+              <span style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 8px", borderRadius: 999, background: printerStatus.state === "idle" ? "#DCFCE7" : "#FEE2E2", color: printerStatus.state === "idle" ? "#166534" : "#991B1B" }}>
+                {printerStatus.state === "idle" ? "● Siap Cetak" : printerStatus.state === "disabled" ? "● Ter-pause" : `● Mencetak (${printerStatus.pendingJobs})`}
+              </span>
+            )}
+            <button onClick={() => loadPrinters(selectedPrinter || detectedLq310 || undefined)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", cursor: "pointer", fontSize: 11, fontWeight: 600 }}>
+              <RefreshCw size={12} /> Cek Ulang
+            </button>
+            <button onClick={handleResetQueue} disabled={isResettingQueue} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid #FDBA74", background: "#FFF7ED", cursor: "pointer", fontSize: 11, color: "#9A3412", fontWeight: 700 }}>
+              🧹 {isResettingQueue ? "Membersihkan..." : "Bersihkan & Aktifkan"}
+            </button>
+            <button onClick={handleTestPrint} disabled={isTestingPrint} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", cursor: "pointer", fontSize: 11, color: "#1D4ED8", fontWeight: 700 }}>
+              🧪 {isTestingPrint ? "Tes..." : "Tes Cetak (LQ-310 OK)"}
+            </button>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, borderTop: "1px dashed #CBD5E1", paddingTop: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 11, fontWeight: 800, color: "#065F46" }}>✂️ Auto-Sobek:</span>
+              <button onClick={() => updateTearOff(0)} style={{ padding: "3px 8px", borderRadius: 5, border: "1px solid #CBD5E1", background: tearOffMm === 0 ? "#0F172A" : "#FFF", color: tearOffMm === 0 ? "#FFF" : "#475569", fontSize: 10.5, fontWeight: 700, cursor: "pointer" }}>
+                Off (0mm)
+              </button>
+              <button onClick={() => updateTearOff(28)} style={{ padding: "3px 8px", borderRadius: 5, border: "1px solid #6EE7B7", background: tearOffMm === 28 ? "#059669" : "#FFF", color: tearOffMm === 28 ? "#FFF" : "#065F46", fontSize: 10.5, fontWeight: 800, cursor: "pointer" }}>
+                +28mm
+              </button>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFF", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 6px" }}>
+                <button onClick={() => updateTearOff(tearOffMm - 2)} style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12 }}>−</button>
+                <span style={{ fontSize: 11, fontWeight: 800, minWidth: 42, textAlign: "center" }}>+{tearOffMm} mm</span>
+                <button onClick={() => updateTearOff(tearOffMm + 2)} style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12 }}>+</button>
+              </div>
+              {tearOffMm > 0 && (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 600, color: "#166534", cursor: "pointer" }}>
+                  <input type="checkbox" checked={pullBackBeforePrint} onChange={(e) => togglePullBack(e.target.checked)} />
+                  Tarik balik
+                </label>
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>Kertas CF:</span>
+              <div style={{ display: "flex", background: "#E2E8F0", padding: 2, borderRadius: 6, gap: 2 }}>
+                <button onClick={() => setPaperSize("half")} style={{ padding: "3px 8px", borderRadius: 4, border: "none", fontSize: 10.5, fontWeight: 800, cursor: "pointer", background: paperSize === "half" ? "#059669" : "transparent", color: paperSize === "half" ? "#FFF" : "#475569" }}>
+                  9.5&quot; × 5.5&quot; (Bagi 2)
+                </button>
+                <button onClick={() => setPaperSize("full")} style={{ padding: "3px 8px", borderRadius: 4, border: "none", fontSize: 10.5, fontWeight: 700, cursor: "pointer", background: paperSize === "full" ? "#059669" : "transparent", color: paperSize === "full" ? "#FFF" : "#475569" }}>
+                  9.5&quot; × 11&quot; (Full)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* FILTER KAIN, TUKANG POTONG, MODEL & PRESET SIZE */}
+        <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 8, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#065F46" }}>🧵 Pilih Kain Gudang:</span>
+            {kainList.length === 0 ? (
+              <span style={{ fontSize: 11, color: "#DC2626", fontWeight: 700 }}>Tidak ada kain dengan stok &gt; 0 di gudang.</span>
+            ) : (
+              kainList.map((k) => {
+                const checked = selectedKainIds.includes(Number(k.id));
+                return (
+                  <label
+                    key={k.id}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "4px 9px",
+                      borderRadius: 6,
+                      border: checked ? "1.5px solid #059669" : "1px solid #CBD5E1",
+                      background: checked ? "#DCFCE7" : "#FFF",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#0F172A",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedKainIds((prev) =>
+                          checked ? prev.filter((x) => x !== Number(k.id)) : [...prev, Number(k.id)]
+                        )
+                      }
+                    />
+                    {k.nama_kain} ({k.warna || "-"}) · {(k.rolls || []).length} Roll ({Number(k.stok_meter).toFixed(1)}m)
+                  </label>
+                );
+              })
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Tukang Potong (Opsional / Tulis Tangan)</label>
+              <select value={selectedTukangNama} onChange={(e) => setSelectedTukangNama(e.target.value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
+                <option value="">-- Kosong (Isi Tulis Tangan) --</option>
+                {tukangList.map((t: any) => <option key={t.id} value={`${t.nama} [${t.kode}]`}>{t.nama} [{t.kode}]</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Model Pola (Opsional / Tulis Tangan)</label>
+              <select value={selectedModelNama} onChange={(e) => setSelectedModelNama(e.target.value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
+                <option value="">-- Kosong (Isi Tulis Tangan) --</option>
+                {kategoriList.map((k: any) => <option key={k.id} value={k.nama}>{k.nama}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Baris Ukuran Form Tulis Manual</label>
+              <select value={sizePresetKey} onChange={(e) => setSizePresetKey(e.target.value as any)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
+                {Object.entries(SIZE_PRESETS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {printFeedback && (
+          <div style={{ background: printFeedback.type === "ok" ? "#ECFDF5" : "#FEF2F2", border: `1px solid ${printFeedback.type === "ok" ? "#6EE7B7" : "#FCA5A5"}`, color: printFeedback.type === "ok" ? "#065F46" : "#991B1B", borderRadius: 8, padding: "8px 12px", fontSize: 11.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+            {printFeedback.type === "ok" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+            <span>{printFeedback.text}</span>
+          </div>
+        )}
+
+        {rawPreviewText !== null && (
+          <div style={{ background: "#0F172A", color: "#E2E8F0", borderRadius: 8, padding: 12, overflowX: "auto" }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#38BDF8", marginBottom: 6 }}>
+              Preview RAW ESC/P2 Epson LQ-310 (80 Kolom / 10 CPI Pica — Besar &amp; Lega untuk Ditulis Pulpen):
+            </div>
+            <pre style={{ margin: 0, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11, lineHeight: 1.4 }}>
+              {rawPreviewText}
+            </pre>
+          </div>
+        )}
+      </div>
+
+      {/* PRINTABLE SHEET PREVIEW (BROWSER & REFERENCE) */}
+      <div className="print-container" style={{ width: "100%", maxWidth: 840 }}>
+        <div
+          className="dotmatrix-sheet"
+          style={{
+            background: "white",
+            color: "#000",
+            fontFamily: "'Courier New', Courier, monospace",
+            fontSize: 11,
+            lineHeight: 1.35,
+            padding: "16px 20px",
+            border: "1px dashed #334155",
+          }}
+        >
+          {/* HEADER */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #000", paddingBottom: 6, marginBottom: 8 }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 800, textTransform: "uppercase" }}>
+                {pengaturan.nama_usaha || "KONVEKSI APPS"}
+              </div>
+              <div style={{ fontSize: 10 }}>
+                Tgl: {new Date().toLocaleDateString("id-ID")} | Tukang Potong: <strong>{selectedTukangNama || "__________________"}</strong> | Model: <strong>{selectedModelNama || "__________________"}</strong>
+              </div>
+            </div>
+            <div style={{ textAlign: "right", fontWeight: 800, fontSize: 13 }}>
+              FORM CEKLIST KAIN &amp; HASIL POTONG
+            </div>
+          </div>
+
+          {/* [1] DAFTAR ROLL KAIN */}
+          <div style={{ border: "1px solid #000", marginBottom: 10 }}>
+            <div style={{ background: "#F1F5F9", borderBottom: "1px solid #000", padding: "4px 8px", fontWeight: 800, fontSize: 10.5 }}>
+              [1] CEKLIST ROLL KAIN YANG DIAMBIL (CENTANG [✓] ROLL YANG DIPOTONG)
+            </div>
+            <div style={{ padding: "8px 10px" }}>
+              {chosenKains.length === 0 ? (
+                <div style={{ fontStyle: "italic", color: "#64748B" }}>Pilih minimal 1 kain di panel atas.</div>
+              ) : (
+                chosenKains.map((k) => {
+                  const rolls = Array.isArray(k.rolls) ? k.rolls : [];
+                  return (
+                    <div key={k.id} style={{ marginBottom: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, borderBottom: "1px dotted #94A3B8", paddingBottom: 3, marginBottom: 6 }}>
+                        <span>KAIN: {k.nama_kain} {k.warna ? `(${k.warna})` : ""}</span>
+                        <span>Stok Gudang: {Number(k.stok_meter || 0).toFixed(1)} M ({rolls.length} Roll)</span>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px 12px" }}>
+                        {rolls.map((r: any, idx: number) => (
+                          <div key={r.id || idx} style={{ fontSize: 11, fontWeight: 700 }}>
+                            [ &nbsp; ] Roll #{idx + 1} ({Number(r.meter || 0).toFixed(1)} m)
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div style={{ borderTop: "1px dashed #94A3B8", paddingTop: 6, marginTop: 4, fontWeight: 700, fontSize: 10.5 }}>
+                Total Diambil: ______ Roll &nbsp;|&nbsp; Total Meter: _________ M &nbsp;|&nbsp; Varian Warna: _______________________
+              </div>
+            </div>
+          </div>
+
+          {/* [2] FORM TULIS MANUAL HASIL POTONGAN */}
+          <div style={{ border: "1px solid #000", marginBottom: 10 }}>
+            <div style={{ background: "#F1F5F9", borderBottom: "1px solid #000", padding: "4px 8px", fontWeight: 800, fontSize: 10.5 }}>
+              [2] HASIL POTONGAN PER UKURAN (DIISI MANUAL TUKANG POTONG → SERAHKAN KE ADMIN)
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+              <thead>
+                <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC" }}>
+                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "12%" }}>SIZE</th>
+                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "28%" }}>HASIL POTONG (PCS)</th>
+                  <th style={{ borderRight: "1px solid #000", padding: "4px 8px", textAlign: "left", width: "25%" }}>JUMLAH IKAT (@20)</th>
+                  <th style={{ padding: "4px 8px", textAlign: "left", width: "35%" }}>CATATAN / WARNA</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeSizes.map((sz) => (
+                  <tr key={sz} style={{ borderBottom: "1px dotted #94A3B8" }}>
+                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px", fontWeight: 900 }}>{sz}</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>______________ pcs</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>____________ ikat</td>
+                    <td style={{ padding: "5px 8px" }}>___________________________</td>
+                  </tr>
+                ))}
+                <tr style={{ borderTop: "1.5px solid #000", fontWeight: 800, background: "#F8FAFC" }}>
+                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>TOTAL</td>
+                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>______________ pcs</td>
+                  <td style={{ borderRight: "1px solid #000", padding: "5px 8px" }}>____________ ikat</td>
+                  <td style={{ padding: "5px 8px" }}>Konsumsi: _______ cm/pcs</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* [3] TANDA TANGAN */}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center", gap: 12, paddingTop: 6 }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 10.5 }}>TUKANG POTONG</div>
+              <div style={{ height: 30 }} />
+              <div>( .................... )</div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 10.5 }}>GUDANG KAIN</div>
+              <div style={{ height: 30 }} />
+              <div>( .................... )</div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 10.5 }}>ADMIN INPUT</div>
+              <div style={{ height: 30 }} />
+              <div>( .................... )</div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
+            <span>Serahkan lembar ini ke Admin untuk input ulang / menerbitkan SPK Potong.</span>
+            <span>Epson LQ-310 Ready · Continuous Form {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function CetakCeklistKainPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 60, textAlign: "center", fontFamily: "monospace" }}>Memuat Form Ceklist Kain...</div>}>
+      <CetakCeklistKainInner />
+    </Suspense>
+  );
+}
