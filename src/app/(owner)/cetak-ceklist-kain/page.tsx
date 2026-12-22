@@ -16,6 +16,7 @@ function CetakCeklistKainInner() {
   const initialKainId = searchParams.get("kainId");
 
   const [kainList, setKainList] = useState<any[]>([]);
+  const [pembelianList, setPembelianList] = useState<any[]>([]);
   const [selectedKainIds, setSelectedKainIds] = useState<number[]>([]);
   const [tukangList, setTukangList] = useState<any[]>([]);
   const [kategoriList, setKategoriList] = useState<any[]>([]);
@@ -48,8 +49,9 @@ function CetakCeklistKainInner() {
   useEffect(() => {
     async function loadAll() {
       try {
-        const [kRes, tRes, katRes, sRes] = await Promise.all([
+        const [kRes, pRes, tRes, katRes, sRes] = await Promise.all([
           fetch("/api/kain", { cache: "no-store" }),
+          fetch("/api/pembelian", { cache: "no-store" }).catch(() => null),
           fetch("/api/tukang-potong", { cache: "no-store" }).catch(() => null),
           fetch("/api/kategori", { cache: "no-store" }).catch(() => null),
           fetch("/api/pengaturan", { cache: "no-store" }).catch(() => null),
@@ -59,6 +61,11 @@ function CetakCeklistKainInner() {
           (k: any) => Number(k.stok_meter) > 0 || (Array.isArray(k.rolls) && k.rolls.length > 0)
         );
         setKainList(available);
+
+        if (pRes && pRes.ok) {
+          const pd = await pRes.json();
+          setPembelianList(Array.isArray(pd) ? pd : []);
+        }
 
         if (initialKainId && available.some((k: any) => String(k.id) === String(initialKainId))) {
           setSelectedKainIds([Number(initialKainId)]);
@@ -121,6 +128,56 @@ function CetakCeklistKainInner() {
 
   const chosenKains = kainList.filter((k) => selectedKainIds.includes(Number(k.id)));
   const activeSizes = SIZE_PRESETS[sizePresetKey].sizes;
+
+  // Ambil tanggal pembelian kain dari data pembelian (purchase_orders) terkait roll / nama kain terpilih
+  const tanggalBeliKain = (() => {
+    const candidateDates: string[] = [];
+    const poByUid = new Map<string, any>();
+    pembelianList.forEach((p: any) => {
+      if (p?.uid) poByUid.set(String(p.uid), p);
+    });
+
+    chosenKains.forEach((k: any) => {
+      const rolls = Array.isArray(k.rolls) ? k.rolls : [];
+      let foundFromPo = false;
+      rolls.forEach((r: any) => {
+        if (r?.po_uid && poByUid.has(String(r.po_uid))) {
+          const tgl = poByUid.get(String(r.po_uid))?.tanggal;
+          if (tgl) {
+            candidateDates.push(String(tgl));
+            foundFromPo = true;
+          }
+        }
+      });
+
+      if (!foundFromPo) {
+        pembelianList.forEach((p: any) => {
+          const items = Array.isArray(p.items) ? p.items : [];
+          const match = items.some(
+            (it: any) =>
+              String(it.nama_kain || "").trim().toLowerCase() === String(k.nama_kain || "").trim().toLowerCase() &&
+              (!k.warna || !it.warna || String(it.warna).trim().toLowerCase() === String(k.warna).trim().toLowerCase())
+          );
+          if (match && p.tanggal) {
+            candidateDates.push(String(p.tanggal));
+            foundFromPo = true;
+          }
+        });
+      }
+
+      if (!foundFromPo) {
+        rolls.forEach((r: any) => {
+          if (r?.date_added) candidateDates.push(String(r.date_added));
+        });
+      }
+    });
+
+    if (candidateDates.length === 0) return "-";
+    // Ambil tanggal pembelian terbaru dari kain terpilih
+    const sorted = [...candidateDates].sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+    const d = new Date(sorted[0]);
+    return Number.isNaN(d.getTime()) ? sorted[0] : d.toLocaleDateString("id-ID");
+  })();
 
   async function handleResetQueue() {
     setPrintFeedback(null);
@@ -200,6 +257,7 @@ function CetakCeklistKainInner() {
           sizes: activeSizes,
           tukangNama: selectedTukangNama,
           modelNama: selectedModelNama,
+          tanggalBeli: tanggalBeliKain,
           options: {
             paperSize,
             printerName: selectedPrinter || undefined,
@@ -474,13 +532,13 @@ function CetakCeklistKainInner() {
                     {pengaturan.nama_usaha || "KONVEKSI APPS"}
                   </div>
                   <div style={{ fontSize: 11, fontWeight: 800, marginTop: 2 }}>
-                    Nota Kain: <span style={{ textDecoration: "underline" }}>{chosenKains.map((k) => `${k.nama_kain}${k.warna ? ` (${k.warna})` : ""}`).join(", ") || "-"}</span>
+                    Nota Kain: <span style={{ display: "inline-block", minWidth: 210, borderBottom: "1px solid #000" }}>&nbsp;</span>
                   </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontWeight: 900, fontSize: 12 }}>NOTA KAIN &amp; SPK POTONG (ROLL / TIKEL / PCS)</div>
                   <div style={{ fontSize: 10, fontWeight: 700, marginTop: 2 }}>
-                    Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl: {new Date().toLocaleDateString("id-ID")}
+                    Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl Beli: {tanggalBeliKain}
                   </div>
                 </div>
               </div>

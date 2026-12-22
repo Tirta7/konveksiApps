@@ -470,6 +470,7 @@ function buildEscpCeklistKain(payload: {
   sizes?: string[];
   tukangNama?: string;
   modelNama?: string;
+  tanggalBeli?: string;
   paperSize: "half" | "full";
   tearOffMm?: number;
   pullBackBeforePrint?: boolean;
@@ -481,6 +482,7 @@ function buildEscpCeklistKain(payload: {
     sizes = ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"],
     tukangNama = "",
     modelNama = "",
+    tanggalBeli = "",
     paperSize,
     tearOffMm = 0,
     pullBackBeforePrint = false,
@@ -511,20 +513,19 @@ function buildEscpCeklistKain(payload: {
     });
   });
 
-  const kainHeaderText = activeKains.length > 0
-    ? activeKains.map((k: any) => `${cleanAscii(k.nama_kain)}${k.warna ? ` (${cleanAscii(k.warna)})` : ""}`).join(", ")
-    : "-";
   const totalStokM = activeKains.reduce((s: number, k: any) => s + (Number(k.stok_meter) || 0), 0);
 
   const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
   const titleRight = "NOTA KAIN & SPK POTONG (ROLL / TIKEL / PCS)";
   lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
 
-  const tglStr = new Date().toLocaleDateString("id-ID");
-  const tpStr = cleanAscii(tukangNama) || "______________";
-  const mdlStr = cleanAscii(modelNama) || "______________";
-  lines.push(`${BOLD_ON}Nota Kain: ${padR(kainHeaderText, 46)}${BOLD_OFF}${padL(`Stok: ${totalStokM.toFixed(1)}m (${allRolls.length} Roll)`, W - 57)}`);
-  lines.push(padR(`Tgl: ${tglStr} | Tukang Potong: ${tpStr} | Model: ${mdlStr} | Warna: ____________`, W));
+  const tglStr = cleanAscii(tanggalBeli) || "-";
+  const tpStr = cleanAscii(tukangNama) || "__________________";
+  const mdlStr = cleanAscii(modelNama) || "__________________";
+  const notaBlank = "Nota Kain: ______________________________";
+  const stokAndDate = `Stok: ${totalStokM.toFixed(1)}m (${allRolls.length} Roll) | Tgl Beli: ${tglStr}`;
+  lines.push(`${BOLD_ON}${notaBlank}${BOLD_OFF}${padL(stokAndDate, W - notaBlank.length)}`);
+  lines.push(padR(`Tukang Potong: ${tpStr}  |  Model: ${mdlStr}  |  Warna: ________________`, W));
   lines.push(hrDouble);
 
   // Hitung lebar kolom SIZE dinamis agar pas 96 kolom
@@ -733,7 +734,7 @@ export async function POST(req: NextRequest) {
         : body?.docType === "ceklist_kain"
         ? "ceklist_kain"
         : "po_potongan";
-    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama } = body || {};
+    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama, tanggalBeli } = body || {};
     const paperSize: "half" | "full" = body?.options?.paperSize === "full" ? "full" : "half";
     const ply: "ncr" | "1" | "2" | "3" = ["ncr", "1", "2", "3"].includes(body?.options?.ply)
       ? body.options.ply
@@ -759,7 +760,7 @@ export async function POST(req: NextRequest) {
         docType === "po_jahit"
           ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, plainPreview: true })
           : docType === "ceklist_kain"
-          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, paperSize, plainPreview: true })
+          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, paperSize, plainPreview: true })
           : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
       return NextResponse.json({ ok: true, previewText });
     }
@@ -784,7 +785,7 @@ export async function POST(req: NextRequest) {
       docType === "po_jahit"
         ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false })
         : docType === "ceklist_kain"
-        ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
+        ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
         : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
 
     const docLabel =
