@@ -168,11 +168,12 @@ export default function AlurProduksiPage() {
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterStatus, setFilterStatus] = useState<"all" | "Proses" | "Menunggu" | "Selesai">("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | "PerluACC" | "Proses" | "Menunggu" | "Selesai">("all");
   const [filterVendor, setFilterVendor] = useState("all");
   const [sortBy, setSortBy] = useState<"no_po" | "most_qty" | "nearest_deadline">("no_po");
   const [cmtRequests, setCmtRequests] = useState<any[]>([]);
   const [expandedPoCards, setExpandedPoCards] = useState<Record<number, boolean>>({});
+  const [verifyingReportId, setVerifyingReportId] = useState<number | null>(null);
 
   // Modals
   const [statusModal, setStatusModal] = useState<{ po_id: number; stage_id: number; stageName: string; currentStatus: string; noPo: string } | null>(null);
@@ -428,8 +429,19 @@ export default function AlurProduksiPage() {
     const totalWashKirim = washTransfers.reduce((s, t) => s + (Number(t.jumlah_kirim) || 0), 0);
 
     const isWorking = po.status === "Dikerjakan" || !!po.mulai_kerja_at;
-    const hasPendingAcc = records.some((r: any) => r.status === "Menunggu" || r.status === "Pending") || !!po.cmt_menunggu_acc;
-    const isDone = totalTarget > 0 && totalACC >= totalTarget && sisaPcs === 0;
+    // Semua laporan progres (baik CMT Jahit maupun Washing/Finishing) yang masih menunggu ACC Admin
+    const pendingReportsForPo = cmtProgres.filter(
+      (r: any) =>
+        Number(r.po_id) === Number(po.id) &&
+        (r.status === "Menunggu" || r.status === "Pending" || r.status === "Menunggu ACC")
+    );
+    const pendingAccTotalPcs = pendingReportsForPo.reduce(
+      (sum: number, r: any) =>
+        sum + ((r.items || []).reduce((s: number, it: any) => s + Number(it.jumlah || 0), 0) || Number(r.totalJumlah || 0)),
+      0
+    );
+    const hasPendingAcc = pendingReportsForPo.length > 0 || !!po.cmt_menunggu_acc;
+    const isDone = totalTarget > 0 && totalACC >= totalTarget && !hasPendingAcc;
 
     // ── PROGRES NYATA PO (Termasuk Pos Lanjutan: Washing, Gudang, dll) ──
     const forwardedIds = new Set<number>();
@@ -454,11 +466,16 @@ export default function AlurProduksiPage() {
     const isDoneTf = (t: any) =>
       !isRejectTf(t) && (t.status === "Selesai" || t.status === "Diverifikasi" || t.status === "Diterima");
 
-    let effectivePct = pct;
+    let effectivePct = hasPendingAcc && totalACC < totalTarget ? pctACC : pct;
     let effectiveSisa = sisaPcs;
-    let effectiveStatus = isDone ? "Selesai" : isWorking ? "Dikerjakan" : "Proses";
-    let effectiveLabel = sisaPcs > 0 ? `Sisa Jahit: ${sisaPcs.toLocaleString("id-ID")} pcs` : "Jahit Selesai (100%)";
-    let isPipelineFullyDone = isDone && activeDownstream.length === 0;
+    let effectiveStatus = isDone ? "Selesai" : hasPendingAcc ? "Dikerjakan" : isWorking ? "Dikerjakan" : "Proses";
+    let effectiveLabel =
+      hasPendingAcc && totalACC < totalTarget
+        ? `⏳ Menunggu ACC Admin (${pendingAccTotalPcs > 0 ? pendingAccTotalPcs.toLocaleString("id-ID") : (totalLapor - totalACC).toLocaleString("id-ID")} pcs)`
+        : sisaPcs > 0
+        ? `Sisa Jahit: ${sisaPcs.toLocaleString("id-ID")} pcs`
+        : "Jahit Selesai (100%)";
+    let isPipelineFullyDone = isDone && !hasPendingAcc && activeDownstream.length === 0;
 
     if (activeDownstream.length > 0) {
       // Ada pengerjaan pos lanjutan aktif di frontier (tanpa double counting antar pos)
@@ -589,6 +606,8 @@ export default function AlurProduksiPage() {
       totalWashKirim,
       isWorking,
       hasPendingAcc,
+      pendingReportsForPo,
+      pendingAccTotalPcs,
       isDone,
       mulaiKerjaAt: po.mulai_kerja_at || null,
       effectivePct,
@@ -927,6 +946,52 @@ export default function AlurProduksiPage() {
     };
   }, [poProduksi, activeStage, poPipelines, vendors]);
 
+  // Verifikasi ACC / Tolak laporan vendor langsung dari kartu Alur Produksi (anti double-verifikasi)
+  const handleVerifyProgresReport = async (report: any, decision: "Diterima" | "Ditolak") => {
+    if (verifyingReportId !== null) return;
+    const totalPcs = (report.items || []).reduce((s: number, it: any) => s + Number(it.jumlah || 0), 0) || Number(report.totalJumlah || 0);
+    const vName = getVendorName(report.vendor_id);
+    const confirmMsg =
+      decision === "Diterima"
+        ? `ACC & Terima laporan ${vName} sebanyak ${totalPcs} pcs?\n\nSetelah di-ACC, barang langsung masuk stok siap kirim ke pos berikutnya dan upah vendor tercatat otomatis.`
+        : `Tolak laporan ${vName} (${totalPcs} pcs)?\n\nVendor harus melaporkan ulang jumlah yang sesuai.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    setVerifyingReportId(Number(report.id));
+    try {
+      const res = await fetch("/api/cmt-progres", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: report.id, status: decision }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Gagal memverifikasi laporan");
+      toast.success(
+        decision === "Diterima"
+          ? `✓ Laporan ${vName} (${totalPcs} pcs) berhasil di-ACC! Siap dikirim ke pos berikutnya.`
+          : `Laporan ${vName} (${totalPcs} pcs) ditolak.`
+      );
+      await fetchAll(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Gagal memverifikasi laporan");
+    } finally {
+      setVerifyingReportId(null);
+    }
+  };
+
+  // Hitung jumlah PO di tahap aktif yang memiliki laporan menunggu ACC Admin
+  const pendingAccPoCount = useMemo(() => {
+    if (!activeStage) return 0;
+    const items = posForStage(activeStage);
+    return items.filter(({ po_id }) =>
+      cmtProgres.some(
+        (r: any) =>
+          Number(r.po_id) === Number(po_id) &&
+          (r.status === "Menunggu" || r.status === "Pending" || r.status === "Menunggu ACC")
+      )
+    ).length;
+  }, [activeStage, poPipelines, cmtProgres]);
+
   // Filtered & Sorted items for current active stage
   const filteredActivePoItems = useMemo(() => {
     if (!activeStage) return [];
@@ -938,7 +1003,14 @@ export default function AlurProduksiPage() {
 
       const rawStatus = stageEntry?.status || "Menunggu";
       if (filterStatus !== "all") {
-        if (filterStatus === "Proses") {
+        if (filterStatus === "PerluACC") {
+          const hasPend = cmtProgres.some(
+            (r: any) =>
+              Number(r.po_id) === Number(po.id) &&
+              (r.status === "Menunggu" || r.status === "Pending" || r.status === "Menunggu ACC")
+          );
+          if (!hasPend) return false;
+        } else if (filterStatus === "Proses") {
           if (rawStatus !== "Proses" && rawStatus !== "Dikerjakan" && rawStatus !== "Sedang Dikerjakan") return false;
         } else if (rawStatus !== filterStatus) {
           return false;
@@ -971,7 +1043,7 @@ export default function AlurProduksiPage() {
       }
       return (poA.noPo || "").localeCompare(poB.noPo || "");
     });
-  }, [activeStage, poPipelines, poProduksi, searchQuery, filterStatus, filterVendor, sortBy]);
+  }, [activeStage, poPipelines, poProduksi, cmtProgres, searchQuery, filterStatus, filterVendor, sortBy]);
 
   const hasActiveFilters = searchQuery !== "" || filterStatus !== "all" || filterVendor !== "all" || sortBy !== "no_po";
 
@@ -1600,6 +1672,35 @@ export default function AlurProduksiPage() {
                 Semua Status
               </button>
               <button
+                onClick={() => setFilterStatus("PerluACC")}
+                style={{
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  borderRadius: 8,
+                  border: pendingAccPoCount > 0 ? "1px solid #F59E0B" : "none",
+                  cursor: "pointer",
+                  fontWeight: 800,
+                  background:
+                    filterStatus === "PerluACC"
+                      ? "#F59E0B"
+                      : pendingAccPoCount > 0
+                      ? "#FEF3C7"
+                      : "transparent",
+                  color:
+                    filterStatus === "PerluACC"
+                      ? "#FFFFFF"
+                      : pendingAccPoCount > 0
+                      ? "#92400E"
+                      : "#64748B",
+                  boxShadow: filterStatus === "PerluACC" ? "0 1px 4px rgba(245,158,11,0.35)" : "none",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Clock size={12} /> Perlu ACC{pendingAccPoCount > 0 ? ` (${pendingAccPoCount})` : ""}
+              </button>
+              <button
                 onClick={() => setFilterStatus("Proses")}
                 style={{
                   padding: "6px 12px",
@@ -1751,7 +1852,9 @@ export default function AlurProduksiPage() {
             const isOverdueOverall = isOverdue(poTargetDate);
             const poLateDays = overdueDays(poTargetDate);
             const poDaysLeft = remainingDays(poTargetDate);
-            const isPoComplete = po.status === "Closed" || po.status === "Pipeline Selesai" || (liveStatus?.sisaPcs === 0 && rawStatus === "Selesai");
+            const isPoComplete =
+              !liveStatus?.hasPendingAcc &&
+              (po.status === "Closed" || po.status === "Pipeline Selesai" || Boolean(liveStatus?.isPipelineFullyDone));
             // CMT sudah selesai / sudah lapor penuh → hitungan terlambat berhenti (dibekukan)
             const cmtFinished = isCmtLens && (po.cmt_selesai || po.cmt_menunggu_acc);
             const cmtFinalLate = Number(po.cmt_terlambat_hari || 0);
@@ -1787,9 +1890,9 @@ export default function AlurProduksiPage() {
                 {poTargetDate ? (
                   cmtFinished ? (
                     <div style={{
-                      background: cmtFinalLate > 0 ? "#FFF7ED" : "#F0FDF4",
-                      borderBottom: `1px solid ${cmtFinalLate > 0 ? "#FED7AA" : "#BBF7D0"}`,
-                      color: cmtFinalLate > 0 ? "#9A3412" : "#166534",
+                      background: !po.cmt_selesai && liveStatus?.hasPendingAcc ? "#FEF3C7" : cmtFinalLate > 0 ? "#FFF7ED" : "#F0FDF4",
+                      borderBottom: `1px solid ${!po.cmt_selesai && liveStatus?.hasPendingAcc ? "#F59E0B" : cmtFinalLate > 0 ? "#FED7AA" : "#BBF7D0"}`,
+                      color: !po.cmt_selesai && liveStatus?.hasPendingAcc ? "#92400E" : cmtFinalLate > 0 ? "#9A3412" : "#166534",
                       padding: "7px 16px",
                       display: "flex",
                       alignItems: "center",
@@ -1797,23 +1900,31 @@ export default function AlurProduksiPage() {
                       gap: 8,
                       flexWrap: "wrap",
                       fontSize: 11,
-                      fontWeight: 700
+                      fontWeight: 800
                     }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <CheckCircle2 size={13} color={cmtFinalLate > 0 ? "#EA580C" : "#16A34A"} />
+                        {!po.cmt_selesai && liveStatus?.hasPendingAcc ? (
+                          <Clock size={13} color="#D97706" />
+                        ) : (
+                          <CheckCircle2 size={13} color={cmtFinalLate > 0 ? "#EA580C" : "#16A34A"} />
+                        )}
                         <span>
-                          {po.cmt_selesai ? "CMT SELESAI" : "CMT LAPOR PENUH • MENUNGGU ACC"}
+                          {po.cmt_selesai ? "CMT SELESAI" : "PERLU ACC ADMIN • CMT SUDAH LAPOR PENUH"}
                           {po.cmt_selesai_at ? ` • ${fmtDate(po.cmt_selesai_at)}` : ""}
                         </span>
                         <span style={{ opacity: 0.8, fontWeight: 600 }}>• Target: {fmtDate(poTargetDate)}</span>
                       </div>
                       <span style={{
-                        background: cmtFinalLate > 0 ? "#FFEDD5" : "#DCFCE7",
+                        background: !po.cmt_selesai && liveStatus?.hasPendingAcc ? "#FDE68A" : cmtFinalLate > 0 ? "#FFEDD5" : "#DCFCE7",
                         padding: "2px 8px",
                         borderRadius: 4,
                         fontWeight: 800
                       }}>
-                        {cmtFinalLate > 0 ? `Terlambat ${cmtFinalLate} hari (dibekukan)` : "Tepat waktu"}
+                        {!po.cmt_selesai && liveStatus?.hasPendingAcc
+                          ? "Tindakan: Cek & ACC"
+                          : cmtFinalLate > 0
+                          ? `Terlambat ${cmtFinalLate} hari (dibekukan)`
+                          : "Tepat waktu"}
                       </span>
                     </div>
                   ) : isPoLate ? (
@@ -2101,6 +2212,131 @@ export default function AlurProduksiPage() {
                       </div>
                     );
                   })()}
+
+                  {/* KOTAK TINDAKAN LANGSUNG: LAPORAN VENDOR MENUNGGU ACC ADMIN (ANTI BINGUNG & ANTI DOUBLE ACC) */}
+                  {liveStatus && liveStatus.pendingReportsForPo && liveStatus.pendingReportsForPo.length > 0 && (
+                    <div
+                      style={{
+                        background: "#FFFBEB",
+                        border: "1.5px solid #F59E0B",
+                        borderRadius: 12,
+                        padding: "10px 12px",
+                        marginBottom: 12,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 11, fontWeight: 900, color: "#92400E", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                          <Clock size={13} color="#D97706" />
+                          PERLU ACC ADMIN ({liveStatus.pendingReportsForPo.length} Laporan · {liveStatus.pendingAccTotalPcs.toLocaleString("id-ID")} pcs)
+                        </span>
+                        <span style={{ fontSize: 10, fontWeight: 700, color: "#B45309" }}>
+                          Verifikasi langsung di sini — tidak perlu pindah menu
+                        </span>
+                      </div>
+
+                      {liveStatus.pendingReportsForPo.map((rep: any) => {
+                        const repPcs = (rep.items || []).reduce((s: number, it: any) => s + Number(it.jumlah || 0), 0) || Number(rep.totalJumlah || 0);
+                        const repVendor = getVendorName(rep.vendor_id);
+                        const repStageLabel = rep.transfer_id ? "Pos Lanjutan / Washing" : "Jahit (CMT)";
+                        const isBusyThis = verifyingReportId === Number(rep.id);
+                        return (
+                          <div
+                            key={rep.id}
+                            style={{
+                              background: "#FFFFFF",
+                              border: "1px solid #FDE68A",
+                              borderRadius: 9,
+                              padding: "8px 10px",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 6,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <div style={{ fontSize: 11.5, fontWeight: 800, color: "#0F172A" }}>
+                                {repVendor}{" "}
+                                <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: "#FEF3C7", color: "#92400E" }}>
+                                  {repStageLabel}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: 12, fontWeight: 900, color: "#059669" }}>
+                                +{repPcs.toLocaleString("id-ID")} pcs
+                              </div>
+                            </div>
+
+                            {Array.isArray(rep.items) && rep.items.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                {rep.items.filter((it: any) => Number(it.jumlah) > 0).map((it: any, idx: number) => (
+                                  <span
+                                    key={idx}
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: "2px 6px",
+                                      borderRadius: 5,
+                                      background: "#EFF6FF",
+                                      border: "1px solid #BFDBFE",
+                                      color: "#1E40AF",
+                                    }}
+                                  >
+                                    {it.size}: {it.jumlah}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {rep.catatan && (
+                              <div style={{ fontSize: 10.5, color: "#64748B", fontStyle: "italic" }}>
+                                Catatan: &ldquo;{rep.catatan}&rdquo;
+                              </div>
+                            )}
+
+                            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", paddingTop: 2 }}>
+                              <button
+                                type="button"
+                                disabled={verifyingReportId !== null}
+                                onClick={() => handleVerifyProgresReport(rep, "Ditolak")}
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: 7,
+                                  border: "1px solid #FECACA",
+                                  background: "#FEF2F2",
+                                  color: "#DC2626",
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  cursor: verifyingReportId !== null ? "not-allowed" : "pointer",
+                                  opacity: verifyingReportId !== null ? 0.6 : 1,
+                                }}
+                              >
+                                × Tolak
+                              </button>
+                              <button
+                                type="button"
+                                disabled={verifyingReportId !== null}
+                                onClick={() => handleVerifyProgresReport(rep, "Diterima")}
+                                style={{
+                                  padding: "5px 12px",
+                                  borderRadius: 7,
+                                  border: "none",
+                                  background: "#059669",
+                                  color: "#FFFFFF",
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  cursor: verifyingReportId !== null ? "not-allowed" : "pointer",
+                                  opacity: verifyingReportId !== null ? 0.6 : 1,
+                                }}
+                              >
+                                {isBusyThis ? "Memproses..." : "✓ ACC Terima"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* ACTIVE CMT / VENDOR PANEL (Consistent with CMT Portal Concept) */}
                   {liveStatus && liveStatus.vendorNama && (
@@ -2768,6 +3004,23 @@ export default function AlurProduksiPage() {
                           }}
                         >
                           <CheckCircle2 size={13} /> Selesai di Gudang (100%)
+                        </span>
+                      ) : liveStatus?.hasPendingAcc && (liveStatus?.totalACC || 0) === 0 ? (
+                        <span
+                          style={{
+                            padding: "7px 12px",
+                            fontSize: 11.5,
+                            borderRadius: 8,
+                            background: "#FEF3C7",
+                            border: "1px solid #F59E0B",
+                            color: "#92400E",
+                            fontWeight: 800,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5
+                          }}
+                        >
+                          <Clock size={13} /> Menunggu ACC ({(liveStatus.pendingAccTotalPcs || 0).toLocaleString("id-ID")} pcs)
                         </span>
                       ) : (
                         <button
