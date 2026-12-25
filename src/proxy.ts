@@ -39,6 +39,7 @@ const VENDOR_API: Array<[string[], RegExp]> = [
   [["GET", "POST"], /^\/api\/cmt-progres$/],
   [["GET", "POST", "PUT", "DELETE"], /^\/api\/cmt-request$/],
   [["PUT"], /^\/api\/portal-vendor\/mulai-kerja$/],
+  [["POST", "DELETE"], /^\/api\/portal-vendor\/lapor-reject$/],
   [["GET", "POST"], /^\/api\/(events|presence)(\/.*)?$/],
 ];
 

@@ -190,6 +190,65 @@ export async function POST(req: NextRequest) {
     }
 
     // ─────────────────────────────────────────────────────────────
+    // 1B. ACTION: LAPORAN REJECT / RUSAK DARI PORTAL VENDOR (CMT)
+    // ─────────────────────────────────────────────────────────────
+    if (action === "lapor_reject_vendor") {
+      if (!po_id || !vendor_id) {
+        return NextResponse.json({ error: "PO dan Vendor wajib diisi" }, { status: 400 });
+      }
+      const cleanBreakdown = Array.isArray(sizeBreakdown)
+        ? sizeBreakdown
+            .map((s: any) => ({ size: String(s.size || ""), jumlah: Number(s.jumlah || 0) }))
+            .filter((s: any) => s.size && s.jumlah > 0)
+        : [];
+      const totalRusak =
+        cleanBreakdown.length > 0
+          ? cleanBreakdown.reduce((acc: number, s: any) => acc + s.jumlah, 0)
+          : Number(jumlah || 0);
+      if (totalRusak <= 0) {
+        return NextResponse.json({ error: "Masukkan minimal 1 pcs barang rusak/reject" }, { status: 400 });
+      }
+
+      const po = (data.po_produksi || []).find((p: any) => Number(p.id) === Number(po_id));
+      const vendor = (data.vendors || []).find((v: any) => Number(v.id) === Number(vendor_id));
+      const targetTahap = ke_tahap || (vendor?.tipe === "washing" ? "washing" : "cmt");
+      const returId = nextId(data, "retur_produksi" as any);
+      const noNota = `LAP-REJ-${Date.now().toString().slice(-6)}`;
+
+      const newRetur = {
+        id: returId,
+        no_nota: noNota,
+        po_id: Number(po_id),
+        noPo: po?.noPo || `PO #${po_id}`,
+        model: po?.model || "Produk",
+        vendor_id: Number(vendor_id),
+        vendor_nama: vendor?.nama || "CMT",
+        ke_tahap: targetTahap,
+        jumlah: totalRusak,
+        sizeBreakdown: cleanBreakdown,
+        alasan: String(alasan || "Barang Cacat / Rusak"),
+        catatan: String(catatan || ""),
+        sumber: "vendor_portal",
+        dilaporkan_oleh: vendor?.nama || "CMT",
+        status: "menunggu-spk-retur",
+        ke_berapa_kali: 1,
+        tanggal: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      };
+
+      data.retur_produksi.push(newRetur);
+      writeData(data);
+      emitEvent("retur_produksi_created", { retur: newRetur, source: "vendor_portal" });
+      emitEvent("konveksi-sync", { source: "retur_produksi" });
+
+      return NextResponse.json({
+        success: true,
+        message: `Laporan reject ${totalRusak} pcs (${po?.noPo || ""}) berhasil dikirim ke Admin!`,
+        retur: newRetur,
+      });
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // 2. ACTION: TERBITKAN SPK REWORK KE VENDOR (CMT ATAU WASHING)
     // ─────────────────────────────────────────────────────────────
     const idx = data.retur_produksi.findIndex((r: any) => String(r.id) === String(id));
@@ -303,8 +362,100 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // ─────────────────────────────────────────────────────────────
+    // 5. ACTION: BATALKAN / HAPUS LAPORAN REJECT / RETUR
+    // ─────────────────────────────────────────────────────────────
+    if (action === "batalkan_retur") {
+      const nota = (data.nota_reject_vendor || []).find(
+        (n: any) => item.no_nota && n.no_nota === item.no_nota
+      );
+      if (nota?.status_klaim === "Lunas") {
+        return NextResponse.json(
+          { error: "Retur yang klaim ganti ruginya sudah Lunas tidak dapat dibatalkan." },
+          { status: 400 }
+        );
+      }
+
+      if (item.transfer_id && Array.isArray(data.produksi_transfers)) {
+        data.produksi_transfers = data.produksi_transfers.filter(
+          (t: any) => Number(t.id) !== Number(item.transfer_id)
+        );
+      }
+      if (nota && Array.isArray(data.nota_reject_vendor)) {
+        data.nota_reject_vendor = data.nota_reject_vendor.filter(
+          (n: any) => n.no_nota !== item.no_nota
+        );
+      }
+
+      data.retur_produksi.splice(idx, 1);
+      writeData(data);
+
+      emitEvent("retur_produksi_deleted", { id: item.id, po_id: item.po_id });
+      emitEvent("konveksi-sync", { source: "retur_produksi_deleted" });
+
+      return NextResponse.json({
+        success: true,
+        message: `Laporan reject ${item.no_nota || ""} (${item.jumlah || 0} pcs) berhasil dibatalkan.`,
+      });
+    }
+
     return NextResponse.json({ error: "Aksi tidak dikenal" }, { status: 400 });
   } catch (e: any) {
     return NextResponse.json({ error: e.message || "Gagal memproses aksi retur" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get("id");
+    if (!id) {
+      return NextResponse.json({ error: "ID retur wajib diisi" }, { status: 400 });
+    }
+
+    const data = readData();
+    if (!data.retur_produksi) data.retur_produksi = [];
+    const idx = data.retur_produksi.findIndex((r: any) => String(r.id) === String(id));
+    if (idx === -1) {
+      return NextResponse.json({ error: "Data retur tidak ditemukan" }, { status: 404 });
+    }
+
+    const target = data.retur_produksi[idx];
+    const nota = (data.nota_reject_vendor || []).find(
+      (n: any) => target.no_nota && n.no_nota === target.no_nota
+    );
+    if (nota?.status_klaim === "Lunas") {
+      return NextResponse.json(
+        { error: "Retur yang klaim ganti ruginya sudah Lunas tidak dapat dibatalkan." },
+        { status: 400 }
+      );
+    }
+
+    // Hapus transfer rework terkait jika masih ada dan belum selesai
+    if (target.transfer_id && Array.isArray(data.produksi_transfers)) {
+      data.produksi_transfers = data.produksi_transfers.filter(
+        (t: any) => Number(t.id) !== Number(target.transfer_id)
+      );
+    }
+
+    // Hapus nota klaim terkait jika masih Belum Lunas
+    if (nota && Array.isArray(data.nota_reject_vendor)) {
+      data.nota_reject_vendor = data.nota_reject_vendor.filter(
+        (n: any) => n.no_nota !== target.no_nota
+      );
+    }
+
+    data.retur_produksi.splice(idx, 1);
+    writeData(data);
+
+    emitEvent("retur_produksi_deleted", { id: target.id, po_id: target.po_id });
+    emitEvent("konveksi-sync", { source: "retur_produksi_deleted" });
+
+    return NextResponse.json({
+      success: true,
+      message: `Laporan reject ${target.no_nota || ""} (${target.jumlah || 0} pcs) berhasil dibatalkan.`,
+    });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message || "Gagal membatalkan retur" }, { status: 500 });
   }
 }

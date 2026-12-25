@@ -106,7 +106,7 @@ function listCupsPrinters(): { printers: string[]; detectedLq310: string | null 
         }
       }
     }
-  } catch {}
+  } catch { }
   return { printers, detectedLq310 };
 }
 
@@ -135,12 +135,12 @@ function buildEscpPoPotongan(payload: {
   const durasiHari =
     pemotongan.tanggal && pemotongan.target_selesai
       ? Math.max(
-          1,
-          Math.ceil(
-            (new Date(pemotongan.target_selesai).getTime() - new Date(pemotongan.tanggal).getTime()) /
-              (1000 * 60 * 60 * 24)
-          )
+        1,
+        Math.ceil(
+          (new Date(pemotongan.target_selesai).getTime() - new Date(pemotongan.tanggal).getTime()) /
+          (1000 * 60 * 60 * 24)
         )
+      )
       : null;
 
   const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
@@ -471,6 +471,7 @@ function buildEscpCeklistKain(payload: {
   tukangNama?: string;
   modelNama?: string;
   tanggalBeli?: string;
+  noPotong?: string;
   paperSize: "half" | "full";
   tearOffMm?: number;
   pullBackBeforePrint?: boolean;
@@ -483,6 +484,7 @@ function buildEscpCeklistKain(payload: {
     tukangNama = "",
     modelNama = "",
     tanggalBeli = "",
+    noPotong = "",
     paperSize,
     tearOffMm = 0,
     pullBackBeforePrint = false,
@@ -518,9 +520,19 @@ function buildEscpCeklistKain(payload: {
     ? activeKains.map((k: any) => `${cleanAscii(k.nama_kain)}${k.warna ? ` (${cleanAscii(k.warna)})` : ""}`).join(", ")
     : "-";
 
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const min = String(now.getMinutes()).padStart(2, "0");
+  const printedAtStr = `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+
   const namaUsaha = cleanAscii(pengaturan?.nama_usaha || "KONVEKSI APPS").toUpperCase();
-  const titleRight = "NOTA KAIN & SPK POTONG (ROLL / TIKEL / PCS)";
-  lines.push(`${BOLD_ON}${padR(namaUsaha, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
+  const noPotongClean = cleanAscii(noPotong);
+  const leftHeader = noPotongClean ? `${namaUsaha} | NO: ${noPotongClean}` : namaUsaha;
+  const titleRight = `NOTA KAIN & SPK POTONG | Cetak: ${printedAtStr}`;
+  lines.push(`${BOLD_ON}${padR(leftHeader, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
 
   const tglStr = cleanAscii(tanggalBeli) || "-";
   const tpStr = cleanAscii(tukangNama) || "______________";
@@ -535,40 +547,38 @@ function buildEscpCeklistKain(payload: {
   lines.push(padR(`Tgl Potong: __/__/__ | Tukang: ${tpStr} | Model: ${mdlStr} | Warna: ___________`, W));
   lines.push(hrDouble);
 
-  // Hitung lebar kolom SIZE dinamis agar pas 96 kolom
-  // Kolom kiri: NO(2)|[ ](3)|ROLL(7)|TIKEL(5)|PCS(5) => 2+1+3+1+7+1+5+1+5+1 = 27 char
-  // Sisa untuk SIZE = 96 - 27 = 69 char
+  // Hitung lebar kolom SIZE dinamis agar pas 96 kolom (tanpa kolom NO)
+  // Kolom kiri: CEK(3)|ROLL(8)|TIKEL(14)|PCS(5)| => 3+1+8+1+14+1+5+1 = 34 char
+  // Sisa untuk SIZE = 96 - 34 = 62 char (untuk 9 size: 9*6 + 8 = 62 char pas!)
   const sizeCols = (sizes.length > 0 ? sizes : ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"]).map((s) =>
     cleanAscii(s).toUpperCase().replace("XXXL", "3XL")
   );
-  const leftMetaW = 27;
-  const sizeAreaW = W - leftMetaW; // 69 char
+  const leftMetaW = 34;
+  const sizeAreaW = W - leftMetaW; // 62 char
   const eachSizeW = Math.max(5, Math.floor((sizeAreaW - (sizeCols.length - 1)) / sizeCols.length));
 
   // Header Baris 1 & 2 (tanpa cleanAscii collapse agar garis vertikal | sejajar 100% dengan baris data)
   const sizeBanner = centerText("SIZE (DIISI PCS OLEH TUKANG POTONG)", sizeCols.length * eachSizeW + (sizeCols.length - 1));
-  lines.push(`${BOLD_ON}NO|CEK| ROLL  |TIKEL| PCS |${sizeBanner}${BOLD_OFF}`);
+  lines.push(`${BOLD_ON}NO |  ROLL  |    TIKEL     | PCS |${sizeBanner}${BOLD_OFF}`);
 
   const sizeSubHeader = sizeCols.map((sz) => centerText(sz, eachSizeW)).join("|");
-  lines.push(`${BOLD_ON}  |[v]|  (m)  |(Lps)|     |${sizeSubHeader}${BOLD_OFF}`);
+  lines.push(`${BOLD_ON}   |  (m)   |  (Lapisan)   |     |${sizeSubHeader}${BOLD_OFF}`);
   lines.push(hrSingle);
 
-  // Jumlah baris: minimal 10 baris di Half (5.5") atau 16 baris di Full (11"), selalu muat semua roll
-  const minRows = paperSize === "half" ? 10 : 16;
-  const maxRows = paperSize === "half" ? Math.max(minRows, Math.min(14, allRolls.length)) : Math.max(minRows, allRolls.length);
+  // Cukup 10 baris di Half (5.5") agar kotak tulis tangan lega & pas 1 lembar
+  const maxRows = paperSize === "half" ? 10 : 16;
   const blankSizeCells = sizeCols.map(() => " ".repeat(eachSizeW)).join("|");
 
   for (let i = 0; i < maxRows; i++) {
-    const noStr = padL(String(i + 1), 2);
-    const cekStr = "[ ]";
-    const rollStr = "       "; // Dikosongkan agar tukang potong mengisi manual panjang roll yang dipakai
-    const tikelStr = "     ";
-    const pcsStr = "     ";
-    lines.push(`${noStr}|${cekStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
+    const noBlankStr = "   "; // 3 char - kolom NO dikosongkan (diisi manual)
+    const rollStr = "        "; // 8 char
+    const tikelStr = "              "; // 14 char - lebar untuk tulis tikel/lapisan
+    const pcsStr = "     "; // 5 char
+    lines.push(`${noBlankStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
   }
 
   lines.push(hrSingle);
-  lines.push(`${BOLD_ON}TOTAL |       |     |     |${blankSizeCells}${BOLD_OFF}`);
+  lines.push(`${BOLD_ON}TOT|        |              |     |${blankSizeCells}${BOLD_OFF}`);
   lines.push(hrSingle);
 
   // TANDA TANGAN 3 PIHAK
@@ -580,15 +590,8 @@ function buildEscpCeklistKain(payload: {
   lines.push(
     `${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}`
   );
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, "0");
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const yyyy = now.getFullYear();
-  const hh = String(now.getHours()).padStart(2, "0");
-  const min = String(now.getMinutes()).padStart(2, "0");
-  const printedAtStr = `${dd}/${mm}/${yyyy} ${hh}:${min}`;
-  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin.";
-  const footR = `Cetak: ${printedAtStr} | ${paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\""}`;
+  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin setelah potong.";
+  const footR = paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\"";
   lines.push(`${padR(footL, W - footR.length)}${footR}`);
 
   if (plainPreview) {
@@ -636,14 +639,14 @@ function getPrinterQueueStatus(printerName: string | null): {
     } else if (/idle/i.test(out)) {
       state = "idle";
     }
-  } catch {}
+  } catch { }
 
   try {
     const jobsOut = execSync(`lpstat -o ${JSON.stringify(printerName)}`, { encoding: "utf8" }).trim();
     if (jobsOut) {
       pendingJobs = jobsOut.split("\n").filter((l) => l.trim().length > 0).length;
     }
-  } catch {}
+  } catch { }
 
   return { state, pendingJobs, statusText };
 }
@@ -651,7 +654,7 @@ function getPrinterQueueStatus(printerName: string | null): {
 function tryEnablePrinter(printerName: string) {
   try {
     execSync(`/usr/sbin/cupsenable ${JSON.stringify(printerName)}`, { stdio: "ignore" });
-  } catch {}
+  } catch { }
 }
 
 export async function GET(req: NextRequest) {
@@ -684,16 +687,16 @@ export async function POST(req: NextRequest) {
       }
       try {
         execSync(`/usr/bin/cancel -a ${JSON.stringify(printerName)}`, { stdio: "ignore" });
-      } catch {}
+      } catch { }
       try {
         execSync(`/usr/sbin/cupsenable ${JSON.stringify(printerName)}`, { stdio: "ignore" });
-      } catch {}
+      } catch { }
       try {
         execSync(
           `/usr/sbin/lpadmin -p ${JSON.stringify(printerName)} -o printer-error-policy=retry-job -o usb-unidir-default=true -o usb-no-reattach-default=true`,
           { stdio: "ignore" }
         );
-      } catch {}
+      } catch { }
 
       const printerStatus = getPrinterQueueStatus(printerName);
       return NextResponse.json({
@@ -720,7 +723,7 @@ export async function POST(req: NextRequest) {
         execFile("/usr/bin/lp", ["-d", printerName, "-o", "raw", tmpTest], (err, _stdout, stderr) => {
           try {
             fs.unlinkSync(tmpTest);
-          } catch {}
+          } catch { }
           if (err) {
             return resolve(
               NextResponse.json(
@@ -746,9 +749,9 @@ export async function POST(req: NextRequest) {
       body?.docType === "po_jahit"
         ? "po_jahit"
         : body?.docType === "ceklist_kain"
-        ? "ceklist_kain"
-        : "po_potongan";
-    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama, tanggalBeli } = body || {};
+          ? "ceklist_kain"
+          : "po_potongan";
+    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama, tanggalBeli, noPotong } = body || {};
     const paperSize: "half" | "full" = body?.options?.paperSize === "full" ? "full" : "half";
     const ply: "ncr" | "1" | "2" | "3" = ["ncr", "1", "2", "3"].includes(body?.options?.ply)
       ? body.options.ply
@@ -774,8 +777,8 @@ export async function POST(req: NextRequest) {
         docType === "po_jahit"
           ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, plainPreview: true })
           : docType === "ceklist_kain"
-          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, paperSize, plainPreview: true })
-          : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
+            ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, noPotong, paperSize, plainPreview: true })
+            : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
       return NextResponse.json({ ok: true, previewText });
     }
 
@@ -799,15 +802,15 @@ export async function POST(req: NextRequest) {
       docType === "po_jahit"
         ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false })
         : docType === "ceklist_kain"
-        ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
-        : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
+          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, noPotong, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
+          : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
 
     const docLabel =
       docType === "po_jahit"
         ? cleanAscii(po.noPo || `PO-${po.id}`)
         : docType === "ceklist_kain"
-        ? "Form Ceklist Kain & Hasil Potong"
-        : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
+          ? "Form Ceklist Kain & Hasil Potong"
+          : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
     const tmpFile = path.join(os.tmpdir(), `lq310_${docType}_${Date.now()}.prn`);
     fs.writeFileSync(tmpFile, Buffer.from(rawData, "latin1"));
 
@@ -815,7 +818,7 @@ export async function POST(req: NextRequest) {
       execFile("/usr/bin/lp", ["-d", printerName, "-o", "raw", tmpFile], (err, _stdout, stderr) => {
         try {
           fs.unlinkSync(tmpFile);
-        } catch {}
+        } catch { }
 
         if (err) {
           console.error("[print-lq310] error:", err, stderr);

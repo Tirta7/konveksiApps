@@ -2,86 +2,9 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { readData, writeData, nextId } from "@/lib/data-store";
 
-// Data awal jika belum ada item pendukung
-const DEFAULT_ITEMS = [
-  {
-    nama: "Benang Astra Jeans 20/2",
-    kategori: "Benang",
-    tipe: "20/2 Tebal",
-    warna: "Gold Jeans (Kuning Emas)",
-    satuan: "Cones",
-    stok: 35,
-    harga_beli: 28000,
-    catatan: "Benang jahit utama untuk keliling & variasi jeans"
-  },
-  {
-    nama: "Benang Astra Jeans 20/3",
-    kategori: "Benang",
-    tipe: "20/3 Ekstra Kuat",
-    warna: "Navy / Indigo",
-    satuan: "Cones",
-    stok: 24,
-    harga_beli: 31000,
-    catatan: "Benang make-up & obras 3 benang"
-  },
-  {
-    nama: "Resleting YKK Metal Brass No. 5",
-    kategori: "Resleting",
-    tipe: "Gigi Kuningan 5\"",
-    warna: "Bakar / Antik",
-    satuan: "Pcs",
-    stok: 1200,
-    harga_beli: 3500,
-    catatan: "Resleting jeans standar pria / wanita"
-  },
-  {
-    nama: "Resleting YKK Nylon Coil No. 4",
-    kategori: "Resleting",
-    tipe: "Coil Gigi Halus 6\"",
-    warna: "Hitam",
-    satuan: "Pcs",
-    stok: 850,
-    harga_beli: 2200,
-    catatan: "Untuk saku dalam / chino pants"
-  },
-  {
-    nama: "Kancing Logam Jeans 17mm",
-    kategori: "Kancing",
-    tipe: "Donut Button Laurel Leaf",
-    warna: "Antique Brass",
-    satuan: "Pcs",
-    stok: 3000,
-    harga_beli: 650,
-    catatan: "Kancing pinggang utama celana jeans"
-  },
-  {
-    nama: "Rivet Saku Tembaga 9mm",
-    kategori: "Rivet",
-    tipe: "Nipple Rivet",
-    warna: "Copper / Tembaga",
-    satuan: "Pcs",
-    stok: 5000,
-    harga_beli: 250,
-    catatan: "Rivet sudut kantong depan & coin pocket"
-  }
-];
-
 export async function GET() {
   const data = readData();
-  if (!data.item_pendukung || data.item_pendukung.length === 0) {
-    if (!data.item_pendukung) data.item_pendukung = [];
-    // Seed default items
-    for (const def of DEFAULT_ITEMS) {
-      const newId = nextId(data, "item_pendukung" as any);
-      data.item_pendukung.push({
-        id: newId,
-        ...def,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-    }
-    writeData(data);
-  }
+  if (!Array.isArray(data.item_pendukung)) data.item_pendukung = [];
 
   // Join supplier nama if supplier_id present
   const items = (data.item_pendukung || []).map((it: any) => {

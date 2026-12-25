@@ -20,10 +20,29 @@ function isBatal(r: any) {
  *   faktur aktif di `piutang_grosir`, buatkan entri faktur saldo awal secara otomatis.
  * - Setiap perubahan pada `piutang_grosir` juga memperbarui total `piutang` di `data_pelanggan`.
  */
+const LEGACY_DUMMY_CUSTOMERS = new Set([
+  "Toko Bintang Busana (Tanah Abang)",
+  "Distro Indigo Denim Lab",
+  "Kurnia Jeans Grosir Surabaya",
+]);
+
 function syncCustomerReceivables(data: any): boolean {
   if (!Array.isArray(data.piutang_grosir)) data.piutang_grosir = [];
   if (!Array.isArray(data.data_pelanggan)) data.data_pelanggan = [];
   let changed = false;
+
+  // Bersihkan otomatis pelanggan & piutang dummy lama (misal Distro Indigo Denim Lab Rp 12.500.000)
+  const beforeCust = data.data_pelanggan.length;
+  data.data_pelanggan = data.data_pelanggan.filter(
+    (c: any) => !LEGACY_DUMMY_CUSTOMERS.has(String(c?.nama || "").trim())
+  );
+  if (data.data_pelanggan.length !== beforeCust) changed = true;
+
+  const beforePg = data.piutang_grosir.length;
+  data.piutang_grosir = data.piutang_grosir.filter(
+    (p: any) => !LEGACY_DUMMY_CUSTOMERS.has(String(p?.pelanggan_nama || "").trim())
+  );
+  if (data.piutang_grosir.length !== beforePg) changed = true;
 
   for (const cust of data.data_pelanggan) {
     const existingForCust = data.piutang_grosir.filter((p: any) => Number(p.pelanggan_id) === Number(cust.id));

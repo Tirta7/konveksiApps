@@ -63,6 +63,26 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
         pct: po.jumlahTerbit > 0 ? Math.round((c.approved / po.jumlahTerbit) * 100) : 0,
         sizeProgress: sumSizes(reports.filter(isApproved)),
         pendingSizeProgress: sumSizes(reports.filter(isPending)),
+        ...(() => {
+          const openRejects = (data.retur_produksi || []).filter(
+            (r: any) =>
+              Number(r.po_id) === Number(po.id) &&
+              Number(r.vendor_id) === Number(vendor.id) &&
+              r.sumber === "vendor_portal" &&
+              r.status !== "selesai" &&
+              r.status !== "ditolak"
+          );
+          const pendingRejectSizeProgress: Record<string, number> = {};
+          let pendingRejectTotal = 0;
+          for (const r of openRejects) {
+            pendingRejectTotal += Number(r.jumlah || 0);
+            for (const s of r.sizeBreakdown || []) {
+              const sz = String(s.size || "");
+              if (sz) pendingRejectSizeProgress[sz] = (pendingRejectSizeProgress[sz] || 0) + Number(s.jumlah || 0);
+            }
+          }
+          return { pendingRejectTotal, pendingRejectSizeProgress };
+        })(),
         progres: (data.spk_progres || []).filter((p: any) => p.po_id === po.id),
         transfer_status: po.status,
         targetSelesai: c.target,

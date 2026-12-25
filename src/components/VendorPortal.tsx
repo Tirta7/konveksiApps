@@ -146,6 +146,17 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
   >([]);
   const [progresCatatan, setProgresCatatan] = useState("");
 
+  // Modal Lapor Reject / Kerusakan (khusus CMT)
+  const [showRejectModal, setShowRejectModal] = useState<any | null>(null);
+  const [rejectForm, setRejectForm] = useState<
+    { size: string; jumlah: number | ""; maxSisa: number; maxTarget: number; done: number; pendingReject: number }[]
+  >([]);
+  const [rejectAlasan, setRejectAlasan] = useState("Kain Cacat / Sobek dari Gudang");
+  const [rejectCatatan, setRejectCatatan] = useState("");
+  const [rejectFoto, setRejectFoto] = useState<string | null>(null);
+  const [rejectConfirmStep, setRejectConfirmStep] = useState(false);
+  const [submittingReject, setSubmittingReject] = useState(false);
+
   const [detailPoModal, setDetailPoModal] = useState<any | null>(null);
   const [showCmtRef, setShowCmtRef] = useState(false);
   const [poReportsModal, setPoReportsModal] = useState<any | null>(null);
@@ -263,6 +274,91 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
       document.documentElement.style.overflow = origHtmlOverflow;
     };
   }, []);
+
+  // Kompres foto bukti reject dari kamera/galeri HP (maks 720px JPEG)
+  const handleRejectPhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 720;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          setRejectFoto(canvas.toDataURL("image/jpeg", 0.72));
+        }
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Submit Laporan Reject / Barang Rusak dari Portal CMT (2 langkah: review -> kirim)
+  const handleLaporReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!showRejectModal) return;
+    const validItems = rejectForm
+      .map((i) => ({ size: i.size, jumlah: Math.min(i.maxSisa, Math.max(0, Number(i.jumlah || 0))) }))
+      .filter((i) => i.jumlah > 0);
+    const totalRusak = validItems.reduce((acc, i) => acc + i.jumlah, 0);
+    if (totalRusak <= 0) {
+      toast.error("Masukkan minimal 1 pcs barang rusak/reject");
+      return;
+    }
+
+    // Langkah 1 -> tampilkan konfirmasi ringkas sebelum kirim
+    if (!rejectConfirmStep) {
+      setRejectConfirmStep(true);
+      return;
+    }
+
+    setSubmittingReject(true);
+    try {
+      const res = await fetch("/api/portal-vendor/lapor-reject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          po_id: showRejectModal.po_id || showRejectModal.id,
+          vendor_id: Number(vendorId),
+          ke_tahap: "cmt",
+          jumlah: totalRusak,
+          sizeBreakdown: validItems,
+          alasan: rejectAlasan,
+          catatan: rejectCatatan,
+          foto_bukti: rejectFoto,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Gagal mengirim laporan reject");
+      toast.success(json.message || `Laporan reject ${totalRusak} pcs berhasil dikirim ke Admin!`);
+      setShowRejectModal(null);
+      setRejectCatatan("");
+      setRejectFoto(null);
+      setRejectConfirmStep(false);
+      fetchData(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Gagal mengirim laporan reject");
+      setRejectConfirmStep(false);
+    } finally {
+      setSubmittingReject(false);
+    }
+  };
 
   // Submit Laporan Progres
   const handleLaporProgres = async (e: React.FormEvent) => {
@@ -2149,6 +2245,125 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                             </button>
                           )}
 
+                          {/* Tombol Lapor Reject / Rusak khusus CMT (anti double-submit & terkunci sesuai sisa) */}
+                          {(defaultTipe === "cmt" || data?.vendor?.tipe === "cmt") && !isRework && (() => {
+                            const pendingRejTotal = Number(po.pendingRejectTotal || 0);
+                            const sisaBisaReject = (po.sizeBreakdown || []).reduce((acc: number, s: any) => {
+                              const target = Number(s.jumlah || s.sisa || 0);
+                              const approved = Number(po.sizeProgress?.[s.size] || 0);
+                              const pending = Number(po.pendingSizeProgress?.[s.size] || 0);
+                              const pendRej = Number(po.pendingRejectSizeProgress?.[s.size] || 0);
+                              return acc + Math.max(0, target - approved - pending - pendRej);
+                            }, 0);
+
+                            if (sisaBisaReject <= 0 && pendingRejTotal > 0) {
+                              return (
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                  <div
+                                    style={{
+                                      background: "#450A0A",
+                                      color: "#FCA5A5",
+                                      border: "1px solid #991B1B",
+                                      padding: "9px 12px",
+                                      borderRadius: 8,
+                                      fontWeight: 800,
+                                      fontSize: 11.5,
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 5,
+                                      minHeight: 40
+                                    }}
+                                  >
+                                    <AlertTriangle size={14} /> Reject {pendingRejTotal} pcs (Menunggu Admin)
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!window.confirm(`Batalkan laporan reject ${pendingRejTotal} pcs untuk ${po.no_po || po.noPo}?`)) return;
+                                      try {
+                                        const res = await fetch("/api/portal-vendor/lapor-reject", {
+                                          method: "POST",
+                                          headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ action: "batalkan", po_id: po.po_id || po.id }),
+                                        });
+                                        const text = await res.text();
+                                        const json = text ? JSON.parse(text) : {};
+                                        if (!res.ok) throw new Error(json?.error || "Gagal membatalkan laporan reject");
+                                        toast.success(json.message || "Laporan reject dibatalkan");
+                                        fetchData(true);
+                                      } catch (err: any) {
+                                        toast.error(err?.message || "Gagal membatalkan laporan reject");
+                                      }
+                                    }}
+                                    style={{
+                                      background: "transparent",
+                                      color: "#FCA5A5",
+                                      border: "1px solid #7F1D1D",
+                                      padding: "9px 10px",
+                                      borderRadius: 8,
+                                      fontWeight: 700,
+                                      fontSize: 11.5,
+                                      cursor: "pointer",
+                                      minHeight: 40
+                                    }}
+                                  >
+                                    ✕ Batal Reject
+                                  </button>
+                                </div>
+                              );
+                            }
+
+                            if (sisaBisaReject <= 0) return null;
+
+                            return (
+                              <button
+                                type="button"
+                                className="mobile-touch-btn"
+                                onClick={() => {
+                                  setShowRejectModal(po);
+                                  const breakdown = po.sizeBreakdown || [];
+                                  setRejectForm(
+                                    breakdown.map((s: any) => {
+                                      const target = Number(s.jumlah || s.sisa || 0);
+                                      const approved = Number(po.sizeProgress?.[s.size] || 0);
+                                      const pending = Number(po.pendingSizeProgress?.[s.size] || 0);
+                                      const pendRej = Number(po.pendingRejectSizeProgress?.[s.size] || 0);
+                                      const maxSisa = Math.max(0, target - approved - pending - pendRej);
+                                      return {
+                                        size: s.size,
+                                        jumlah: "",
+                                        maxSisa,
+                                        maxTarget: target,
+                                        done: approved + pending,
+                                        pendingReject: pendRej,
+                                      };
+                                    })
+                                  );
+                                  setRejectAlasan("Kain Cacat / Sobek dari Gudang");
+                                  setRejectCatatan("");
+                                  setRejectFoto(null);
+                                  setRejectConfirmStep(false);
+                                }}
+                                style={{
+                                  background: "#450A0A",
+                                  color: "#FCA5A5",
+                                  border: "1px solid #991B1B",
+                                  padding: "9px 13px",
+                                  borderRadius: 8,
+                                  fontWeight: 800,
+                                  fontSize: 12,
+                                  cursor: "pointer",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  minHeight: 40
+                                }}
+                              >
+                                <AlertTriangle size={14} /> Lapor Reject{pendingRejTotal > 0 ? ` (+${pendingRejTotal} dilaporkan)` : ""}
+                              </button>
+                            );
+                          })()}
+
                           {isWaitingAcc ? (
                             <div
                               style={{
@@ -3867,6 +4082,446 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                   }}
                 >
                   {submitting ? "Mengirim..." : "Kirim ke Admin"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════
+          MODAL: LAPOR REJECT / KERUSAKAN (KHUSUS CMT)
+         ══════════════════════════════════════════════════════════════ */}
+      {showRejectModal && (
+        <div className="vendor-modal-overlay">
+          <div
+            className="vendor-modal-box"
+            style={{
+              background: "#1E293B",
+              borderRadius: 16,
+              width: "100%",
+              maxWidth: 500,
+              overflow: "hidden",
+              border: "1px solid #7F1D1D",
+              boxShadow: "0 25px 50px rgba(0,0,0,0.55)",
+              maxHeight: "92vh",
+              display: "flex",
+              flexDirection: "column"
+            }}
+          >
+            <div
+              style={{
+                padding: "14px 18px",
+                borderBottom: "1px solid #7F1D1D",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                background: "#450A0A",
+                flexShrink: 0
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, color: "#FEE2E2", fontSize: 15.5, fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}>
+                  <AlertTriangle size={17} color="#F87171" /> Lapor Barang Reject / Rusak
+                </h3>
+                <div style={{ fontSize: 11, color: "#FECACA", marginTop: 2 }}>
+                  PO: <strong style={{ color: "white" }}>{showRejectModal.no_po || showRejectModal.noPo}</strong> · Model:{" "}
+                  <strong style={{ color: "white" }}>{showRejectModal.model}</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRejectModal(null)}
+                style={{ background: "rgba(0,0,0,0.25)", border: "none", color: "#FECACA", borderRadius: 8, padding: 6, cursor: "pointer" }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleLaporReject} style={{ padding: "16px 18px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+              <div>
+                <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#E2E8F0", marginBottom: 6 }}>
+                  Penyebab Kerusakan / Reject
+                </label>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {[
+                    "Kain Cacat / Sobek dari Gudang",
+                    "Salah Potong / Ukuran Kurang",
+                    "Salah Jahit / Jahitan Lepas",
+                    "Noda / Kotor / Rusak Mesin",
+                    "Aksesoris Kurang / Rusak",
+                  ].map((opt) => {
+                    const active = rejectAlasan === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          setRejectAlasan(opt);
+                          setRejectConfirmStep(false);
+                        }}
+                        style={{
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          border: active ? "1.5px solid #F87171" : "1px solid #334155",
+                          background: active ? "#7F1D1D" : "#0F172A",
+                          color: active ? "#FFF" : "#CBD5E1",
+                        }}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {(() => {
+                const totalSisaTersedia = rejectForm.reduce((s, i) => s + i.maxSisa, 0);
+                const totalDipilih = rejectForm.reduce((s, i) => s + Number(i.jumlah || 0), 0);
+                return (
+                  <div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+                      <div>
+                        <label style={{ fontSize: 11.5, fontWeight: 800, color: "#E2E8F0", display: "block" }}>
+                          Jumlah Rusak per Ukuran (Maks. Sisa)
+                        </label>
+                        <span style={{ fontSize: 10.5, color: "#94A3B8" }}>
+                          Ukuran yang sudah beres otomatis dikunci agar tidak salah ketik
+                        </span>
+                      </div>
+                      {totalSisaTersedia > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectForm((prev) =>
+                              prev.map((r) => ({ ...r, jumlah: r.maxSisa > 0 ? r.maxSisa : "" }))
+                            );
+                            setRejectConfirmStep(false);
+                          }}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: 8,
+                            border: "1px solid #F59E0B",
+                            background: "rgba(245,158,11,0.16)",
+                            color: "#FDE68A",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          ⚡ Isi Semua Sisa ({totalSisaTersedia} pcs)
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 8 }}>
+                      {rejectForm.map((item, idx) => {
+                        const locked = item.maxSisa <= 0;
+                        const currVal = Number(item.jumlah || 0);
+                        return (
+                          <div
+                            key={item.size}
+                            style={{
+                              background: locked ? "#0B1220" : "#0F172A",
+                              border: locked
+                                ? "1px solid #1E293B"
+                                : currVal > 0
+                                ? "1.5px solid #EF4444"
+                                : "1px solid #334155",
+                              borderRadius: 10,
+                              padding: "8px 10px",
+                              opacity: locked ? 0.55 : 1,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                              <span style={{ fontSize: 13, fontWeight: 900, color: "white" }}>{item.size}</span>
+                              {locked ? (
+                                <span style={{ fontSize: 10, fontWeight: 800, color: "#34D399" }}>
+                                  {item.pendingReject > 0 ? `Rej ${item.pendingReject}` : "Selesai ✓"}
+                                </span>
+                              ) : (
+                                <span style={{ fontSize: 10, fontWeight: 700, color: "#FCA5A5" }}>
+                                  Maks {item.maxSisa}
+                                </span>
+                              )}
+                            </div>
+
+                            {locked ? (
+                              <div
+                                style={{
+                                  padding: "7px 6px",
+                                  borderRadius: 7,
+                                  background: "#111827",
+                                  color: "#64748B",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  textAlign: "center",
+                                }}
+                              >
+                                Terkunci (0 sisa)
+                              </div>
+                            ) : (
+                              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = Math.max(0, currVal - 1);
+                                    setRejectForm((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, jumlah: next === 0 ? "" : next } : r))
+                                    );
+                                    setRejectConfirmStep(false);
+                                  }}
+                                  style={{
+                                    width: 30,
+                                    height: 34,
+                                    borderRadius: 7,
+                                    border: "1px solid #475569",
+                                    background: "#1E293B",
+                                    color: "white",
+                                    fontWeight: 900,
+                                    fontSize: 16,
+                                    cursor: "pointer",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  −
+                                </button>
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={0}
+                                  max={item.maxSisa}
+                                  placeholder="0"
+                                  value={item.jumlah}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    if (raw === "") {
+                                      setRejectForm((prev) => prev.map((r, i) => (i === idx ? { ...r, jumlah: "" } : r)));
+                                    } else {
+                                      const clamped = Math.min(item.maxSisa, Math.max(0, Math.floor(Number(raw) || 0)));
+                                      setRejectForm((prev) =>
+                                        prev.map((r, i) => (i === idx ? { ...r, jumlah: clamped === 0 ? "" : clamped } : r))
+                                      );
+                                    }
+                                    setRejectConfirmStep(false);
+                                  }}
+                                  style={{
+                                    width: "100%",
+                                    height: 34,
+                                    padding: "4px",
+                                    borderRadius: 7,
+                                    border: "1px solid #475569",
+                                    background: "#1E293B",
+                                    color: "white",
+                                    fontWeight: 900,
+                                    fontSize: 14,
+                                    textAlign: "center",
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = Math.min(item.maxSisa, currVal + 1);
+                                    setRejectForm((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, jumlah: next } : r))
+                                    );
+                                    setRejectConfirmStep(false);
+                                  }}
+                                  style={{
+                                    width: 30,
+                                    height: 34,
+                                    borderRadius: 7,
+                                    border: "1px solid #475569",
+                                    background: "#1E293B",
+                                    color: "white",
+                                    fontWeight: 900,
+                                    fontSize: 16,
+                                    cursor: "pointer",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ marginTop: 8, display: "flex", justifyContent: "space-between", fontSize: 11.5, fontWeight: 800 }}>
+                      <span style={{ color: "#94A3B8" }}>Total Dilaporkan Rusak:</span>
+                      <span style={{ color: totalDipilih > 0 ? "#FCA5A5" : "#64748B" }}>
+                        {totalDipilih} / {totalSisaTersedia} pcs sisa
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Foto Bukti (Opsional - Kamera HP) */}
+              <div>
+                <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#E2E8F0", marginBottom: 6 }}>
+                  Foto Bukti Kerusakan (Opsional — Kamera HP)
+                </label>
+                {rejectFoto ? (
+                  <div style={{ position: "relative", display: "inline-block" }}>
+                    <img
+                      src={rejectFoto}
+                      alt="Foto bukti reject"
+                      style={{ width: 120, height: 90, objectFit: "cover", borderRadius: 10, border: "1.5px solid #EF4444" }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setRejectFoto(null)}
+                      style={{
+                        position: "absolute",
+                        top: -6,
+                        right: -6,
+                        width: 22,
+                        height: 22,
+                        borderRadius: "50%",
+                        border: "none",
+                        background: "#DC2626",
+                        color: "white",
+                        fontWeight: 900,
+                        fontSize: 12,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      border: "1px dashed #475569",
+                      background: "#0F172A",
+                      color: "#CBD5E1",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    📷 Ambil / Pilih Foto Kerusakan
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleRejectPhotoChange}
+                      style={{ display: "none" }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#E2E8F0", marginBottom: 6 }}>
+                  Keterangan Tambahan (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={rejectCatatan}
+                  onChange={(e) => {
+                    setRejectCatatan(e.target.value);
+                    setRejectConfirmStep(false);
+                  }}
+                  placeholder="Contoh: Kain bolong di bagian paha kanan pada tumpukan roll ke-2..."
+                  style={{
+                    width: "100%",
+                    padding: "9px 11px",
+                    borderRadius: 8,
+                    border: "1px solid #334155",
+                    background: "#0F172A",
+                    color: "white",
+                    fontSize: 12,
+                    resize: "vertical",
+                  }}
+                />
+              </div>
+
+              {/* Langkah 2: Kotak Konfirmasi Ringkas Anti Salah Kirim */}
+              {rejectConfirmStep && (() => {
+                const summaryItems = rejectForm.filter((i) => Number(i.jumlah || 0) > 0);
+                const sumPcs = summaryItems.reduce((s, i) => s + Number(i.jumlah || 0), 0);
+                return (
+                  <div
+                    style={{
+                      background: "rgba(220,38,38,0.15)",
+                      border: "1.5px solid #EF4444",
+                      borderRadius: 10,
+                      padding: "10px 12px",
+                      fontSize: 12,
+                      color: "#FEE2E2",
+                    }}
+                  >
+                    <div style={{ fontWeight: 900, marginBottom: 4 }}>Konfirmasi Sebelum Kirim ke Admin:</div>
+                    <div>
+                      Laporkan <strong>{sumPcs} pcs</strong> (
+                      {summaryItems.map((i) => `${i.size}: ${i.jumlah}`).join(", ")}) — <strong>{rejectAlasan}</strong>?
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", paddingTop: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (rejectConfirmStep) {
+                      setRejectConfirmStep(false);
+                    } else {
+                      setShowRejectModal(null);
+                    }
+                  }}
+                  style={{
+                    padding: "10px 14px",
+                    borderRadius: 8,
+                    border: "1px solid #475569",
+                    background: "transparent",
+                    color: "#CBD5E1",
+                    fontWeight: 700,
+                    fontSize: 12,
+                    cursor: "pointer",
+                  }}
+                >
+                  {rejectConfirmStep ? "Ubah Lagi" : "Batal"}
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  style={{
+                    padding: "10px 16px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: rejectConfirmStep
+                      ? "linear-gradient(135deg, #16A34A 0%, #15803D 100%)"
+                      : "linear-gradient(135deg, #DC2626 0%, #B91C1C 100%)",
+                    color: "white",
+                    fontWeight: 800,
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                    opacity: submittingReject ? 0.7 : 1,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <AlertTriangle size={14} />
+                  {submittingReject
+                    ? "Mengirim..."
+                    : rejectConfirmStep
+                    ? "Ya, Benar & Kirim Sekarang"
+                    : "Periksa & Kirim Laporan"}
                 </button>
               </div>
             </form>

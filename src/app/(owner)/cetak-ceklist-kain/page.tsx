@@ -17,11 +17,14 @@ function CetakCeklistKainInner() {
 
   const [kainList, setKainList] = useState<any[]>([]);
   const [pembelianList, setPembelianList] = useState<any[]>([]);
+  const [pemotonganList, setPemotonganList] = useState<any[]>([]);
   const [selectedKainIds, setSelectedKainIds] = useState<number[]>([]);
   const [tukangList, setTukangList] = useState<any[]>([]);
   const [kategoriList, setKategoriList] = useState<any[]>([]);
   const [selectedTukangNama, setSelectedTukangNama] = useState("");
   const [selectedModelNama, setSelectedModelNama] = useState("");
+  const [seqOffset, setSeqOffset] = useState<number>(0);
+  const [printedSeqMap, setPrintedSeqMap] = useState<Record<string, number>>({});
   const [sizePresetKey, setSizePresetKey] = useState<"xs_5l" | "s_xxxl" | "jeans" | "anak">("xs_5l");
 
   const [pengaturan, setPengaturan] = useState<any>({
@@ -49,9 +52,10 @@ function CetakCeklistKainInner() {
   useEffect(() => {
     async function loadAll() {
       try {
-        const [kRes, pRes, tRes, katRes, sRes] = await Promise.all([
+        const [kRes, pRes, potRes, tRes, katRes, sRes] = await Promise.all([
           fetch("/api/kain", { cache: "no-store" }),
           fetch("/api/pembelian", { cache: "no-store" }).catch(() => null),
+          fetch("/api/pemotongan", { cache: "no-store" }).catch(() => null),
           fetch("/api/tukang-potong", { cache: "no-store" }).catch(() => null),
           fetch("/api/kategori", { cache: "no-store" }).catch(() => null),
           fetch("/api/pengaturan", { cache: "no-store" }).catch(() => null),
@@ -65,6 +69,10 @@ function CetakCeklistKainInner() {
         if (pRes && pRes.ok) {
           const pd = await pRes.json();
           setPembelianList(Array.isArray(pd) ? pd : []);
+        }
+        if (potRes && potRes.ok) {
+          const potd = await potRes.json();
+          setPemotonganList(Array.isArray(potd) ? potd : []);
         }
 
         if (initialKainId && available.some((k: any) => String(k.id) === String(initialKainId))) {
@@ -97,7 +105,12 @@ function CetakCeklistKainInner() {
       if (savedMm !== null) setTearOffMm(Math.max(0, Math.min(60, Number(savedMm) || 0)));
       const savedPb = localStorage.getItem("lq310_pullback");
       if (savedPb !== null) setPullBackBeforePrint(savedPb === "1");
-    } catch {}
+      const savedSeq = localStorage.getItem("ceklist_kain_last_seq_v1");
+      if (savedSeq) {
+        const parsed = JSON.parse(savedSeq);
+        if (parsed && typeof parsed === "object") setPrintedSeqMap(parsed);
+      }
+    } catch { }
   }, [initialKainId]);
 
   async function loadPrinters(targetPrinter?: string) {
@@ -112,22 +125,71 @@ function CetakCeklistKainInner() {
       if (!targetPrinter && d.detectedLq310) {
         setSelectedPrinter(d.detectedLq310);
       }
-    } catch {}
+    } catch { }
   }
 
   function updateTearOff(mm: number) {
     const clamped = Math.max(0, Math.min(60, mm));
     setTearOffMm(clamped);
-    try { localStorage.setItem("lq310_tearoff_mm", String(clamped)); } catch {}
+    try { localStorage.setItem("lq310_tearoff_mm", String(clamped)); } catch { }
   }
 
   function togglePullBack(checked: boolean) {
     setPullBackBeforePrint(checked);
-    try { localStorage.setItem("lq310_pullback", checked ? "1" : "0"); } catch {}
+    try { localStorage.setItem("lq310_pullback", checked ? "1" : "0"); } catch { }
   }
 
   const chosenKains = kainList.filter((k) => selectedKainIds.includes(Number(k.id)));
   const activeSizes = SIZE_PRESETS[sizePresetKey].sizes;
+
+  // Hitung nomor urut otomatis & tersimpan (persisten meski refresh):
+  // Jika Tukang Potong dipilih (misal SJ), maka nomor PO-POT disamakan dengan nomor urut tukang potong (SJ-0005 / PO-POT-0005)
+  const selectedTukangObj = tukangList.find((t: any) => `${t.nama} [${t.kode}]` === selectedTukangNama) || null;
+  const maxPoPotId = pemotonganList.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0);
+  const activeSeqKey = selectedTukangObj?.kode
+    ? String(selectedTukangObj.kode).trim().toUpperCase()
+    : "__GLOBAL__";
+
+  const dbBaseCount = (() => {
+    if (!selectedTukangObj?.kode) return maxPoPotId;
+    const kode = String(selectedTukangObj.kode).trim().toUpperCase();
+    return pemotonganList.filter(
+      (p: any) =>
+        String(p.tukang_potong_kode || "").trim().toUpperCase() === kode ||
+        Number(p.tukang_potong_id) === Number(selectedTukangObj.id)
+    ).length;
+  })();
+
+  const storedLastNum = Number(printedSeqMap[activeSeqKey] || 0);
+  const currentSeqNum = Math.max(1, Math.max(dbBaseCount, storedLastNum) + 1 + seqOffset);
+  const paddedSeq = String(currentSeqNum).padStart(4, "0");
+
+  const nextTukangCode = selectedTukangObj?.kode ? `${activeSeqKey}-${paddedSeq}` : "";
+  const nextPoPotCode = `PO-POT-${paddedSeq}`;
+  const noPotongDisplay = nextTukangCode ? `${nextTukangCode} / ${nextPoPotCode}` : nextPoPotCode;
+
+  function recordPrintedSeq(printedNum: number) {
+    setPrintedSeqMap((prev) => {
+      const next = { ...prev, [activeSeqKey]: Math.max(Number(prev[activeSeqKey] || 0), printedNum) };
+      try {
+        localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+    setSeqOffset(0);
+  }
+
+  function resetSeqToDb() {
+    setPrintedSeqMap((prev) => {
+      const next = { ...prev };
+      delete next[activeSeqKey];
+      try {
+        localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+    setSeqOffset(0);
+  }
 
   // Ambil tanggal pembelian kain dari data pembelian (purchase_orders) terkait roll / nama kain terpilih
   const tanggalBeliKain = (() => {
@@ -258,6 +320,7 @@ function CetakCeklistKainInner() {
           tukangNama: selectedTukangNama,
           modelNama: selectedModelNama,
           tanggalBeli: tanggalBeliKain,
+          noPotong: noPotongDisplay,
           options: {
             paperSize,
             printerName: selectedPrinter || undefined,
@@ -274,7 +337,8 @@ function CetakCeklistKainInner() {
       }
       if (data.printerStatus) setPrinterStatus(data.printerStatus);
       if (res.ok && data.ok) {
-        setPrintFeedback({ type: "ok", text: data.message || "Form Ceklist Kain berhasil dikirim ke Epson LQ-310!" });
+        setPrintFeedback({ type: "ok", text: `${data.message || "Form Ceklist Kain berhasil dikirim ke Epson LQ-310!"} (${noPotongDisplay})` });
+        recordPrintedSeq(currentSeqNum);
         setTimeout(() => loadPrinters(selectedPrinter || detectedLq310 || undefined), 2500);
       } else {
         setPrintFeedback({ type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" });
@@ -339,7 +403,10 @@ function CetakCeklistKainInner() {
               <Zap size={16} /> {isPrintingRaw ? "Mengirim ke LQ-310..." : "Cetak Ceklist ke LQ-310 (RAW)"}
             </button>
             <button
-              onClick={() => window.print()}
+              onClick={() => {
+                window.print();
+                recordPrintedSeq(currentSeqNum);
+              }}
               className="btn"
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", fontWeight: 700, fontSize: 12.5, background: "#1E293B", color: "#FFFFFF" }}
             >
@@ -375,21 +442,21 @@ function CetakCeklistKainInner() {
                     printerStatus.state === "idle"
                       ? "#DCFCE7"
                       : printerStatus.state === "printing"
-                      ? "#DBEAFE"
-                      : "#FEE2E2",
+                        ? "#DBEAFE"
+                        : "#FEE2E2",
                   color:
                     printerStatus.state === "idle"
                       ? "#166534"
                       : printerStatus.state === "printing"
-                      ? "#1D4ED8"
-                      : "#991B1B",
+                        ? "#1D4ED8"
+                        : "#991B1B",
                 }}
               >
                 {printerStatus.state === "idle"
                   ? "● Siap Cetak"
                   : printerStatus.state === "disabled"
-                  ? "● Ter-pause"
-                  : `● Mencetak (${printerStatus.pendingJobs})`}
+                    ? "● Ter-pause"
+                    : `● Mencetak (${printerStatus.pendingJobs})`}
               </span>
             )}
             <button onClick={() => loadPrinters(selectedPrinter || detectedLq310 || undefined)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", cursor: "pointer", fontSize: 10.5, fontWeight: 600, whiteSpace: "nowrap" }}>
@@ -484,7 +551,14 @@ function CetakCeklistKainInner() {
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
             <div>
               <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Tukang Potong (Opsional / Tulis Tangan)</label>
-              <select value={selectedTukangNama} onChange={(e) => setSelectedTukangNama(e.target.value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
+              <select
+                value={selectedTukangNama}
+                onChange={(e) => {
+                  setSelectedTukangNama(e.target.value);
+                  setSeqOffset(0);
+                }}
+                style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
+              >
                 <option value="">-- Kosong (Isi Tulis Tangan) --</option>
                 {tukangList.map((t: any) => <option key={t.id} value={`${t.nama} [${t.kode}]`}>{t.nama} [{t.kode}]</option>)}
               </select>
@@ -501,6 +575,31 @@ function CetakCeklistKainInner() {
               <select value={sizePresetKey} onChange={(e) => setSizePresetKey(e.target.value as any)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
                 {Object.entries(SIZE_PRESETS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, borderTop: "1px dashed #86EFAC", paddingTop: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 11, fontWeight: 800, color: "#065F46" }}>🏷️ Urutan Potongan Cetak:</span>
+              {nextTukangCode && (
+                <span style={{ fontSize: 11.5, fontWeight: 900, padding: "2px 8px", borderRadius: 6, background: "#0F172A", color: "#FFF", fontFamily: "monospace" }}>
+                  {nextTukangCode}
+                </span>
+              )}
+              <span style={{ fontSize: 11.5, fontWeight: 900, padding: "2px 8px", borderRadius: 6, background: "#DBEAFE", color: "#1E40AF", fontFamily: "monospace" }}>
+                {nextPoPotCode}
+              </span>
+              <span style={{ fontSize: 10.5, color: "#475569" }}>
+                (Otomatis lanjut +1 setiap selesai cetak)
+              </span>
+            </div>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFF", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 6px" }}>
+              <button onClick={() => setSeqOffset((p) => p - 1)} title="Mundurkan nomor urut (cetak ulang)" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>−</button>
+              <span style={{ fontSize: 10.5, fontWeight: 700, color: "#334155", minWidth: 42, textAlign: "center" }}>{seqOffset === 0 ? "Auto" : seqOffset > 0 ? `+${seqOffset}` : seqOffset}</span>
+              <button onClick={() => setSeqOffset((p) => p + 1)} title="Majukan nomor urut" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>+</button>
+              {(seqOffset !== 0 || storedLastNum > dbBaseCount) && (
+                <button onClick={resetSeqToDb} title="Kembalikan urutan sesuai data terakhir di sistem" style={{ border: "none", background: "#F1F5F9", borderRadius: 4, cursor: "pointer", fontSize: 10, fontWeight: 700, padding: "1px 5px", color: "#475569" }}>Reset</button>
+              )}
             </div>
           </div>
         </div>
@@ -534,8 +633,7 @@ function CetakCeklistKainInner() {
             });
           });
           const totalStokM = chosenKains.reduce((s, k) => s + (Number(k.stok_meter) || 0), 0);
-          const minRows = paperSize === "half" ? 10 : 16;
-          const totalRows = Math.max(minRows, allRolls.length);
+          const totalRows = paperSize === "half" ? 10 : 16;
 
           return (
             <div
@@ -553,15 +651,29 @@ function CetakCeklistKainInner() {
               {/* HEADER */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "2px solid #000", paddingBottom: 5, marginBottom: 6 }}>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>
-                    {pengaturan.nama_usaha || "KONVEKSI APPS"}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>
+                      {pengaturan.nama_usaha || "KONVEKSI APPS"}
+                    </span>
+                    <span style={{ fontSize: 10.5, fontWeight: 900, border: "1px solid #000", padding: "1px 6px" }}>
+                      NO: {noPotongDisplay}
+                    </span>
                   </div>
                   <div style={{ fontSize: 11, fontWeight: 800, marginTop: 3 }}>
                     Nota Kain: <span style={{ fontWeight: 400 }}>______________________</span>
                   </div>
                 </div>
                 <div style={{ textAlign: "right" }}>
-                  <div style={{ fontWeight: 900, fontSize: 12 }}>NOTA KAIN &amp; SPK POTONG (ROLL / TIKEL / PCS)</div>
+                  <div style={{ fontWeight: 900, fontSize: 11.5 }}>
+                    NOTA KAIN &amp; SPK POTONG ·{" "}
+                    <span style={{ fontWeight: 800 }}>
+                      Dicetak: {(() => {
+                        const n = new Date();
+                        const p = (v: number) => String(v).padStart(2, "0");
+                        return `${p(n.getDate())}/${p(n.getMonth() + 1)}/${n.getFullYear()} ${p(n.getHours())}:${p(n.getMinutes())}`;
+                      })()}
+                    </span>
+                  </div>
                   <div style={{ fontSize: 10, fontWeight: 700, marginTop: 3 }}>
                     Info Kain: <strong>{chosenKains.map((k) => `${k.nama_kain}${k.warna ? ` (${k.warna})` : ""}`).join(", ") || "-"}</strong> · Stok: {totalStokM.toFixed(1)} m ({allRolls.length} Roll) · Tgl Beli: {tanggalBeliKain}
                   </div>
@@ -579,11 +691,10 @@ function CetakCeklistKainInner() {
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10, tableLayout: "fixed" }}>
                 <thead>
                   <tr style={{ background: "#F1F5F9" }}>
-                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "4%", textAlign: "center" }}>NO</th>
-                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "5%", textAlign: "center" }}>CEK</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "5%", textAlign: "center" }}>NO</th>
                     <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "9%", textAlign: "center" }}>Roll<br />(m)</th>
-                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "8%", textAlign: "center" }}>Tikel<br />(Lps)</th>
-                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "8%", textAlign: "center" }}>Pcs</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "15%", textAlign: "center" }}>Tikel<br />(Lapisan)</th>
+                    <th rowSpan={2} style={{ border: "1px solid #000", padding: "3px 2px", width: "7%", textAlign: "center" }}>Pcs</th>
                     <th colSpan={activeSizes.length} style={{ border: "1px solid #000", padding: "3px 4px", textAlign: "center", fontWeight: 900 }}>
                       SIZE (DIISI PCS OLEH TUKANG POTONG)
                     </th>
@@ -598,19 +709,18 @@ function CetakCeklistKainInner() {
                 </thead>
                 <tbody>
                   {Array.from({ length: totalRows }).map((_, idx) => (
-                      <tr key={idx}>
-                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", fontWeight: 700 }}>{idx + 1}</td>
-                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", whiteSpace: "nowrap" }}>[ ]</td>
-                        <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right" }}></td>
-                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
-                        <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
-                        {activeSizes.map((sz) => (
-                          <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 22 }}></td>
-                        ))}
-                      </tr>
-                    ))}
+                    <tr key={idx}>
+                      <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                      {activeSizes.map((sz) => (
+                        <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 22 }}></td>
+                      ))}
+                    </tr>
+                  ))}
                   <tr style={{ background: "#F1F5F9", fontWeight: 900 }}>
-                    <td colSpan={2} style={{ border: "1.5px solid #000", padding: "4px 4px", textAlign: "center" }}>TOTAL</td>
+                    <td style={{ border: "1.5px solid #000", padding: "4px 2px", textAlign: "center", fontSize: 9.5 }}>TOT</td>
                     <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
                     <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
                     <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
@@ -625,30 +735,24 @@ function CetakCeklistKainInner() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center", gap: 12, paddingTop: 10 }}>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 10 }}>TUKANG POTONG</div>
-                  <div style={{ height: 26 }} />
+                  <div style={{ height: 24 }} />
                   <div>( .................... )</div>
                 </div>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 10 }}>GUDANG KAIN</div>
-                  <div style={{ height: 26 }} />
+                  <div style={{ height: 24 }} />
                   <div>( .................... )</div>
                 </div>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 10 }}>ADMIN INPUT</div>
-                  <div style={{ height: 26 }} />
+                  <div style={{ height: 24 }} />
                   <div>( .................... )</div>
                 </div>
               </div>
 
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
                 <span>Tikel = jumlah bolak-balik gelaran 1 roll kain. Serahkan ke Admin setelah potong.</span>
-                <span>
-                  Dicetak: {(() => {
-                    const n = new Date();
-                    const p = (v: number) => String(v).padStart(2, "0");
-                    return `${p(n.getDate())}/${p(n.getMonth() + 1)}/${n.getFullYear()} ${p(n.getHours())}:${p(n.getMinutes())}`;
-                  })()} · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}
-                </span>
+                <span>Epson LQ-310 Ready · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
               </div>
             </div>
           );

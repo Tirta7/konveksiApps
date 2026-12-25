@@ -186,6 +186,28 @@ export async function GET() {
     });
   }
 
+  // 7. Laporan Reject / Cacat dari Portal CMT / Vendor
+  const vendorRejectReports = (data.retur_produksi || [])
+    .filter((r: any) => r.sumber === "vendor_portal" && r.status === "menunggu-spk-retur")
+    .slice(0, 10);
+  for (const r of vendorRejectReports) {
+    notifs.push({
+      id: `vrej-${r.id}`,
+      rawId: r.id,
+      type: "vendor_reject",
+      title: `Laporan Reject: ${r.vendor_nama || "CMT"}`,
+      desc: `Melaporkan ${r.jumlah || 0} pcs rusak/cacat (${r.noPo || "PO"}) — ${r.alasan || "Cacat"}`,
+      detail: r.catatan ? `"${r.catatan}"` : undefined,
+      badge: "Reject CMT",
+      badgeColor: "#EF4444",
+      timestamp: r.created_at || r.tanggal || new Date().toISOString(),
+      url: `/retur-produksi`,
+      vendor_nama: r.vendor_nama || "CMT",
+      jumlah: Number(r.jumlah || 0),
+      urgency: "high"
+    });
+  }
+
   // Sort by timestamp descending
   notifs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
@@ -196,8 +218,9 @@ export async function GET() {
     cuts: readyCuts.length,
     working: activeWorking.length + activeTransfers.length,
     returBanding: pendingBanding.length,
+    vendorReject: vendorRejectReports.length,
     total: notifs.length,
-    actionRequired: pendingRequests.length + pendingReports.length + pendingBanding.length
+    actionRequired: pendingRequests.length + pendingReports.length + pendingBanding.length + vendorRejectReports.length
   };
 
   return NextResponse.json({

@@ -161,6 +161,30 @@ export default function ReturProduksiPage() {
     }
   };
 
+  const handleBatalkanRetur = async (r: any) => {
+    if (
+      !confirm(
+        `Batalkan & hapus laporan reject ${r.no_nota || ""} (${r.jumlah} pcs · ${r.vendor_nama})?\n\nKuota sisa pada portal CMT akan otomatis terbuka kembali.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch("/api/returns/produksi", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "batalkan_retur", id: r.id }),
+      });
+      const text = await res.text();
+      const json = text ? JSON.parse(text) : {};
+      if (!res.ok) throw new Error(json.error || `Gagal membatalkan laporan reject (${res.status})`);
+      toast.success(json.message || "Laporan reject berhasil dibatalkan");
+      load();
+    } catch (e: any) {
+      toast.error(e.message);
+    }
+  };
+
   const filteredList = useMemo(() => {
     return list.filter((r) => {
       if (filterTab === "menunggu") return r.status === "menunggu-spk-retur";
@@ -512,6 +536,27 @@ export default function ReturProduksiPage() {
                                     title="Tandai masalah retur ini sudah selesai / terselesaikan"
                                   >
                                     <Check size={13} /> Selesai
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBatalkanRetur(r)}
+                                    style={{
+                                      padding: "7px 10px",
+                                      borderRadius: 8,
+                                      background: "#FEF2F2",
+                                      color: "#DC2626",
+                                      border: "1px solid #FECACA",
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 4
+                                    }}
+                                    title="Batalkan & hapus laporan reject ini jika ada kesalahan input"
+                                  >
+                                    <X size={13} /> Batal
                                   </button>
                                 </>
                               )}

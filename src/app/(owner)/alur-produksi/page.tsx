@@ -396,7 +396,9 @@ export default function AlurProduksiPage() {
     const vendorKontak = vendorObj?.kontak || "";
 
     const totalTarget = Number(po.jumlahTerbit) || 0;
-    const records = cmtProgres.filter(p => p.po_id === po.id && !p.transfer_id);
+    const records = cmtProgres.filter(
+      p => p.po_id === po.id && !p.transfer_id && p.status !== "Ditolak" && p.status !== "Rejected"
+    );
     const totalLapor = records.reduce((s, r) => s + (r.items || []).reduce((ss: number, i: any) => ss + Number(i.jumlah || 0), 0), 0) || po.totalDilaporkan || 0;
     const totalACC = records.filter(p => p.status === "Diverifikasi" || p.status === "Diterima")
                             .reduce((s, r) => s + (r.items || []).reduce((ss: number, i: any) => ss + Number(i.jumlah || 0), 0), 0) || po.totalDisetujui || 0;
