@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
+import BackupRestoreCard from "@/components/BackupRestoreCard";
 import { 
   Building2, 
   MapPin, 
@@ -678,6 +679,11 @@ export default function PengaturanPage() {
 
         {/* PENGGUNA & HAK AKSES (khusus Owner) */}
         <UserManagement />
+      </div>
+
+      {/* Backup & Restore Otomatis (Volume /data) */}
+      <div style={{ marginTop: 28 }}>
+        <BackupRestoreCard />
       </div>
 
     </div>

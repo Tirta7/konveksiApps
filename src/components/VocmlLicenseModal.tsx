@@ -135,15 +135,22 @@ export default function VocmlLicenseModal() {
         }
 
         // Cek perubahan status atau deteksi pembayaran baru masuk (Pilar 4)
+        // Penting: Hanya tampilkan perayaan jika pembayaran benar-benar baru (< 5 menit)
+        // atau status berubah live dari terkunci/expired -> active, agar tidak muncul ulang tiap login di PC/browser baru.
         const payment = json.lastPayment;
         const lastCelebrated = localStorage.getItem("vocml_celebrated_payment");
         if (payment?.created_at && payment.created_at !== lastCelebrated) {
           localStorage.setItem("vocml_celebrated_payment", payment.created_at);
-          triggerSuccessCelebration({
-            pkgName: payment.package_name || selectedPackage?.name || "Paket Langganan",
-            amountText: payment.amount ? `Rp ${Number(payment.amount).toLocaleString("id-ID")}` : (selectedPackage?.amount_text || json.billing?.amount_text || "Lunas"),
-            expiresAt: payment.expires_at || json.expiresAt || "Aktif",
-          });
+          const paymentMs = new Date(payment.created_at).getTime();
+          const isFreshPayment = Number.isFinite(paymentMs) && (Date.now() - paymentMs) < 5 * 60 * 1000;
+          const transitionedToActive = Boolean(prevStatusRef.current && prevStatusRef.current !== "active" && json.status === "active");
+          if (isFreshPayment || transitionedToActive || isOpen) {
+            triggerSuccessCelebration({
+              pkgName: payment.package_name || selectedPackage?.name || "Paket Langganan",
+              amountText: payment.amount ? `Rp ${Number(payment.amount).toLocaleString("id-ID")}` : (selectedPackage?.amount_text || json.billing?.amount_text || "Lunas"),
+              expiresAt: payment.expires_at || json.expiresAt || "Aktif",
+            });
+          }
         } else if (prevStatusRef.current && prevStatusRef.current !== "active" && json.status === "active") {
           triggerSuccessCelebration({
             pkgName: selectedPackage?.name || "Paket Langganan",

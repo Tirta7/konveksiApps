@@ -34,18 +34,56 @@ function validSessionCookie(cookieHeader) {
   try { return JSON.parse(Buffer.from(body, "base64url").toString("utf-8")).exp > Date.now() / 1000; } catch { return false; }
 }
 
-// ── Backup harian otomatis: DATA_DIR/backups/konveksi-data-YYYY-MM-DD.json (simpan 14 hari) ──
+// ── Backup Otomatis Bertingkat: Harian (30 hari) + Per Jam (48 jam terakhir) ──
+let lastBackupMtimeMs = 0;
 function dailyBackup() {
   try {
+    // Pastikan DATA_DIR bisa ditulis (deteksi dini masalah volume Docker)
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.accessSync(DATA_DIR, fs.constants.W_OK);
+    } catch (permErr) {
+      console.error(`[backup] PERINGATAN KRITIS: Folder DATA_DIR (${DATA_DIR}) tidak bisa ditulis! Data berisiko hilang saat restart.`, permErr?.message);
+      return;
+    }
+
     const src = path.join(DATA_DIR, "konveksi-data.json");
     if (!fs.existsSync(src)) return;
+
+    const stat = fs.statSync(src);
+    if (stat.size < 20) return;
+
     const dir = path.join(DATA_DIR, "backups");
-    fs.mkdirSync(dir, { recursive: true });
-    const day = new Date().toISOString().slice(0, 10);
-    const dest = path.join(dir, `konveksi-data-${day}.json`);
-    if (!fs.existsSync(dest)) fs.copyFileSync(src, dest);
-    const files = fs.readdirSync(dir).filter((f) => /^konveksi-data-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
-    for (const f of files.slice(0, Math.max(0, files.length - 14))) fs.unlinkSync(path.join(dir, f));
+    const hourlyDir = path.join(dir, "hourly");
+    fs.mkdirSync(hourlyDir, { recursive: true });
+
+    // Gunakan waktu lokal Asia/Jakarta (WIB) untuk nama file backup
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const hourStamp = `${day}-${pad(now.getHours())}`;
+
+    // 1) Backup Harian (selalu diperbarui dengan versi terbaru hari ini, simpan 30 hari)
+    const dailyDest = path.join(dir, `konveksi-data-${day}.json`);
+    if (!fs.existsSync(dailyDest) || stat.mtimeMs !== lastBackupMtimeMs) {
+      fs.copyFileSync(src, dailyDest);
+    }
+    const dailyFiles = fs.readdirSync(dir).filter((f) => /^konveksi-data-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    for (const f of dailyFiles.slice(0, Math.max(0, dailyFiles.length - 30))) {
+      fs.unlinkSync(path.join(dir, f));
+    }
+
+    // 2) Snapshot Per Jam (hanya tulis jika file belum ada di jam ini atau ada perubahan data, simpan 48 jam)
+    const hourlyDest = path.join(hourlyDir, `konveksi-data-${hourStamp}.json`);
+    if (!fs.existsSync(hourlyDest) || stat.mtimeMs !== lastBackupMtimeMs) {
+      fs.copyFileSync(src, hourlyDest);
+    }
+    const hourlyFiles = fs.readdirSync(hourlyDir).filter((f) => /^konveksi-data-\d{4}-\d{2}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    for (const f of hourlyFiles.slice(0, Math.max(0, hourlyFiles.length - 48))) {
+      fs.unlinkSync(path.join(hourlyDir, f));
+    }
+
+    lastBackupMtimeMs = stat.mtimeMs;
   } catch (e) { console.error("[backup] gagal:", e?.message); }
 }
 
@@ -158,5 +196,5 @@ app.prepare().then(() => {
   });
 
   dailyBackup();
-  setInterval(dailyBackup, 60 * 60 * 1000); // cek tiap jam, 1 file per hari
+  setInterval(dailyBackup, 30 * 60 * 1000); // cek tiap 30 menit (snapshot per jam 48 jam + harian 30 hari)
 });
