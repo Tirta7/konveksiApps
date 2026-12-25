@@ -2205,8 +2205,27 @@ export default function AlurProduksiPage() {
                         </div>
                         )}
                         {p.selisihLebih > 0 && (
-                          <div style={{ marginTop: 6, fontSize: 10, fontWeight: 800, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "4px 8px" }}>
-                            ⚠️ Jumlah tercatat melebihi total PO sebanyak {fmtN(p.selisihLebih)} pcs — klik tombol <b>Batal</b> pada kiriman ganda di bawah untuk membersihkan.
+                          <div style={{ marginTop: 6, fontSize: 10, fontWeight: 800, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "5px 8px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span>⚠️ Jumlah tercatat melebihi total PO sebanyak {fmtN(p.selisihLebih)} pcs — bersihkan kiriman ganda di rincian.</span>
+                            {!isCardExpanded && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedPoCards((prev) => ({ ...prev, [po_id]: true }))}
+                                style={{
+                                  padding: "2px 8px",
+                                  borderRadius: 5,
+                                  border: "1px solid #FCA5A5",
+                                  background: "#FFFFFF",
+                                  color: "#B91C1C",
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                Buka Rincian ▾
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2240,7 +2259,11 @@ export default function AlurProduksiPage() {
                       {liveStatus.pendingReportsForPo.map((rep: any) => {
                         const repPcs = (rep.items || []).reduce((s: number, it: any) => s + Number(it.jumlah || 0), 0) || Number(rep.totalJumlah || 0);
                         const repVendor = getVendorName(rep.vendor_id);
-                        const repStageLabel = rep.transfer_id ? "Pos Lanjutan / Washing" : "Jahit (CMT)";
+                        const repTf = rep.transfer_id ? transfers.find((t: any) => Number(t.id) === Number(rep.transfer_id)) : null;
+                        const repStageObj = repTf ? stages.find((s: any) => normalizeStage(s.slug) === normalizeStage(repTf.ke)) : null;
+                        const repStageLabel = rep.transfer_id
+                          ? (repStageObj?.nama || (repTf?.ke ? String(repTf.ke).replace(/[-_]/g, " ").toUpperCase() : "Pos Lanjutan"))
+                          : "Jahit (CMT)";
                         const isBusyThis = verifyingReportId === Number(rep.id);
                         return (
                           <div
@@ -2500,34 +2523,48 @@ export default function AlurProduksiPage() {
                         </div>
                       </div>
 
-                      {/* Progress Bar (Diserahkan / Dilaporkan) */}
-                      <div style={{ background: "#1E293B", borderRadius: 8, padding: "8px 10px", marginBottom: 10 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                          <span style={{ fontSize: 9.5, color: "#94A3B8", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.03em" }}>
-                            Progres Diserahkan
-                          </span>
-                          <span style={{ fontSize: 11.5, fontWeight: 900, color: liveStatus.pct >= 100 ? "#10B981" : "#38BDF8" }}>
-                            {liveStatus.totalLapor.toLocaleString("id-ID")} / {liveStatus.totalTarget.toLocaleString("id-ID")} pcs ({liveStatus.pct}%)
-                          </span>
-                        </div>
-                        <div style={{ width: "100%", background: "#0F172A", height: 7, borderRadius: 4, overflow: "hidden" }}>
-                          <div
-                            style={{
-                              background: liveStatus.pct >= 100 ? "#10B981" : "linear-gradient(90deg, #3B82F6 0%, #8B5CF6 100%)",
-                              height: "100%",
-                              width: `${Math.min(liveStatus.pct, 100)}%`,
-                              borderRadius: 4,
-                              transition: "width 0.6s ease"
-                            }}
-                          />
-                        </div>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#94A3B8", marginTop: 4 }}>
-                          <span style={{ color: "#34D399", fontWeight: 700 }}>✓ {liveStatus.totalACC} pcs Diverifikasi (ACC)</span>
-                          <span style={{ color: liveStatus.sisaPcs > 0 ? "#FCA5A5" : "#94A3B8", fontWeight: 700 }}>
-                            {liveStatus.sisaPcs > 0 ? `📦 ${liveStatus.sisaPcs} pcs Belum Diserahkan` : "Selesai"}
-                          </span>
-                        </div>
-                      </div>
+                      {/* Progress Bar (Diserahkan / Dilaporkan — kuning saat menunggu ACC, hijau setelah ACC penuh) */}
+                      {(() => {
+                        const isWaitingBar = liveStatus.hasPendingAcc && liveStatus.totalACC < liveStatus.totalTarget;
+                        const isAccFull = liveStatus.totalTarget > 0 && liveStatus.totalACC >= liveStatus.totalTarget;
+                        return (
+                          <div style={{ background: "#1E293B", borderRadius: 8, padding: "8px 10px", marginBottom: 10 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
+                              <span style={{ fontSize: 9.5, color: "#94A3B8", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.03em" }}>
+                                {isWaitingBar ? "Dilaporkan (Menunggu ACC)" : "Progres Diserahkan"}
+                              </span>
+                              <span style={{ fontSize: 11.5, fontWeight: 900, color: isAccFull ? "#10B981" : isWaitingBar ? "#FBBF24" : "#38BDF8" }}>
+                                {liveStatus.totalLapor.toLocaleString("id-ID")} / {liveStatus.totalTarget.toLocaleString("id-ID")} pcs ({liveStatus.pct}%)
+                              </span>
+                            </div>
+                            <div style={{ width: "100%", background: "#0F172A", height: 7, borderRadius: 4, overflow: "hidden" }}>
+                              <div
+                                style={{
+                                  background: isAccFull
+                                    ? "#10B981"
+                                    : isWaitingBar
+                                    ? "linear-gradient(90deg, #F59E0B 0%, #D97706 100%)"
+                                    : "linear-gradient(90deg, #3B82F6 0%, #8B5CF6 100%)",
+                                  height: "100%",
+                                  width: `${Math.min(liveStatus.pct, 100)}%`,
+                                  borderRadius: 4,
+                                  transition: "width 0.6s ease"
+                                }}
+                              />
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#94A3B8", marginTop: 4 }}>
+                              <span style={{ color: "#34D399", fontWeight: 700 }}>✓ {liveStatus.totalACC} pcs Diverifikasi (ACC)</span>
+                              <span style={{ color: isWaitingBar ? "#FCD34D" : liveStatus.sisaPcs > 0 ? "#FCA5A5" : "#94A3B8", fontWeight: 700 }}>
+                                {isWaitingBar
+                                  ? `⏳ ${liveStatus.pendingAccTotalPcs || (liveStatus.totalLapor - liveStatus.totalACC)} pcs Menunggu ACC`
+                                  : liveStatus.sisaPcs > 0
+                                  ? `📦 ${liveStatus.sisaPcs} pcs Belum Diserahkan`
+                                  : "Selesai"}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Rincian per Size Breakdown (tampil saat kartu dibuka agar tinggi kartu seimbang) */}
                       {isCardExpanded && liveStatus.sizeList && liveStatus.sizeList.length > 0 && (
@@ -3021,6 +3058,24 @@ export default function AlurProduksiPage() {
                           }}
                         >
                           <Clock size={13} /> Menunggu ACC ({(liveStatus.pendingAccTotalPcs || 0).toLocaleString("id-ID")} pcs)
+                        </span>
+                      ) : isCmtLens && (liveStatus?.totalACC || 0) <= 0 && (liveStatus?.activeDownstream?.length || 0) === 0 ? (
+                        <span
+                          style={{
+                            padding: "7px 12px",
+                            fontSize: 11.5,
+                            borderRadius: 8,
+                            background: "#F1F5F9",
+                            border: "1px solid #CBD5E1",
+                            color: "#475569",
+                            fontWeight: 700,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5
+                          }}
+                          title="Belum ada hasil jahit yang disetor & di-ACC untuk dikirim ke pos berikutnya"
+                        >
+                          <Clock size={13} /> Menunggu Setoran CMT
                         </span>
                       ) : (
                         <button
