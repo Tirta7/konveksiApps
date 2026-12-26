@@ -719,11 +719,11 @@ function buildEscpCeklistKain(payload: {
     (k: any) => (Array.isArray(k.rolls) && k.rolls.length > 0) || Number(k.stok_meter) > 0
   );
 
-  // Gabungkan semua roll dari kain terpilih
+  // Gabungkan semua roll TERSEDIA (belum terpakai) dari kain terpilih
   const allRolls: { kain: string; meter: number }[] = [];
   activeKains.forEach((k: any) => {
     const kName = cleanAscii(k.nama_kain || "-");
-    const rolls = Array.isArray(k.rolls) ? k.rolls : [];
+    const rolls = (Array.isArray(k.rolls) ? k.rolls : []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0);
     rolls.forEach((r: any) => {
       allRolls.push({ kain: kName, meter: Number(r.meter || 0) });
     });

@@ -177,11 +177,17 @@ export default function PemotonganKainPage() {
 
   const totalPcs = form.sizeBreakdown.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0);
 
-  // Derive available rolls based on selected kain
-  const selectedKainData = dataKainList.find(k => k.nama_kain === form.nama_barang);
-  let availableRolls = selectedKainData?.rolls ? [...selectedKainData.rolls] : [];
+  // Derive available rolls based on selected kain — HANYA tampilkan roll yang BELUM terpakai (atau roll milik PO ini saat Edit)
+  const normKainName = (s: any) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  const selectedKainData = dataKainList.find(k => normKainName(k.nama_kain) === normKainName(form.nama_barang));
+  let availableRolls = (selectedKainData?.rolls ? [...selectedKainData.rolls] : []).filter((r: any) => {
+    const used = Boolean(r && (r.used === true || r.used_in_po_id));
+    if (!used) return true;
+    // Saat Edit PO pemotongan tertentu, tetap tampilkan roll milik PO ini saja
+    return Boolean(form.id && Number(r.used_in_po_id) === Number(form.id));
+  });
 
-  // Ensure previously selected rolls (from DB) are visible even if removed from data_kain
+  // Ensure previously selected rolls (from DB) are visible when editing
   if (form.selectedRolls && form.selectedRolls.length > 0) {
     const existingIds = availableRolls.map((r: any) => r.id);
     const toAdd = form.selectedRolls.filter((r: any) => !existingIds.includes(r.id));
@@ -1999,11 +2005,14 @@ export default function PemotonganKainPage() {
                             }}
                           >
                             <option value="">-- Pilih Kain Mentah di Gudang --</option>
-                            {dataKainList.map(k => (
-                              <option key={k.id} value={k.nama_kain}>
-                                {k.nama_kain} ({k.warna || "-"}) | Sisa: {Number(k.stok_meter).toFixed(2)} m ({(k.rolls || []).length} Roll)
-                              </option>
-                            ))}
+                            {dataKainList.map(k => {
+                              const availRollCount = (k.rolls || []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0).length;
+                              return (
+                                <option key={k.id} value={k.nama_kain}>
+                                  {k.nama_kain} ({k.warna || "-"}) | Sisa: {Number(k.stok_meter).toFixed(2)} m ({availRollCount} Roll Tersedia)
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
 
@@ -2564,13 +2573,13 @@ export default function PemotonganKainPage() {
                             Array.isArray(form.roll_breakdown) && form.roll_breakdown.length > 0
                               ? form.roll_breakdown
                               : (form.selectedRolls || []).map((sr: any) => ({
-                                  roll_id: sr.id ? String(sr.id) : undefined,
-                                  meter: Number(sr.meter || 0),
-                                  tikel: "" as number | "",
-                                  pcs_per_tikel: pcsPerTikel,
-                                  total_pcs: 0,
-                                  sizes: Object.fromEntries(displaySizes.map((sz) => [sz, 0])),
-                                }));
+                                roll_id: sr.id ? String(sr.id) : undefined,
+                                meter: Number(sr.meter || 0),
+                                tikel: "" as number | "",
+                                pcs_per_tikel: pcsPerTikel,
+                                total_pcs: 0,
+                                sizes: Object.fromEntries(displaySizes.map((sz) => [sz, 0])),
+                              }));
 
                           const applyRollRows = (
                             nextRows: { roll_id?: string; meter: number; tikel: number | ""; pcs_per_tikel: number; total_pcs: number; sizes: Record<string, number> }[],

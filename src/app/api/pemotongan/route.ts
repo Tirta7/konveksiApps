@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 ﻿import { NextResponse } from "next/server";
 import { readData, writeData, nextId } from "@/lib/data-store";
+import { findKainIndex, isRollUsed, syncAllKainAndRolls } from "@/lib/kain-sync";
 
 export async function GET() {
   const data = readData();
@@ -104,25 +105,20 @@ export async function POST(req: Request) {
     sisa: Number(s.jumlah)
   }));
 
-  // Kurangi stok kain mentah di data_kain (hanya jika bukan Draft)
-  if (finalStatus !== "Draft" && data.data_kain) {
-    const kainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === nama_barang);
-    if (kainIndex !== -1) {
-      data.data_kain[kainIndex].stok_meter -= Number(meter_kain);
-      if (data.data_kain[kainIndex].stok_meter < 0) data.data_kain[kainIndex].stok_meter = 0;
-
-      // Hapus roll spesifik yang dipilih dari array rolls
-      const selectedRolls = body.selectedRolls || [];
-      if (selectedRolls.length > 0 && data.data_kain[kainIndex].rolls) {
-        let currentRolls = [...data.data_kain[kainIndex].rolls];
-        for (const sr of selectedRolls) {
-          // Cari roll yang match di gudang (berdasarkan id) lalu hapus
-          const rIndex = currentRolls.findIndex(r => r.id === sr.id);
-          if (rIndex !== -1) {
-            currentRolls.splice(rIndex, 1);
-          }
-        }
-        data.data_kain[kainIndex].rolls = currentRolls;
+  // Validasi: jangan izinkan roll yang sudah terpakai di PO lain dipilih kembali
+  if (finalStatus !== "Draft" && data.data_kain && Array.isArray(body.selectedRolls) && body.selectedRolls.length > 0) {
+    syncAllKainAndRolls(data);
+    const kIdx = findKainIndex(data.data_kain, nama_barang);
+    if (kIdx !== -1 && Array.isArray(data.data_kain[kIdx].rolls)) {
+      const alreadyUsed = body.selectedRolls.find((sr: any) => {
+        const found = data.data_kain[kIdx].rolls.find((r: any) => sr?.id && String(r.id) === String(sr.id));
+        return found && isRollUsed(found);
+      });
+      if (alreadyUsed) {
+        return NextResponse.json(
+          { error: `Roll (${alreadyUsed.meter || 0}m) sudah habis digunakan di pemotongan lain dan tidak bisa dipakai ulang.` },
+          { status: 400 }
+        );
       }
     }
   }
@@ -140,6 +136,9 @@ export async function POST(req: Request) {
   }
 
   data.pemotongan_kain.push(newPemotongan);
+
+  // Tandai roll sebagai "Terpakai" (tidak dihapus dari gudang) & hitung ulang stok tersedia secara dinamis
+  syncAllKainAndRolls(data);
 
   // Hapus nomor ini dari antrean nota cetak server (jika sebelumnya dicetak dari Cetak Ceklist Kain)
   if (Array.isArray((data as any).nota_potong_queue)) {

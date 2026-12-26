@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readData, writeData } from "@/lib/data-store";
+import { findKainIndex, isRollUsed, syncAllKainAndRolls } from "@/lib/kain-sync";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const body = await req.json();
@@ -18,42 +19,21 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const { tanggal, nama_barang, meter_kain, pemakaian_cm, tukang_potong_id, model, total_pcs, sizeBreakdown, status } = body;
 
   const finalStatus = status || existingData.status || "Selesai";
-  
-  // Handle stock changes
-  if (data.data_kain) {
-    const isOldSelesai = existingData.status !== "Draft";
-    const isNewSelesai = finalStatus !== "Draft";
 
-    // Revert old stock if it was previously Selesai
-    if (isOldSelesai) {
-      const oldKainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === existingData.nama_barang);
-      if (oldKainIndex !== -1) {
-        data.data_kain[oldKainIndex].stok_meter += Number(existingData.meter_kain);
-        if (existingData.selectedRolls && existingData.selectedRolls.length > 0) {
-          if (!data.data_kain[oldKainIndex].rolls) data.data_kain[oldKainIndex].rolls = [];
-          data.data_kain[oldKainIndex].rolls.push(...existingData.selectedRolls);
-        }
-      }
-    }
-
-    // Deduct new stock if the new status is Selesai
-    if (isNewSelesai) {
-      const newKainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === nama_barang);
-      if (newKainIndex !== -1) {
-        data.data_kain[newKainIndex].stok_meter -= Number(meter_kain);
-        if (data.data_kain[newKainIndex].stok_meter < 0) data.data_kain[newKainIndex].stok_meter = 0;
-
-        const selectedRolls = body.selectedRolls || [];
-        if (selectedRolls.length > 0 && data.data_kain[newKainIndex].rolls) {
-          let currentRolls = [...data.data_kain[newKainIndex].rolls];
-          for (const sr of selectedRolls) {
-            const rIndex = currentRolls.findIndex((r: any) => r.id === sr.id);
-            if (rIndex !== -1) {
-              currentRolls.splice(rIndex, 1);
-            }
-          }
-          data.data_kain[newKainIndex].rolls = currentRolls;
-        }
+  // Validasi: jangan izinkan roll yang sudah dipakai PO LAIN ikut dipilih di PO ini
+  if (finalStatus !== "Draft" && data.data_kain && Array.isArray(body.selectedRolls) && body.selectedRolls.length > 0) {
+    syncAllKainAndRolls(data);
+    const kIdx = findKainIndex(data.data_kain, nama_barang);
+    if (kIdx !== -1 && Array.isArray(data.data_kain[kIdx].rolls)) {
+      const conflictRoll = body.selectedRolls.find((sr: any) => {
+        const found = data.data_kain[kIdx].rolls.find((r: any) => sr?.id && String(r.id) === String(sr.id));
+        return found && isRollUsed(found) && Number(found.used_in_po_id) !== Number(id);
+      });
+      if (conflictRoll) {
+        return NextResponse.json(
+          { error: `Roll (${conflictRoll.meter || 0}m) sudah digunakan di PO pemotongan lain.` },
+          { status: 400 }
+        );
       }
     }
   }
@@ -145,6 +125,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   };
 
   data.pemotongan_kain[index] = updatedPemotongan;
+  syncAllKainAndRolls(data);
   writeData(data);
   return NextResponse.json({ success: true });
 }
@@ -170,25 +151,11 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     }
   }
 
-  // Restore stock if it was previously Selesai
+  // Restore item pendukung stock if it was previously Selesai & sumber === "gudang"
   if (existingData.status !== "Draft") {
-    // Restore kain
-    if (data.data_kain) {
-      const kainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === existingData.nama_barang);
-      if (kainIndex !== -1) {
-        data.data_kain[kainIndex].stok_meter += Number(existingData.meter_kain);
-        
-        // Restore rolls
-        if (existingData.selectedRolls && existingData.selectedRolls.length > 0) {
-          if (!data.data_kain[kainIndex].rolls) data.data_kain[kainIndex].rolls = [];
-          data.data_kain[kainIndex].rolls.push(...existingData.selectedRolls);
-        }
-      }
-    }
-
-    // Restore item pendukung stock
     if (data.item_pendukung && Array.isArray(existingData.item_pendukung_used)) {
       for (const itemUsed of existingData.item_pendukung_used) {
+        if (itemUsed.sumber && itemUsed.sumber !== "gudang") continue;
         const itIdx = data.item_pendukung.findIndex((ip: any) => ip.id === Number(itemUsed.item_id));
         if (itIdx !== -1) {
           data.item_pendukung[itIdx].stok = (Number(data.item_pendukung[itIdx].stok) || 0) + (Number(itemUsed.qty) || 0);
@@ -197,8 +164,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     }
   }
 
-  // Remove data
+  // Remove data & auto-restore roll availability dynamically via syncAllKainAndRolls
   data.pemotongan_kain.splice(index, 1);
+  syncAllKainAndRolls(data);
   writeData(data);
   
   return NextResponse.json({ success: true });

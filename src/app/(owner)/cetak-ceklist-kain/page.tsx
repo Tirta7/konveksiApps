@@ -778,7 +778,7 @@ function CetakCeklistKainInner() {
                         )
                       }
                     />
-                    {k.nama_kain} ({k.warna || "-"}) · {(k.rolls || []).length} Roll ({Number(k.stok_meter).toFixed(1)}m)
+                    {k.nama_kain} ({k.warna || "-"}) · {(k.rolls || []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0).length} Roll ({Number(k.stok_meter).toFixed(1)}m)
                   </label>
                 );
               })
@@ -1160,9 +1160,11 @@ function CetakCeklistKainInner() {
         {(() => {
           const allRolls: { kain: string; meter: number }[] = [];
           chosenKains.forEach((k) => {
-            (Array.isArray(k.rolls) ? k.rolls : []).forEach((r: any) => {
-              allRolls.push({ kain: k.nama_kain, meter: Number(r.meter || 0) });
-            });
+            (Array.isArray(k.rolls) ? k.rolls : [])
+              .filter((r: any) => !r?.used && Number(r?.meter || 0) > 0)
+              .forEach((r: any) => {
+                allRolls.push({ kain: k.nama_kain, meter: Number(r.meter || 0) });
+              });
           });
           const totalStokM = chosenKains.reduce((s, k) => s + (Number(k.stok_meter) || 0), 0);
           const totalRows = paperSize === "half" ? 10 : 16;

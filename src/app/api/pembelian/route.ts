@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { readData, writeData, nextId } from "@/lib/data-store";
+import { findKainIndex, normKey, parseDecimal, syncAllKainAndRolls } from "@/lib/kain-sync";
 
 export async function GET() {
   const data = readData();
@@ -12,14 +13,6 @@ export async function GET() {
     };
   }).reverse();
   return NextResponse.json(pembelian);
-}
-
-// Helper angka desimal yang mendukung koma (,) maupun titik (.)
-function parseDecimal(val: any): number {
-  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
-  const cleaned = String(val ?? "").trim().replace(",", ".");
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : 0;
 }
 
 function normalizePoItems(rawItems: any[]) {
@@ -39,8 +32,8 @@ function normalizePoItems(rawItems: any[]) {
     const roll = normalizedDetails.length > 0 ? normalizedDetails.length : Math.max(0, Math.round(parseDecimal(it.roll)));
     return {
       ...it,
-      nama_kain: String(it.nama_kain || "").trim(),
-      warna: String(it.warna || "").trim(),
+      nama_kain: String(it.nama_kain || "").trim().replace(/\s+/g, " "),
+      warna: String(it.warna || "").trim().replace(/\s+/g, " "),
       roll,
       meter,
       harga_meter,
@@ -48,29 +41,6 @@ function normalizePoItems(rawItems: any[]) {
       roll_details: normalizedDetails,
     };
   });
-}
-
-function recalcKainAveragePrice(data: any, namaKain: string, warna: string) {
-  const kain = (data.data_kain || []).find((k: any) => k.nama_kain === namaKain && (k.warna || "") === (warna || ""));
-  if (!kain) return;
-  let totalMeterWeighted = 0;
-  let totalCostWeighted = 0;
-  for (const po of data.purchase_orders || []) {
-    if (po.status !== "Diterima") continue;
-    for (const it of po.items || []) {
-      if (it.nama_kain === namaKain && (it.warna || "") === (warna || "")) {
-        const m = parseDecimal(it.meter);
-        const h = parseDecimal(it.harga_meter);
-        if (m > 0 && h > 0) {
-          totalMeterWeighted += m;
-          totalCostWeighted += m * h;
-        }
-      }
-    }
-  }
-  if (totalMeterWeighted > 0) {
-    kain.harga_beli = Math.round(totalCostWeighted / totalMeterWeighted);
-  }
 }
 
 export async function POST(req: Request) {
@@ -113,6 +83,7 @@ export async function POST(req: Request) {
   if (status === "Diterima") {
     processStockAddition(data, items, newPO.uid);
   }
+  syncAllKainAndRolls(data);
 
   if (metode_pembayaran === "Tempo" || metode_pembayaran === "Hutang") {
     const hutangId = nextId(data, "hutang" as any);
@@ -163,26 +134,20 @@ export async function PUT(req: Request) {
       if (!data.data_kain) data.data_kain = [];
 
       const existingPoRollsByKey = new Map<string, any[]>();
-      const affectedKeys = new Set<string>();
 
       for (const oldIt of oldItems) {
-        const key = `${oldIt.nama_kain}|||${oldIt.warna || ""}`;
-        affectedKeys.add(key);
-        const kain = data.data_kain.find((k: any) => k.nama_kain === oldIt.nama_kain && (k.warna || "") === (oldIt.warna || ""));
-        if (kain && Array.isArray(kain.rolls)) {
+        const key = `${normKey(oldIt.nama_kain)}|||${normKey(oldIt.warna)}`;
+        const kIdx = findKainIndex(data.data_kain, oldIt.nama_kain, oldIt.warna);
+        if (kIdx !== -1 && Array.isArray(data.data_kain[kIdx].rolls)) {
+          const kain = data.data_kain[kIdx];
           const poRolls = kain.rolls.filter((r: any) => r.po_uid === po.uid);
           existingPoRollsByKey.set(key, poRolls);
           kain.rolls = kain.rolls.filter((r: any) => r.po_uid !== po.uid);
-          kain.stok_meter = Math.max(
-            0,
-            Math.round(kain.rolls.reduce((s: number, r: any) => s + parseDecimal(r.meter), 0) * 1000) / 1000
-          );
         }
       }
 
       for (const newIt of newItems) {
-        const key = `${newIt.nama_kain}|||${newIt.warna || ""}`;
-        affectedKeys.add(key);
+        const key = `${normKey(newIt.nama_kain)}|||${normKey(newIt.warna)}`;
         const prevRolls = existingPoRollsByKey.get(key) || [];
         const updatedRolls = (newIt.roll_details || []).map((meterStr: string, rIdx: number) => {
           const prev = prevRolls[rIdx];
@@ -194,13 +159,9 @@ export async function PUT(req: Request) {
           };
         });
 
-        let kain = data.data_kain.find((k: any) => k.nama_kain === newIt.nama_kain && (k.warna || "") === (newIt.warna || ""));
-        if (kain) {
-          kain.rolls = [...(kain.rolls || []), ...updatedRolls];
-          kain.stok_meter = Math.max(
-            0,
-            Math.round(kain.rolls.reduce((s: number, r: any) => s + parseDecimal(r.meter), 0) * 1000) / 1000
-          );
+        const kIdx = findKainIndex(data.data_kain, newIt.nama_kain, newIt.warna);
+        if (kIdx !== -1) {
+          data.data_kain[kIdx].rolls = [...(data.data_kain[kIdx].rolls || []), ...updatedRolls];
         } else {
           const newKainId = nextId(data, "data_kain" as any);
           data.data_kain.push({
@@ -213,20 +174,6 @@ export async function PUT(req: Request) {
           });
         }
       }
-
-      po.tanggal = newTanggal;
-      po.supplier_id = newSupplierId;
-      po.status = newStatus;
-      po.metode_pembayaran = newMetode;
-      po.catatan = newCatatan;
-      po.items = newItems;
-      po.total = newTotal;
-      po.updatedAt = new Date().toISOString();
-
-      affectedKeys.forEach((key) => {
-        const [nk, wr] = key.split("|||");
-        recalcKainAveragePrice(data, nk, wr);
-      });
     }
 
     po.tanggal = newTanggal;
@@ -237,6 +184,9 @@ export async function PUT(req: Request) {
     po.items = newItems;
     po.total = newTotal;
     po.updatedAt = new Date().toISOString();
+
+    // Sinkronkan seluruh stok kain, roll terpakai, & harga rata-rata secara dinamis!
+    syncAllKainAndRolls(data);
 
     // Sinkronkan Buku Hutang Usaha otomatis
     if (!data.hutang) data.hutang = [];
@@ -283,6 +233,7 @@ export async function PUT(req: Request) {
   }
 
   po.status = status;
+  syncAllKainAndRolls(data);
   writeData(data);
   return NextResponse.json({ success: true });
 }
@@ -308,6 +259,7 @@ export async function DELETE(req: Request) {
   }
 
   data.purchase_orders.splice(idx, 1);
+  syncAllKainAndRolls(data);
   writeData(data);
   return NextResponse.json({ success: true });
 }
@@ -319,7 +271,7 @@ function processStockAddition(data: any, items: any[], poUid: string) {
   if (!data.data_kain) data.data_kain = [];
   
   for (const item of items) {
-    let kainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === item.nama_kain && k.warna === item.warna);
+    const kainIndex = findKainIndex(data.data_kain, item.nama_kain, item.warna);
     
     // Convert roll_details strings to objects with po_uid attached and a unique ID
     const newRollObjects = (item.roll_details || []).map((meter: string, rIdx: number) => ({
@@ -359,7 +311,7 @@ function processStockAddition(data: any, items: any[], poUid: string) {
 function processStockReduction(data: any, items: any[], poUid: string) {
   if (!data.data_kain) return;
   for (const item of items) {
-    let kainIndex = data.data_kain.findIndex((k:any) => k.nama_kain === item.nama_kain && k.warna === item.warna);
+    const kainIndex = findKainIndex(data.data_kain, item.nama_kain, item.warna);
     if (kainIndex !== -1) {
       const kain = data.data_kain[kainIndex];
       
