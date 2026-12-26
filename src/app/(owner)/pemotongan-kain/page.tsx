@@ -2553,6 +2553,23 @@ export default function PemotonganKainPage() {
                                     onChange={e => handleSizeQtyChange(idx, e.target.value)}
                                   />
                                   <span style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>pcs</span>
+                                  {/* Input Custom Jumlah Ikat per Size (opsional; kosong = hitung otomatis dari isi_per_bundle) */}
+                                  <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 5px" }} title="Jumlah ikat custom khusus ukuran ini (kosongkan untuk otomatis)">
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      placeholder={rowQty > 0 ? String(Math.ceil(rowQty / modalIsiPerBundle)) : "Ikt"}
+                                      value={row.jumlah_ikat ?? ""}
+                                      onChange={(e) => {
+                                        const val = e.target.value.replace(/[^0-9]/g, "");
+                                        const updated = [...form.sizeBreakdown];
+                                        updated[idx] = { ...updated[idx], jumlah_ikat: val === "" ? "" : Number(val) };
+                                        setForm({ ...form, sizeBreakdown: updated });
+                                      }}
+                                      style={{ width: 38, border: "none", outline: "none", background: "transparent", fontSize: 11, fontWeight: 800, textAlign: "center", color: "#0F172A" }}
+                                    />
+                                    <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>ikt</span>
+                                  </div>
                                   {rowQty > 0 && (
                                     <span
                                       style={{
@@ -2565,7 +2582,7 @@ export default function PemotonganKainPage() {
                                         whiteSpace: "nowrap",
                                       }}
                                     >
-                                      {rowIkat} ikt{rowSisa > 0 ? `+${rowSisa}` : ""} · {rowPct}%
+                                      {rowPct}%
                                     </span>
                                   )}
                                   {autoRebalanceSizes && modalPotensiPcsTeoritis > 0 && (

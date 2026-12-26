@@ -353,55 +353,71 @@ export default function CetakPOPotonganPage() {
           </table>
         </div>
 
-        {/* SECTION 1: SPESIFIKASI TEKNIS JAHITAN & BENANG / RESLETING */}
-        <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
-          <div style={{ 
-            background: "#F1F5F9", 
-            padding: isExtra ? "3px 8px" : "4px 10px", 
-            fontWeight: 700, 
-            borderBottom: "1px solid #000", 
-            fontSize: isExtra ? 9 : 10, 
-            display: "flex", 
-            justifyContent: "space-between" 
-          }}>
-            <span style={{ whiteSpace: "nowrap" }}>[A] SPESIFIKASI TEKNIS JAHITAN & AKSESORIS</span>
-            <span style={{ fontWeight: "normal", fontSize: 8, whiteSpace: "nowrap" }}>Wajib diikuti bagian cutting & jahit</span>
-          </div>
-          <div style={{ padding: isExtra ? "3px 8px" : "5px 10px" }}>
-            <table style={{ width: "100%", tableLayout: "fixed", fontSize: isExtra ? 9 : 9.5, borderCollapse: "collapse" }}>
-              <colgroup>
-                <col style={{ width: "24%" }} />
-                <col style={{ width: "76%" }} />
-              </colgroup>
-              <tbody>
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Jenis Jahitan</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.jenis_jahitan || "Rantai (Chainstitch), Obras 5 Benang, Make-up Standard Jeans, Double Stitch, Bartack"}</strong></td>
-                </tr>
-                {(pemotongan.target_warna || pemotongan.warna) && (
-                  <tr>
-                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Rencana Varian Warna</td>
-                    <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.target_warna || pemotongan.warna}</strong> (Target Washing / Finishing)</td>
-                  </tr>
-                )}
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type / Warna Benang</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.tipe_benang || "Benang Astra Jeans 20/2 (Gold Jeans / Kuning Emas)"}</strong></td>
-                </tr>
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type Resleting</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.tipe_resleting || "Resleting YKK Metal Brass No. 5 (Gigi Kuningan 5\")"}</strong></td>
-                </tr>
-                {pemotongan.catatan_jahitan && (
-                  <tr>
-                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Catatan Khusus</td>
-                    <td style={{ padding: "1.5px 0", verticalAlign: "top", wordBreak: "break-word" }}>: {pemotongan.catatan_jahitan}</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {/* SECTION 1: SPESIFIKASI TEKNIS — HANYA TAMPILKAN FIELD YANG BENAR-BENAR DIISI */}
+        {(() => {
+          const hasJahitan = Boolean(String(pemotongan.jenis_jahitan || "").trim());
+          const hasWarna = Boolean(String(pemotongan.target_warna || pemotongan.warna || "").trim());
+          const hasBenang = Boolean(String(pemotongan.tipe_benang || "").trim());
+          const hasResleting = Boolean(String(pemotongan.tipe_resleting || "").trim());
+          const hasCatatan = Boolean(String(pemotongan.catatan_jahitan || "").trim());
+          if (!hasJahitan && !hasWarna && !hasBenang && !hasResleting && !hasCatatan) return null;
+          return (
+            <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
+              <div style={{ 
+                background: "#F1F5F9", 
+                padding: isExtra ? "3px 8px" : "4px 10px", 
+                fontWeight: 700, 
+                borderBottom: "1px solid #000", 
+                fontSize: isExtra ? 9 : 10, 
+                display: "flex", 
+                justifyContent: "space-between" 
+              }}>
+                <span style={{ whiteSpace: "nowrap" }}>[A] SPESIFIKASI TEKNIS JAHITAN &amp; AKSESORIS</span>
+                <span style={{ fontWeight: "normal", fontSize: 8, whiteSpace: "nowrap" }}>Wajib diikuti bagian cutting &amp; jahit</span>
+              </div>
+              <div style={{ padding: isExtra ? "3px 8px" : "5px 10px" }}>
+                <table style={{ width: "100%", tableLayout: "fixed", fontSize: isExtra ? 9 : 9.5, borderCollapse: "collapse" }}>
+                  <colgroup>
+                    <col style={{ width: "24%" }} />
+                    <col style={{ width: "76%" }} />
+                  </colgroup>
+                  <tbody>
+                    {hasJahitan && (
+                      <tr>
+                        <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Jenis Jahitan</td>
+                        <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.jenis_jahitan}</strong></td>
+                      </tr>
+                    )}
+                    {hasWarna && (
+                      <tr>
+                        <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Rencana Varian Warna</td>
+                        <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.target_warna || pemotongan.warna}</strong> (Target Washing / Finishing)</td>
+                      </tr>
+                    )}
+                    {hasBenang && (
+                      <tr>
+                        <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type / Warna Benang</td>
+                        <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.tipe_benang}</strong></td>
+                      </tr>
+                    )}
+                    {hasResleting && (
+                      <tr>
+                        <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Type Resleting</td>
+                        <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan.tipe_resleting}</strong></td>
+                      </tr>
+                    )}
+                    {hasCatatan && (
+                      <tr>
+                        <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Catatan Khusus</td>
+                        <td style={{ padding: "1.5px 0", verticalAlign: "top", wordBreak: "break-word" }}>: {pemotongan.catatan_jahitan}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* SECTION 2: RINCIAN HASIL POTONGAN PER SIZE (LEBAR LEGA - TIDAK TABRAKAN GARIS) */}
         <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
@@ -437,13 +453,19 @@ export default function CetakPOPotonganPage() {
             <tbody>
               {(pemotongan.sizeBreakdown || []).map((s: any, idx: number) => {
                 const qty = Number(s.jumlah) || 0;
-                const perBundle = pemotongan.isi_per_bundle || 20; // default 1 kodi (20 pcs)
+                const customIkat = Number(s.jumlah_ikat || 0);
+                const perBundle = pemotongan.isi_per_bundle || 20;
                 const fullBundles = Math.floor(qty / perBundle);
                 const remainder = qty % perBundle;
 
                 let bundleText = "-";
                 if (qty > 0) {
-                  if (remainder === 0) {
+                  if (customIkat > 0) {
+                    bundleText =
+                      qty % customIkat === 0
+                        ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+                        : `${customIkat} Ikat (Total ${qty} pcs)`;
+                  } else if (remainder === 0) {
                     bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
                   } else if (fullBundles === 0) {
                     bundleText = `1 Ikat (@${remainder} pcs)`;

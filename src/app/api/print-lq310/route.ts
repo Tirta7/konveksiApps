@@ -168,21 +168,25 @@ function buildEscpPoPotongan(payload: {
   });
   lines.push(hrSingle);
 
-  // SECTION [A] SPESIFIKASI TEKNIS (RINGKAS & TEGAS)
-  lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+  // SECTION [A] SPESIFIKASI TEKNIS — HANYA TAMPILKAN YANG BENAR-BENAR DIISI
   const pushSpec = (label: string, val: string) => {
     const wrapped = wrapText(val, W - 11);
     wrapped.forEach((line, idx) => {
       lines.push(idx === 0 ? `${padR(label, 9)}: ${line}` : `${" ".repeat(11)}${line}`);
     });
   };
-  pushSpec("Jahitan", pemotongan.jenis_jahitan || "Rantai (Chainstitch), Make-up Jeans");
-  pushSpec("Benang", pemotongan.tipe_benang || "Benang Astra Jeans 20/2");
-  pushSpec("Resleting", pemotongan.tipe_resleting || "Resleting YKK Metal Brass No. 5");
-  if (pemotongan.catatan_jahitan) {
-    pushSpec("Catatan", pemotongan.catatan_jahitan);
+  const specRows: [string, string][] = [];
+  if (String(pemotongan.jenis_jahitan || "").trim()) specRows.push(["Jahitan", String(pemotongan.jenis_jahitan).trim()]);
+  if (String(pemotongan.target_warna || pemotongan.warna || "").trim()) specRows.push(["Warna", String(pemotongan.target_warna || pemotongan.warna).trim()]);
+  if (String(pemotongan.tipe_benang || "").trim()) specRows.push(["Benang", String(pemotongan.tipe_benang).trim()]);
+  if (String(pemotongan.tipe_resleting || "").trim()) specRows.push(["Resleting", String(pemotongan.tipe_resleting).trim()]);
+  if (String(pemotongan.catatan_jahitan || "").trim()) specRows.push(["Catatan", String(pemotongan.catatan_jahitan).trim()]);
+
+  if (specRows.length > 0) {
+    lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+    specRows.forEach(([lbl, val]) => pushSpec(lbl, val));
+    lines.push(hrSingle);
   }
-  lines.push(hrSingle);
 
   // SECTION [B] RINCIAN TARGET POTONGAN (SIZE HURUF KAPITAL & TEBAL AGAR TIDAK SALAH BACA)
   const totalBadge = `TOTAL: ${pemotongan.total_pcs || 0} PCS`;
@@ -197,11 +201,17 @@ function buildEscpPoPotongan(payload: {
   const perBundle = Number(pemotongan.isi_per_bundle) || 20;
   sizes.forEach((s: any, idx: number) => {
     const qty = Number(s.jumlah) || 0;
+    const customIkat = Number(s.jumlah_ikat || 0);
     const fullBundles = Math.floor(qty / perBundle);
     const remainder = qty % perBundle;
     let bundleText = "-";
     if (qty > 0) {
-      if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+      if (customIkat > 0) {
+        bundleText =
+          qty % customIkat === 0
+            ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+            : `${customIkat} Ikat (Total ${qty} pcs)`;
+      } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
       else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
       else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
     }
@@ -339,22 +349,29 @@ function buildEscpSpkJahit(payload: {
   lines.push(`${padR("Lot", 7)}: ${padR(asalLot, W - 9)}`);
   lines.push(hrSingle);
 
-  // [A] SPESIFIKASI TEKNIS
-  lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+  // [A] SPESIFIKASI TEKNIS — HANYA TAMPILKAN YANG BENAR-BENAR DIISI
   const pushSpec = (label: string, val: string) => {
     const wrapped = wrapText(val, W - 11);
     wrapped.forEach((line, idx) => {
       lines.push(idx === 0 ? `${padR(label, 9)}: ${line}` : `${" ".repeat(11)}${line}`);
     });
   };
-  pushSpec("Jahitan", po.jenis_jahitan || pemotongan?.jenis_jahitan || "Rantai (Chainstitch), Obras 5 Benang, Make-up Jeans");
-  pushSpec("Benang", po.tipe_benang || pemotongan?.tipe_benang || "Benang Astra Jeans 20/2");
-  pushSpec("Resleting", po.tipe_resleting || pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5");
+  const poSpecRows: [string, string][] = [];
+  const jh = String(po.jenis_jahitan || pemotongan?.jenis_jahitan || "").trim();
+  const bn = String(po.tipe_benang || pemotongan?.tipe_benang || "").trim();
+  const rs = String(po.tipe_resleting || pemotongan?.tipe_resleting || "").trim();
   const rawPoCatatan = String(po.catatan || pemotongan?.catatan_jahitan || "").trim();
+  if (jh) poSpecRows.push(["Jahitan", jh]);
+  if (bn) poSpecRows.push(["Benang", bn]);
+  if (rs) poSpecRows.push(["Resleting", rs]);
   if (rawPoCatatan && !/^Jahitan:\s*.+\|\s*Benang:/i.test(rawPoCatatan)) {
-    pushSpec("Catatan", rawPoCatatan);
+    poSpecRows.push(["Catatan", rawPoCatatan]);
   }
-  lines.push(hrSingle);
+  if (poSpecRows.length > 0) {
+    lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+    poSpecRows.forEach(([lbl, val]) => pushSpec(lbl, val));
+    lines.push(hrSingle);
+  }
 
   // [B] RINCIAN POTONGAN & TARGET JAHIT
   const totalBadge = `TOTAL: ${totalPcs} PCS`;
@@ -367,11 +384,18 @@ function buildEscpSpkJahit(payload: {
   const perBundle = Number(pemotongan?.isi_per_bundle) || 20;
   (po.sizeBreakdown || []).forEach((s: any, idx: number) => {
     const qty = Number(s.jumlah) || 0;
+    const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
+    const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
     const fullBundles = Math.floor(qty / perBundle);
     const remainder = qty % perBundle;
     let bundleText = "-";
     if (qty > 0) {
-      if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+      if (customIkat > 0) {
+        bundleText =
+          qty % customIkat === 0
+            ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+            : `${customIkat} Ikat (Total ${qty} pcs)`;
+      } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
       else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
       else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
     }

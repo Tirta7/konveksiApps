@@ -410,10 +410,12 @@ export default function CetakPOPage() {
                 <col style={{ width: "76%" }} />
               </colgroup>
               <tbody>
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Jenis Jahitan</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan?.jenis_jahitan || "Rantai (Chainstitch), Obras 5 Benang, Make-up Standard Jeans, Double Stitch, Bartack"}</strong></td>
-                </tr>
+                {Boolean(String(pemotongan?.jenis_jahitan || "").trim()) && (
+                  <tr>
+                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700 }}>Jenis Jahitan</td>
+                    <td style={{ padding: "1.5px 0", wordBreak: "break-word" }}>: <strong>{pemotongan?.jenis_jahitan}</strong></td>
+                  </tr>
+                )}
                 {po.warna && (
                   <tr>
                     <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Varian Warna</td>
@@ -426,14 +428,18 @@ export default function CetakPOPage() {
                     </td>
                   </tr>
                 )}
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type / Warna Benang</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_benang || "Benang Astra Jeans 20/2 (Gold Jeans / Kuning Emas)"}</strong></td>
-                </tr>
-                <tr>
-                  <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type Resleting</td>
-                  <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_resleting || "Resleting YKK Metal Brass No. 5 (Gigi Kuningan)"}</strong></td>
-                </tr>
+                {Boolean(String(pemotongan?.tipe_benang || "").trim()) && (
+                  <tr>
+                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type / Warna Benang</td>
+                    <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_benang}</strong></td>
+                  </tr>
+                )}
+                {Boolean(String(pemotongan?.tipe_resleting || "").trim()) && (
+                  <tr>
+                    <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Type Resleting</td>
+                    <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{pemotongan?.tipe_resleting}</strong></td>
+                  </tr>
+                )}
                 {displayCatatan && (
                   <tr>
                     <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Catatan Pengerjaan</td>
@@ -479,13 +485,20 @@ export default function CetakPOPage() {
             <tbody>
               {(po.sizeBreakdown || []).map((s: any, idx: number) => {
                 const qty = Number(s.jumlah) || 0;
-                const perBundle = pemotongan?.isi_per_bundle || 20; // default 1 kodi (20 pcs)
+                const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
+                const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
+                const perBundle = pemotongan?.isi_per_bundle || 20;
                 const fullBundles = Math.floor(qty / perBundle);
                 const remainder = qty % perBundle;
 
                 let bundleText = "-";
                 if (qty > 0) {
-                  if (remainder === 0) {
+                  if (customIkat > 0) {
+                    bundleText =
+                      qty % customIkat === 0
+                        ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+                        : `${customIkat} Ikat (Total ${qty} pcs)`;
+                  } else if (remainder === 0) {
                     bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
                   } else if (fullBundles === 0) {
                     bundleText = `1 Ikat (@${remainder} pcs)`;
