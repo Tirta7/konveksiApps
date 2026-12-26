@@ -409,12 +409,22 @@ function buildEscpSpkJahit(payload: {
     `${BOLD_ON}${padR("Vendor", 7)}: ${padR(vendorLabel, colL - 9)}${padR("Order", 7)}: ${padR(`${totalPcs} PCS`, colR - 9)}${BOLD_OFF}`
   );
   lines.push(
-    `${padR("Model", 7)}: ${padR(`${cleanAscii(po.model || "-")}${po.warna ? ` (${cleanAscii(po.warna)})` : ""}`, colL - 9)}${padR("Telp", 7)}: ${padR(cleanAscii(vendor?.telepon || vendor?.kontak || "-"), colR - 9)}`
+    `${padR("Model", 7)}: ${padR(cleanAscii(po.model || "-"), colL - 9)}${padR("Telp", 7)}: ${padR(cleanAscii(vendor?.telepon || vendor?.kontak || "-"), colR - 9)}`
   );
-  lines.push(`${padR("Lot", 7)}: ${padR(asalLot, W - 9)}`);
+  const lotWrapped = wrapText(asalLot, W - 9);
+  lotWrapped.forEach((ll, idx) => {
+    lines.push(idx === 0 ? `Lot    : ${ll}` : `         ${ll}`);
+  });
+  const poWarnaStr = cleanAscii(po.warna || pemotongan?.target_warna || "").trim();
+  if (poWarnaStr) {
+    const warnaWrapped = wrapText(poWarnaStr, W - 9);
+    warnaWrapped.forEach((wl, idx) => {
+      lines.push(idx === 0 ? `Warna  : ${wl}` : `         ${wl}`);
+    });
+  }
   lines.push(hrSingle);
 
-  // [A] SPESIFIKASI TEKNIS — HANYA TAMPILKAN YANG BENAR-BENAR DIISI
+  // [A] SPESIFIKASI TEKNIS — TAMPILKAN RINCIAN WARNA & SPESIFIKASI YANG DIISI
   const pushSpec = (label: string, val: string) => {
     const wrapped = wrapText(val, W - 11);
     wrapped.forEach((line, idx) => {
@@ -426,14 +436,22 @@ function buildEscpSpkJahit(payload: {
   const bn = String(po.tipe_benang || pemotongan?.tipe_benang || "").trim();
   const rs = String(po.tipe_resleting || pemotongan?.tipe_resleting || "").trim();
   const rawPoCatatan = String(po.catatan || pemotongan?.catatan_jahitan || "").trim();
+  const warnaBreak = Array.isArray(po.warna_breakdown) && po.warna_breakdown.length > 0
+    ? po.warna_breakdown.map((w: any) => `${cleanAscii(w.warna)}: ${Number(w.jumlah || 0)} pcs`).join(" | ")
+    : "";
   if (jh) poSpecRows.push(["Jahitan", jh]);
+  if (warnaBreak) {
+    poSpecRows.push(["Rincian", `${warnaBreak} (Target Washing)`]);
+  } else if (poWarnaStr) {
+    poSpecRows.push(["Warna", `${poWarnaStr} (Target Washing)`]);
+  }
   if (bn) poSpecRows.push(["Benang", bn]);
   if (rs) poSpecRows.push(["Resleting", rs]);
   if (rawPoCatatan && !/^Jahitan:\s*.+\|\s*Benang:/i.test(rawPoCatatan)) {
     poSpecRows.push(["Catatan", rawPoCatatan]);
   }
   if (poSpecRows.length > 0) {
-    lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & AKSESORIS${BOLD_OFF}`);
+    lines.push(`${BOLD_ON}[A] SPESIFIKASI JAHITAN & TARGET WARNA${BOLD_OFF}`);
     poSpecRows.forEach(([lbl, val]) => pushSpec(lbl, val));
     lines.push(hrSingle);
   }

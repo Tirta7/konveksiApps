@@ -663,11 +663,11 @@ export default function CetakPOPotonganPage() {
             <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9 }}>
               <colgroup>
                 <col style={{ width: "5%" }} />
-                <col style={{ width: "38%" }} />
-                <col style={{ width: "16%" }} />
-                <col style={{ width: "11%" }} />
+                <col style={{ width: "43%" }} />
+                <col style={{ width: "15%" }} />
                 <col style={{ width: "10%" }} />
-                <col style={{ width: "20%" }} />
+                <col style={{ width: "10%" }} />
+                <col style={{ width: "17%" }} />
               </colgroup>
               <thead>
                 <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC", textAlign: "left" }}>
@@ -683,8 +683,8 @@ export default function CetakPOPotonganPage() {
                 {pemotongan.item_pendukung_used.map((it: any, idx: number) => (
                   <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "center", whiteSpace: "nowrap" }}>{idx + 1}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 8px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>
-                      {it.nama_item}{it.sumber === "cmt" ? " [Dari CMT]" : it.sumber === "beli_order" ? " [Beli Order]" : ""}
+                    <td style={{ borderRight: "1px solid #000", padding: "2px 8px", fontWeight: 700, wordBreak: "break-word" }}>
+                      {it.nama_item}{it.sumber === "cmt" ? " [Dari CMT]" : it.sumber === "beli_order" ? " [Beli]" : ""}
                     </td>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{it.kategori}</td>
                     <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>{Number(it.qty) > 0 ? it.qty : "-"}</td>
