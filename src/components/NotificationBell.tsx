@@ -137,7 +137,7 @@ export default function NotificationBell({
     } else {
       // Desktop: place popover right next to the sidebar (or button) without clipping
       const sidebarRight = isCollapsed ? 80 : 260;
-      const left = Math.min(window.innerWidth - 440, Math.max(sidebarRight + 12, rect.right + 12));
+      const left = Math.min(window.innerWidth - 470, Math.max(sidebarRight + 12, rect.right + 12));
       const top = Math.max(16, Math.min(rect.top, window.innerHeight - 560));
       setCoords({ top, left });
     }
@@ -247,7 +247,7 @@ export default function NotificationBell({
         position: "fixed",
         top: coords ? coords.top : 16,
         left: coords ? coords.left : 272,
-        width: 420,
+        width: 452,
         maxWidth: "calc(100vw - 24px)",
         maxHeight: "85vh",
         background: "rgba(15, 23, 42, 0.96)",
@@ -265,15 +265,16 @@ export default function NotificationBell({
       {/* Header */}
       <div
         style={{
-          padding: "16px 20px",
+          padding: "14px 16px",
           borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
           background: "linear-gradient(135deg, rgba(30, 41, 59, 0.8), rgba(15, 23, 42, 0.95))",
           display: "flex",
           justifyContent: "space-between",
-          alignItems: "center"
+          alignItems: "center",
+          gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           <div
             style={{
               width: 34,
@@ -284,37 +285,40 @@ export default function NotificationBell({
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "#60A5FA"
+              color: "#60A5FA",
+              flexShrink: 0,
             }}
           >
             <Bell size={17} />
           </div>
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 900, color: "#FFFFFF", display: "flex", alignItems: "center", gap: 8 }}>
-              Notifikasi Masuk
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 900, color: "#FFFFFF", display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
+              <span>Notifikasi</span>
               {(counts.actionRequired > 0 || unreadCount > 0) && (
                 <span
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 10,
                     background: counts.actionRequired > 0 ? "#EF4444" : "#3B82F6",
                     color: "#FFF",
                     padding: "2px 7px",
-                    borderRadius: 10,
+                    borderRadius: 999,
                     fontWeight: 800,
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
                     boxShadow: "0 2px 6px rgba(0,0,0,0.3)"
                   }}
                 >
-                  {counts.actionRequired > 0 ? `${counts.actionRequired} perlu tindakan` : `${unreadCount} info baru`}
+                  {counts.actionRequired > 0 ? `${counts.actionRequired} Perlu Aksi` : `${unreadCount} Baru`}
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {counts.actionRequired > 0 ? `${counts.actionRequired} pekerjaan butuh tindakan Anda` : "Aktivitas terbaru alur konveksi"}
             </div>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {unreadCount > 0 && (
             <button
               type="button"
@@ -327,15 +331,17 @@ export default function NotificationBell({
                 fontSize: 11,
                 fontWeight: 700,
                 cursor: "pointer",
-                display: "flex",
+                display: "inline-flex",
                 alignItems: "center",
-                gap: 5,
+                gap: 4,
                 padding: "5px 9px",
                 borderRadius: 7,
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 transition: "all 0.15s"
               }}
             >
-              <CheckCheck size={14} /> Tandai Dibaca
+              <CheckCheck size={13} /> Tandai Dibaca
             </button>
           )}
           <button
@@ -350,7 +356,8 @@ export default function NotificationBell({
               borderRadius: 8,
               display: "flex",
               alignItems: "center",
-              justifyContent: "center"
+              justifyContent: "center",
+              flexShrink: 0,
             }}
           >
             <X size={15} />
@@ -358,13 +365,13 @@ export default function NotificationBell({
         </div>
       </div>
 
-      {/* Filter Tabs (wrap rapi agar tidak terpotong di tepi kanan) */}
+      {/* Filter Tabs (1 baris rapi & simetris) */}
       <div
         style={{
           display: "flex",
           flexWrap: "wrap",
-          gap: 6,
-          padding: "10px 14px",
+          gap: 5,
+          padding: "9px 14px",
           background: "rgba(10, 15, 29, 0.6)",
           borderBottom: "1px solid rgba(255, 255, 255, 0.06)",
         }}
@@ -372,7 +379,7 @@ export default function NotificationBell({
         {[
           { id: "semua", label: `Semua (${notifications.length})` },
           { id: "reports", label: `Perlu ACC (${counts.reports})`, alert: counts.reports > 0 },
-          { id: "requests", label: `Permohonan (${counts.requests})`, alert: counts.requests > 0 },
+          { id: "requests", label: `Request (${counts.requests})`, alert: counts.requests > 0 },
           { id: "reject", label: `Reject (${(counts.vendorReject || 0) + (counts.returBanding || 0)})`, alert: ((counts.vendorReject || 0) + (counts.returBanding || 0)) > 0 },
           { id: "pools", label: `Siap Kirim (${counts.pools})` }
         ].map((tab: any) => {
@@ -383,22 +390,22 @@ export default function NotificationBell({
               type="button"
               onClick={() => setFilter(tab.id)}
               style={{
-                padding: "5px 10px",
-                borderRadius: 8,
+                padding: "5px 8px",
+                borderRadius: 7,
                 border: active ? "1px solid #3B82F6" : "1px solid rgba(255, 255, 255, 0.08)",
                 background: active ? "linear-gradient(135deg, #2563EB, #1D4ED8)" : "rgba(30, 41, 59, 0.6)",
                 color: active ? "#FFFFFF" : (tab.alert ? "#FCA5A5" : "#94A3B8"),
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: active ? 800 : 700,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
-                display: "flex",
+                display: "inline-flex",
                 alignItems: "center",
-                gap: 5,
+                gap: 4,
                 transition: "all 0.15s"
               }}
             >
-              {tab.alert && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#EF4444" }} />}
+              {tab.alert && <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#EF4444" }} />}
               {tab.label}
             </button>
           );
