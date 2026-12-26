@@ -969,12 +969,16 @@ export default function AlurProduksiPage() {
     setVerifyingReportId(Number(report.id));
     try {
       const res = await fetch("/api/cmt-progres", {
-        method: "PUT",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: report.id, status: decision }),
+        body: JSON.stringify({
+          id: report.id,
+          action: decision === "Diterima" ? "acc" : "tolak",
+        }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Gagal memverifikasi laporan");
+      const text = await res.text();
+      const json = text ? JSON.parse(text) : {};
+      if (!res.ok) throw new Error(json?.error || `Gagal memverifikasi laporan (${res.status})`);
       toast.success(
         decision === "Diterima"
           ? `✓ Laporan ${vName} (${totalPcs} pcs) berhasil di-ACC! Siap dikirim ke pos berikutnya.`
