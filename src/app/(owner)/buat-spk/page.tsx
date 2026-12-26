@@ -2048,9 +2048,10 @@ export default function BuatPOProduksi() {
                       <option value="">-- Pilih Stok Potongan Siap Jahit --</option>
                       {pemotonganList.map(p => {
                         const totalSisa = (p.sizeBreakdown || []).reduce((sum: number, s: any) => sum + (s.sisa || 0), 0);
+                        const poPotCode = `PO-POT-${String(p.id).padStart(4, "0")}`;
                         return (
                           <option key={p.id} value={p.id}>
-                            {p.tukang_potong_nama} ({p.tukang_potong_kode}) - {p.model} (Sisa: {totalSisa} pcs)
+                            {poPotCode} · {p.tukang_potong_nama} ({p.tukang_potong_kode}) - {p.model} (Sisa: {totalSisa} pcs)
                           </option>
                         );
                       })}
@@ -2059,8 +2060,13 @@ export default function BuatPOProduksi() {
                     {/* Preview Selected */}
                     {selectedPemotongan ? (
                       <div style={{ marginTop: 8, padding: "8px 12px", background: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0", fontSize: 11.5 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontWeight: 800, color: "#166534" }}>Kain: {selectedPemotongan.nama_barang}</span>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span style={{ background: "#0F172A", color: "#FFFFFF", padding: "1px 7px", borderRadius: 4, fontWeight: 800, fontFamily: "monospace", fontSize: 11 }}>
+                              PO-POT-{String(selectedPemotongan.id).padStart(4, "0")}
+                            </span>
+                            <span style={{ fontWeight: 800, color: "#166534" }}>Kain: {selectedPemotongan.nama_barang}</span>
+                          </div>
                           <span style={{ background: "#DCFCE7", color: "#166534", padding: "1px 7px", borderRadius: 4, fontWeight: 800 }}>
                             Sisa: {(selectedPemotongan.sizeBreakdown || []).reduce((s:number, x:any)=>s+(x.sisa||0),0)} pcs
                           </span>
