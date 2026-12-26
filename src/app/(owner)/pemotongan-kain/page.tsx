@@ -49,6 +49,38 @@ export default function PemotonganKainPage() {
   const [pinnedSizes, setPinnedSizes] = useState<Record<number, boolean>>({});
   const [autoRebalanceColors, setAutoRebalanceColors] = useState<boolean>(true);
   const [pinnedColors, setPinnedColors] = useState<Record<string, boolean>>({});
+  const [printedNotaQueue, setPrintedNotaQueue] = useState<
+    { poNum: number; code: string; tukangId: number | null; tukangNama: string; modelNama: string; kainNama: string; printedAt: string }[]
+  >([]);
+
+  const loadPrintedQueue = (existingData: any[] = data) => {
+    try {
+      const raw = localStorage.getItem("ceklist_kain_printed_queue_v1");
+      const arr = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(arr)) {
+        setPrintedNotaQueue([]);
+        return;
+      }
+      const usedIds = new Set((existingData || []).map((p: any) => Number(p.id)));
+      const pending = arr.filter((x: any) => Number(x?.poNum) > 0 && !usedIds.has(Number(x.poNum)));
+      if (pending.length !== arr.length) {
+        localStorage.setItem("ceklist_kain_printed_queue_v1", JSON.stringify(pending));
+      }
+      setPrintedNotaQueue(pending);
+    } catch {
+      setPrintedNotaQueue([]);
+    }
+  };
+
+  const removePrintedQueueItem = (poNum: number) => {
+    setPrintedNotaQueue((prev) => {
+      const next = prev.filter((x) => Number(x.poNum) !== Number(poNum));
+      try {
+        localStorage.setItem("ceklist_kain_printed_queue_v1", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
   const [form, setForm] = useState<{
     id?: number;
     custom_po_number?: string;
@@ -252,12 +284,10 @@ export default function PemotonganKainPage() {
       });
       if (res.ok) {
         toast.success("Data pemotongan berhasil disimpan!");
-        try {
-          if (!form.id && form.custom_po_number) {
-            const usedNum = Number(form.custom_po_number);
-            if (usedNum > 0) localStorage.setItem("ceklist_kain_active_po_num", String(usedNum + 1));
-          }
-        } catch {}
+        if (!form.id && form.custom_po_number) {
+          const usedNum = Number(form.custom_po_number);
+          if (usedNum > 0) removePrintedQueueItem(usedNum);
+        }
         setShowForm(false);
         fetchData();
       } else {
@@ -499,15 +529,9 @@ export default function PemotonganKainPage() {
                 catatan_jahitan: "",
                 isi_per_bundle: 20,
                 item_pendukung_used: [],
-                custom_po_number: (() => {
-                  try {
-                    const saved = localStorage.getItem("ceklist_kain_active_po_num");
-                    const num = saved ? Math.floor(Number(saved)) : 0;
-                    if (num > 0 && !data.some((p: any) => Number(p.id) === num)) return String(num);
-                  } catch {}
-                  return "";
-                })()
-              }); 
+                custom_po_number: ""
+              });
+              loadPrintedQueue(data);
               setShowForm(true); 
             }}
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, padding: "10px 18px", fontWeight: 800 }}
@@ -1405,30 +1429,109 @@ export default function PemotonganKainPage() {
                           </span>
                         </div>
 
-                        {/* NOMOR PO POTONG CUSTOM / SINKRON DENGAN CEKLIST KAIN */}
+                        {/* NOMOR PO POTONG CUSTOM + ANTREAN NOTA KAIN TERCETAK (1-KLIK ISI) */}
                         {!form.id && (
-                          <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: "#EFF6FF", border: "1px solid #BFDBFE", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                            <div>
-                              <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
-                                Nomor PO Pemotongan (Custom / Sinkron Cetak Kain)
+                          <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: "#EFF6FF", border: "1px solid #BFDBFE", display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                              <div>
+                                <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
+                                  Nomor PO Pemotongan (Custom / Sinkron Cetak Kain)
+                                </div>
+                                <div style={{ fontSize: 10, color: "#3B82F6", marginTop: 1 }}>
+                                  Pilih dari nota tercetak di bawah, atau ketik nomor manual (misal <b>535</b>).
+                                </div>
                               </div>
-                              <div style={{ fontSize: 10, color: "#3B82F6", marginTop: 1 }}>
-                                Kosongkan untuk lanjut otomatis, atau ketik nomor berjalan (misal <b>535</b>) agar sama dengan kertas ceklist.
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span style={{ fontSize: 11.5, fontWeight: 900, fontFamily: "monospace", color: "#1E40AF", background: "#DBEAFE", padding: "5px 8px", borderRadius: 6 }}>
+                                  PO-POT-{String(Number(form.custom_po_number) > 0 ? Number(form.custom_po_number) : (data.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0) + 1)).padStart(4, "0")}
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  placeholder="Auto"
+                                  value={form.custom_po_number || ""}
+                                  onChange={(e) => setForm({ ...form, custom_po_number: e.target.value.replace(/[^0-9]/g, "") })}
+                                  style={{ width: 80, padding: "6px 8px", fontSize: 12, fontWeight: 800, borderRadius: 7, border: "1px solid #93C5FD", background: "white", textAlign: "center", fontFamily: "monospace" }}
+                                />
                               </div>
                             </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                              <span style={{ fontSize: 11.5, fontWeight: 900, fontFamily: "monospace", color: "#1E40AF", background: "#DBEAFE", padding: "5px 8px", borderRadius: 6 }}>
-                                PO-POT-{String(Number(form.custom_po_number) > 0 ? Number(form.custom_po_number) : (data.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0) + 1)).padStart(4, "0")}
-                              </span>
-                              <input
-                                type="number"
-                                min={1}
-                                placeholder="Auto"
-                                value={form.custom_po_number || ""}
-                                onChange={(e) => setForm({ ...form, custom_po_number: e.target.value.replace(/[^0-9]/g, "") })}
-                                style={{ width: 80, padding: "6px 8px", fontSize: 12, fontWeight: 800, borderRadius: 7, border: "1px solid #93C5FD", background: "white", textAlign: "center", fontFamily: "monospace" }}
-                              />
-                            </div>
+
+                            {printedNotaQueue.length > 0 && (
+                              <div style={{ borderTop: "1px dashed #93C5FD", paddingTop: 7 }}>
+                                <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", marginBottom: 5 }}>
+                                  📋 Nota Kain Sudah Dicetak &amp; Belum Diinput ({printedNotaQueue.length} lembar) — Klik untuk isi otomatis:
+                                </div>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                  {printedNotaQueue.map((item) => {
+                                    const isSelected = String(form.custom_po_number || "") === String(item.poNum);
+                                    const shortTukang = item.tukangNama ? item.tukangNama.split("[")[0].trim() : "";
+                                    return (
+                                      <div
+                                        key={item.poNum}
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          borderRadius: 7,
+                                          border: isSelected ? "1.5px solid #1D4ED8" : "1px solid #93C5FD",
+                                          background: isSelected ? "#1D4ED8" : "#FFFFFF",
+                                          color: isSelected ? "#FFFFFF" : "#1E3A8A",
+                                          overflow: "hidden",
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const matchedTukang = item.tukangId
+                                              ? tukangPotong.find((t: any) => Number(t.id) === Number(item.tukangId))
+                                              : null;
+                                            const matchedKain = item.kainNama
+                                              ? dataKainList.find((k: any) => k.nama_kain === item.kainNama)
+                                              : null;
+                                            setForm((prev) => ({
+                                              ...prev,
+                                              custom_po_number: String(item.poNum),
+                                              tukang_potong_id: matchedTukang ? String(matchedTukang.id) : prev.tukang_potong_id,
+                                              model: item.modelNama || prev.model,
+                                              nama_barang: matchedKain ? matchedKain.nama_kain : prev.nama_barang,
+                                            }));
+                                          }}
+                                          style={{
+                                            border: "none",
+                                            background: "transparent",
+                                            color: "inherit",
+                                            padding: "4px 8px",
+                                            fontSize: 11,
+                                            fontWeight: 800,
+                                            cursor: "pointer",
+                                            fontFamily: "monospace",
+                                          }}
+                                          title={`Isi otomatis: ${item.code}${shortTukang ? ` (${shortTukang})` : ""}${item.modelNama ? ` · ${item.modelNama}` : ""}${item.kainNama ? ` · ${item.kainNama}` : ""}`}
+                                        >
+                                          {item.code}{shortTukang ? ` · ${shortTukang}` : ""}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => removePrintedQueueItem(item.poNum)}
+                                          title="Hapus dari daftar antrean nota tercetak"
+                                          style={{
+                                            border: "none",
+                                            borderLeft: isSelected ? "1px solid rgba(255,255,255,0.3)" : "1px solid #DBEAFE",
+                                            background: "transparent",
+                                            color: isSelected ? "#BFDBFE" : "#94A3B8",
+                                            padding: "4px 6px",
+                                            fontSize: 11,
+                                            fontWeight: 900,
+                                            cursor: "pointer",
+                                          }}
+                                        >
+                                          ×
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
 

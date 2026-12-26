@@ -162,7 +162,8 @@ function CetakCeklistKainInner() {
   })();
 
   const storedLastNum = Number(printedSeqMap[activeSeqKey] || 0);
-  const autoSeqNum = Math.max(1, Math.max(dbBaseCount, storedLastNum) + 1 + seqOffset);
+  const storedGlobalLast = Number(printedSeqMap["__GLOBAL__"] || 0);
+  const autoSeqNum = Math.max(1, Math.max(dbBaseCount, maxPoPotId, storedLastNum, storedGlobalLast) + 1 + seqOffset);
   const parsedCustomNum = customSeqInput.trim() ? Math.max(1, Math.floor(Number(customSeqInput) || 0)) : 0;
   const currentSeqNum = parsedCustomNum > 0 ? parsedCustomNum : autoSeqNum;
   const paddedSeq = String(currentSeqNum).padStart(4, "0");
@@ -171,21 +172,36 @@ function CetakCeklistKainInner() {
   const nextPoPotCode = `PO-POT-${paddedSeq}`;
   const noPotongDisplay = nextTukangCode ? `${nextTukangCode} / ${nextPoPotCode}` : nextPoPotCode;
 
-  // Simpan nomor aktif ke localStorage agar Form Pemotongan Kain otomatis sinkron dengan nomor cetak
-  useEffect(() => {
-    try {
-      if (currentSeqNum > 0) {
-        localStorage.setItem("ceklist_kain_active_po_num", String(currentSeqNum));
-      }
-    } catch { }
-  }, [currentSeqNum]);
-
   function recordPrintedSeq(printedNum: number) {
     setPrintedSeqMap((prev) => {
-      const next = { ...prev, [activeSeqKey]: Math.max(Number(prev[activeSeqKey] || 0), printedNum) };
+      const next = {
+        ...prev,
+        [activeSeqKey]: Math.max(Number(prev[activeSeqKey] || 0), printedNum),
+        __GLOBAL__: Math.max(Number(prev["__GLOBAL__"] || 0), printedNum),
+      };
       try {
         localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
-        localStorage.setItem("ceklist_kain_active_po_num", String(printedNum));
+        // Simpan ke Antrean Nota Tercetak (untuk 1-klik isi di Form Pemotongan Kain)
+        const rawQ = localStorage.getItem("ceklist_kain_printed_queue_v1");
+        const prevQ = rawQ ? JSON.parse(rawQ) : [];
+        const entry = {
+          poNum: printedNum,
+          code: selectedTukangObj?.kode
+            ? `${activeSeqKey}-${String(printedNum).padStart(4, "0")}`
+            : `PO-POT-${String(printedNum).padStart(4, "0")}`,
+          tukangId: selectedTukangObj?.id ? Number(selectedTukangObj.id) : null,
+          tukangNama: selectedTukangNama || "",
+          modelNama: selectedModelNama || "",
+          kainNama: chosenKains[0]?.nama_kain || "",
+          printedAt: new Date().toISOString(),
+        };
+        const merged = [
+          ...(Array.isArray(prevQ) ? prevQ.filter((x: any) => Number(x?.poNum) !== printedNum) : []),
+          entry,
+        ]
+          .sort((a: any, b: any) => Number(a.poNum) - Number(b.poNum))
+          .slice(-40);
+        localStorage.setItem("ceklist_kain_printed_queue_v1", JSON.stringify(merged));
       } catch { }
       return next;
     });
@@ -197,9 +213,9 @@ function CetakCeklistKainInner() {
     setPrintedSeqMap((prev) => {
       const next = { ...prev };
       delete next[activeSeqKey];
+      delete next["__GLOBAL__"];
       try {
         localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
-        localStorage.removeItem("ceklist_kain_active_po_num");
       } catch { }
       return next;
     });
