@@ -49,6 +49,7 @@ export default function PemotonganKainPage() {
   const [pinnedSizes, setPinnedSizes] = useState<Record<number, boolean>>({});
   const [autoRebalanceColors, setAutoRebalanceColors] = useState<boolean>(true);
   const [pinnedColors, setPinnedColors] = useState<Record<string, boolean>>({});
+  const [ikatMode, setIkatMode] = useState<"per_roll" | "per_size">("per_roll");
   const [printedNotaQueue, setPrintedNotaQueue] = useState<
     { poNum: number; code: string; tukangId: number | null; tukangNama: string; modelNama: string; kainNama: string; printedAt: string }[]
   >([]);
@@ -110,6 +111,8 @@ export default function PemotonganKainPage() {
     target_warna: string;
     target_warna_breakdown?: { warna: string; jumlah: number }[];
     selectedRolls: any[];
+    roll_breakdown?: { roll_id?: string; meter: number; tikel: number | ""; pcs_per_tikel: number; total_pcs: number; sizes: Record<string, number> }[];
+    seri_per_tikel?: Record<string, number>;
     sizeBreakdown: any[];
     target_selesai: string;
     jenis_jahitan: string;
@@ -130,6 +133,8 @@ export default function PemotonganKainPage() {
     target_warna: "",
     target_warna_breakdown: [],
     selectedRolls: [],
+    roll_breakdown: [],
+    seri_per_tikel: { M: 2, L: 2, XL: 4, XXL: 4, XXXL: 2 },
     sizeBreakdown: [{ size: "M", jumlah: "" }],
     target_selesai: "",
     jenis_jahitan: "",
@@ -1019,6 +1024,8 @@ export default function PemotonganKainPage() {
                                 target_warna: item.target_warna || item.warna || "",
                                 target_warna_breakdown: item.target_warna_breakdown || [],
                                 selectedRolls: item.selectedRolls || [],
+                                roll_breakdown: item.roll_breakdown || [],
+                                seri_per_tikel: item.seri_per_tikel || { M: 2, L: 2, XL: 4, XXL: 4, XXXL: 2 },
                                 sizeBreakdown: item.sizeBreakdown || [{ size: "M", jumlah: "" }],
                                 target_selesai: item.target_selesai || "",
                                 jenis_jahitan: item.jenis_jahitan || "",
@@ -2414,6 +2421,334 @@ export default function PemotonganKainPage() {
                             </button>
                           </div>
                         </div>
+
+                        {/* TOGGLE MODE: IKAT PER ROLL (TIKEL) VS MANUAL PER SIZE */}
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, padding: "6px 8px", borderRadius: 9, background: "#F1F5F9", flexWrap: "wrap" }}>
+                          <div style={{ display: "inline-flex", background: "#E2E8F0", padding: 2, borderRadius: 7, gap: 2 }}>
+                            <button
+                              type="button"
+                              onClick={() => setIkatMode("per_roll")}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: 5,
+                                border: "none",
+                                fontSize: 11,
+                                fontWeight: 800,
+                                cursor: "pointer",
+                                background: ikatMode === "per_roll" ? "#1E40AF" : "transparent",
+                                color: ikatMode === "per_roll" ? "#FFFFFF" : "#475569",
+                              }}
+                            >
+                              📋 Ikat per Roll (Tikel)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIkatMode("per_size")}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: 5,
+                                border: "none",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                background: ikatMode === "per_size" ? "#1E40AF" : "transparent",
+                                color: ikatMode === "per_size" ? "#FFFFFF" : "#475569",
+                              }}
+                            >
+                              📏 Manual per Size
+                            </button>
+                          </div>
+                          <span style={{ fontSize: 10, color: "#475569", fontWeight: 600 }}>
+                            {ikatMode === "per_roll"
+                              ? "1 Roll = 1 Ikat (isi seri campur sesuai tikel)"
+                              : "Bagi total pcs per ukuran"}
+                          </span>
+                        </div>
+
+                        {/* MODE A: SPREADSHEET IKAT PER ROLL (TIKEL) — SINKRON OTOMATIS KE SIZE BREAKDOWN */}
+                        {ikatMode === "per_roll" && (() => {
+                          const activeSizeNames = (form.sizeBreakdown || [])
+                            .map((r: any) => String(r.size || "").trim().toUpperCase())
+                            .filter(Boolean);
+                          const displaySizes = activeSizeNames.length > 0 ? activeSizeNames : ["M", "L", "XL", "XXL", "XXXL"];
+                          const seriMap: Record<string, number> = form.seri_per_tikel || { M: 2, L: 2, XL: 4, XXL: 4, XXXL: 2 };
+                          const pcsPerTikel = displaySizes.reduce((s, sz) => s + (Number(seriMap[sz]) || 0), 0);
+
+                          const currentRows =
+                            Array.isArray(form.roll_breakdown) && form.roll_breakdown.length > 0
+                              ? form.roll_breakdown
+                              : (form.selectedRolls || []).map((sr: any) => ({
+                                  roll_id: sr.id ? String(sr.id) : undefined,
+                                  meter: Number(sr.meter || 0),
+                                  tikel: "" as number | "",
+                                  pcs_per_tikel: pcsPerTikel,
+                                  total_pcs: 0,
+                                  sizes: Object.fromEntries(displaySizes.map((sz) => [sz, 0])),
+                                }));
+
+                          const applyRollRows = (
+                            nextRows: { roll_id?: string; meter: number; tikel: number | ""; pcs_per_tikel: number; total_pcs: number; sizes: Record<string, number> }[],
+                            nextSeri: Record<string, number> = seriMap
+                          ) => {
+                            const totalsBySize: Record<string, number> = {};
+                            displaySizes.forEach((sz) => (totalsBySize[sz] = 0));
+                            nextRows.forEach((r) => {
+                              displaySizes.forEach((sz) => {
+                                totalsBySize[sz] += Number(r.sizes?.[sz] || 0);
+                              });
+                            });
+                            const sumAll = Object.values(totalsBySize).reduce((a, b) => a + b, 0);
+                            setForm((prev) => ({
+                              ...prev,
+                              seri_per_tikel: nextSeri,
+                              roll_breakdown: nextRows,
+                              sizeBreakdown:
+                                sumAll > 0
+                                  ? displaySizes.map((sz) => ({ size: sz, jumlah: totalsBySize[sz] }))
+                                  : prev.sizeBreakdown,
+                            }));
+                          };
+
+                          const syncRowsFromSelectedRolls = () => {
+                            const srcRolls = form.selectedRolls || [];
+                            if (srcRolls.length === 0) {
+                              toast.error("Pilih roll kain di Langkah 2 terlebih dahulu.");
+                              return;
+                            }
+                            const nextRows = srcRolls.map((sr: any, idx: number) => {
+                              const existing = currentRows[idx];
+                              const tikelVal = existing?.tikel ?? "";
+                              const tNum = Number(tikelVal || 0);
+                              const sizesObj: Record<string, number> = {};
+                              let rowSum = 0;
+                              displaySizes.forEach((sz) => {
+                                const q = tNum > 0 ? tNum * (Number(seriMap[sz]) || 0) : Number(existing?.sizes?.[sz] || 0);
+                                sizesObj[sz] = q;
+                                rowSum += q;
+                              });
+                              return {
+                                roll_id: sr.id ? String(sr.id) : undefined,
+                                meter: Number(sr.meter || 0),
+                                tikel: tikelVal,
+                                pcs_per_tikel: pcsPerTikel,
+                                total_pcs: rowSum,
+                                sizes: sizesObj,
+                              };
+                            });
+                            applyRollRows(nextRows);
+                          };
+
+                          const totalRollPcs = currentRows.reduce((s, r) => s + (Number(r.total_pcs) || 0), 0);
+
+                          return (
+                            <div style={{ background: "#F8FAFC", border: "1.5px solid #BFDBFE", borderRadius: 10, padding: "10px 10px", marginBottom: 12 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                                <div style={{ fontSize: 10.5, fontWeight: 800, color: "#1E3A8A" }}>
+                                  Seri Pola per 1 Tikel:{" "}
+                                  <span style={{ background: "#DBEAFE", color: "#1D4ED8", padding: "1px 6px", borderRadius: 5 }}>
+                                    {pcsPerTikel} pcs / tikel
+                                  </span>
+                                </div>
+                                <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const presetSizes = ["M", "L", "XL", "XXL", "XXXL"];
+                                      const presetSeri: Record<string, number> = { M: 2, L: 2, XL: 4, XXL: 4, XXXL: 2 };
+                                      const recalced = currentRows.map((r) => {
+                                        const tNum = Number(r.tikel || 0);
+                                        const sizesObj: Record<string, number> = {};
+                                        let rowSum = 0;
+                                        presetSizes.forEach((sz) => {
+                                          const q = tNum > 0 ? tNum * presetSeri[sz] : 0;
+                                          sizesObj[sz] = q;
+                                          rowSum += q;
+                                        });
+                                        return { ...r, pcs_per_tikel: 14, total_pcs: rowSum, sizes: sizesObj };
+                                      });
+                                      setForm((prev) => ({
+                                        ...prev,
+                                        seri_per_tikel: presetSeri,
+                                        roll_breakdown: recalced,
+                                        sizeBreakdown: presetSizes.map((sz) => ({
+                                          size: sz,
+                                          jumlah: recalced.reduce((acc, r) => acc + (r.sizes[sz] || 0), 0) || "",
+                                        })),
+                                      }));
+                                    }}
+                                    style={{ fontSize: 10, padding: "3px 7px", borderRadius: 5, border: "1px solid #93C5FD", background: "#EFF6FF", color: "#1D4ED8", fontWeight: 800, cursor: "pointer" }}
+                                  >
+                                    Preset 2-2-4-4-2 (14)
+                                  </button>
+                                  {(form.selectedRolls || []).length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={syncRowsFromSelectedRolls}
+                                      style={{ fontSize: 10, padding: "3px 7px", borderRadius: 5, border: "1px solid #86EFAC", background: "#ECFDF5", color: "#065F46", fontWeight: 800, cursor: "pointer" }}
+                                    >
+                                      ↻ Tarik {(form.selectedRolls || []).length} Roll Terpilih
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 10 }}>
+                                {displaySizes.map((sz) => (
+                                  <div key={sz} style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "white", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 6px" }}>
+                                    <span style={{ fontSize: 10.5, fontWeight: 800, color: "#0F172A" }}>{sz}:</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={seriMap[sz] ?? 0}
+                                      onChange={(e) => {
+                                        const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                        const nextSeri = { ...seriMap, [sz]: val };
+                                        const nextPcsPerTikel = displaySizes.reduce((s, k) => s + (Number(nextSeri[k]) || 0), 0);
+                                        const nextRows = currentRows.map((r) => {
+                                          const tNum = Number(r.tikel || 0);
+                                          if (tNum <= 0) return { ...r, pcs_per_tikel: nextPcsPerTikel };
+                                          const sizesObj: Record<string, number> = {};
+                                          let rowSum = 0;
+                                          displaySizes.forEach((k) => {
+                                            const q = tNum * (Number(nextSeri[k]) || 0);
+                                            sizesObj[k] = q;
+                                            rowSum += q;
+                                          });
+                                          return { ...r, pcs_per_tikel: nextPcsPerTikel, total_pcs: rowSum, sizes: sizesObj };
+                                        });
+                                        applyRollRows(nextRows, nextSeri);
+                                      }}
+                                      style={{ width: 32, border: "none", outline: "none", fontSize: 11, fontWeight: 800, textAlign: "center", color: "#1D4ED8" }}
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+
+                              {currentRows.length === 0 ? (
+                                <div style={{ padding: "12px", textAlign: "center", fontSize: 11, color: "#64748B", background: "white", borderRadius: 8, border: "1px dashed #CBD5E1" }}>
+                                  Pilih roll kain di <b>Langkah 2</b> terlebih dahulu, atau klik{" "}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      applyRollRows([
+                                        {
+                                          meter: 0,
+                                          tikel: "",
+                                          pcs_per_tikel: pcsPerTikel,
+                                          total_pcs: 0,
+                                          sizes: Object.fromEntries(displaySizes.map((sz) => [sz, 0])),
+                                        },
+                                      ])
+                                    }
+                                    style={{ border: "none", background: "transparent", color: "#2563EB", fontWeight: 800, cursor: "pointer", textDecoration: "underline" }}
+                                  >
+                                    + Tambah Baris Roll Manual
+                                  </button>
+                                </div>
+                              ) : (
+                                <div style={{ overflowX: "auto" }}>
+                                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10.5, background: "white", borderRadius: 6, overflow: "hidden" }}>
+                                    <thead>
+                                      <tr style={{ background: "#EFF6FF", color: "#1E3A8A" }}>
+                                        <th style={{ border: "1px solid #CBD5E1", padding: "4px 3px", textAlign: "center" }}>Ikat</th>
+                                        <th style={{ border: "1px solid #CBD5E1", padding: "4px 4px", textAlign: "center" }}>Roll(m)</th>
+                                        <th style={{ border: "1px solid #CBD5E1", padding: "4px 4px", textAlign: "center" }}>Tikel<br /><span style={{ fontSize: 9, fontWeight: 600 }}>×{pcsPerTikel}</span></th>
+                                        <th style={{ border: "1px solid #CBD5E1", padding: "4px 4px", textAlign: "center" }}>Pcs</th>
+                                        {displaySizes.map((sz) => (
+                                          <th key={sz} style={{ border: "1px solid #CBD5E1", padding: "4px 3px", textAlign: "center" }}>{sz}</th>
+                                        ))}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {currentRows.map((r, rIdx) => (
+                                        <tr key={rIdx}>
+                                          <td style={{ border: "1px solid #E2E8F0", padding: "3px", textAlign: "center", fontWeight: 800, color: "#475569" }}>{rIdx + 1}</td>
+                                          <td style={{ border: "1px solid #E2E8F0", padding: "2px 4px", textAlign: "center", fontWeight: 700 }}>
+                                            <input
+                                              type="number"
+                                              step="0.1"
+                                              value={r.meter || ""}
+                                              onChange={(e) => {
+                                                const next = currentRows.map((x, i) => (i === rIdx ? { ...x, meter: Number(e.target.value) || 0 } : x));
+                                                applyRollRows(next);
+                                              }}
+                                              style={{ width: 44, border: "none", outline: "none", textAlign: "center", fontWeight: 700, fontSize: 10.5 }}
+                                            />
+                                          </td>
+                                          <td style={{ border: "1px solid #E2E8F0", padding: "2px 3px", textAlign: "center", background: "#FEFCE8" }}>
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              placeholder="0"
+                                              value={r.tikel}
+                                              onChange={(e) => {
+                                                const raw = e.target.value;
+                                                const tVal: number | "" = raw === "" ? "" : Math.max(0, Math.floor(Number(raw) || 0));
+                                                const tNum = Number(tVal || 0);
+                                                const sizesObj: Record<string, number> = {};
+                                                let rowSum = 0;
+                                                displaySizes.forEach((sz) => {
+                                                  const q = tNum * (Number(seriMap[sz]) || 0);
+                                                  sizesObj[sz] = q;
+                                                  rowSum += q;
+                                                });
+                                                const next = currentRows.map((x, i) =>
+                                                  i === rIdx
+                                                    ? { ...x, tikel: tVal, pcs_per_tikel: pcsPerTikel, total_pcs: rowSum, sizes: sizesObj }
+                                                    : x
+                                                );
+                                                applyRollRows(next);
+                                              }}
+                                              style={{ width: 36, border: "1px solid #FDE047", borderRadius: 4, background: "white", textAlign: "center", fontWeight: 900, fontSize: 11, color: "#92400E" }}
+                                            />
+                                          </td>
+                                          <td style={{ border: "1px solid #E2E8F0", padding: "3px 4px", textAlign: "center", fontWeight: 900, color: "#059669" }}>
+                                            {r.total_pcs || 0}
+                                          </td>
+                                          {displaySizes.map((sz) => (
+                                            <td key={sz} style={{ border: "1px solid #E2E8F0", padding: "2px", textAlign: "center" }}>
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                value={r.sizes?.[sz] ?? 0}
+                                                onChange={(e) => {
+                                                  const q = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                                  const nextSizes = { ...(r.sizes || {}), [sz]: q };
+                                                  const rowSum = displaySizes.reduce((s, k) => s + Number(nextSizes[k] || 0), 0);
+                                                  const next = currentRows.map((x, i) =>
+                                                    i === rIdx ? { ...x, sizes: nextSizes, total_pcs: rowSum } : x
+                                                  );
+                                                  applyRollRows(next);
+                                                }}
+                                                style={{ width: 32, border: "none", outline: "none", textAlign: "center", fontWeight: 700, fontSize: 10.5 }}
+                                              />
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                      <tr style={{ background: "#ECFDF5", fontWeight: 900, color: "#065F46" }}>
+                                        <td colSpan={2} style={{ border: "1px solid #CBD5E1", padding: "4px", textAlign: "center" }}>
+                                          {currentRows.length} Ikat
+                                        </td>
+                                        <td style={{ border: "1px solid #CBD5E1", padding: "4px", textAlign: "center" }}>
+                                          {currentRows.reduce((s, r) => s + Number(r.tikel || 0), 0)} tkl
+                                        </td>
+                                        <td style={{ border: "1px solid #CBD5E1", padding: "4px", textAlign: "center" }}>
+                                          {totalRollPcs}
+                                        </td>
+                                        {displaySizes.map((sz) => (
+                                          <td key={sz} style={{ border: "1px solid #CBD5E1", padding: "4px", textAlign: "center" }}>
+                                            {currentRows.reduce((s, r) => s + Number(r.sizes?.[sz] || 0), 0)}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* PANEL REKOMENDASI CERDAS PEMBAGIAN UKURAN DARI ROLL & KONSUMSI */}
                         {modalPotensiPcsTeoritis > 0 && (

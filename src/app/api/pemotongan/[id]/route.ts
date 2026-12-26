@@ -139,6 +139,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     }),
     status: finalStatus,
     selectedRolls: body.selectedRolls || [],
+    roll_breakdown: body.roll_breakdown !== undefined ? body.roll_breakdown : (existingData.roll_breakdown || []),
+    seri_per_tikel: body.seri_per_tikel !== undefined ? body.seri_per_tikel : (existingData.seri_per_tikel || null),
     isi_per_bundle: body.isi_per_bundle !== undefined ? Number(body.isi_per_bundle) : (existingData.isi_per_bundle || 20)
   };
 

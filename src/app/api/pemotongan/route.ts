@@ -87,6 +87,8 @@ export async function POST(req: Request) {
     sizeBreakdown, // e.g. [{ size: 'M', jumlah: 100, sisa: 100 }]
     status: finalStatus,
     selectedRolls: body.selectedRolls || [],
+    roll_breakdown: Array.isArray(body.roll_breakdown) ? body.roll_breakdown : [],
+    seri_per_tikel: body.seri_per_tikel && typeof body.seri_per_tikel === "object" ? body.seri_per_tikel : null,
     jenis_jahitan: body.jenis_jahitan || "",
     tipe_benang: body.tipe_benang || "",
     tipe_resleting: body.tipe_resleting || "",

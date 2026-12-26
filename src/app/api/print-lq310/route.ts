@@ -188,43 +188,108 @@ function buildEscpPoPotongan(payload: {
     lines.push(hrSingle);
   }
 
-  // SECTION [B] RINCIAN TARGET POTONGAN (SIZE HURUF KAPITAL & TEBAL AGAR TIDAK SALAH BACA)
-  const totalBadge = `TOTAL: ${pemotongan.total_pcs || 0} PCS`;
-  lines.push(`${BOLD_ON}${padR("[B] TARGET POTONGAN (SIZE)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
-  // Lebar 80: NO(2) + 3 + UKURAN(9) + 3 + TARGET(10) + 3 + RINCIAN IKAT(40) + 3 + QC(7) = 80
-  lines.push(
-    `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("TARGET", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("QC", 7)}${BOLD_OFF}`
-  );
-  lines.push(hrSingle);
+  // SECTION [B] RINCIAN TARGET POTONGAN — IKAT PER ROLL (TIKEL) ATAU PER SIZE
+  const rollRows: any[] = Array.isArray(pemotongan.roll_breakdown) ? pemotongan.roll_breakdown : [];
+  if (rollRows.length > 0) {
+    const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+    const sizeSet = new Set<string>();
+    rollRows.forEach((r) => {
+      Object.entries(r.sizes || {}).forEach(([sz, v]) => {
+        if (Number(v) > 0) sizeSet.add(sz);
+      });
+    });
+    Object.entries(pemotongan.seri_per_tikel || {}).forEach(([sz, v]) => {
+      if (Number(v) > 0) sizeSet.add(sz);
+    });
+    const activeSizes = Array.from(sizeSet).sort((a, b) => {
+      const ia = STD_ORDER.indexOf(a.toUpperCase());
+      const ib = STD_ORDER.indexOf(b.toUpperCase());
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+    const totalRoll = rollRows.length;
+    const totalMeter = Math.round(rollRows.reduce((s, r) => s + (Number(r.meter) || 0), 0) * 100) / 100;
+    const totalPcsRoll = rollRows.reduce((s, r) => s + (Number(r.total_pcs) || 0), 0) || Number(pemotongan.total_pcs) || 0;
+    const sizeTotals: Record<string, number> = {};
+    activeSizes.forEach((sz) => {
+      sizeTotals[sz] = rollRows.reduce((s, r) => s + (Number(r.sizes?.[sz]) || 0), 0);
+    });
 
-  const sizes = Array.isArray(pemotongan.sizeBreakdown) ? pemotongan.sizeBreakdown : [];
-  const perBundle = Number(pemotongan.isi_per_bundle) || 20;
-  sizes.forEach((s: any, idx: number) => {
-    const qty = Number(s.jumlah) || 0;
-    const customIkat = Number(s.jumlah_ikat || 0);
-    const fullBundles = Math.floor(qty / perBundle);
-    const remainder = qty % perBundle;
-    let bundleText = "-";
-    if (qty > 0) {
-      if (customIkat > 0) {
-        bundleText =
-          qty % customIkat === 0
-            ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
-            : `${customIkat} Ikat (Total ${qty} pcs)`;
-      } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
-      else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
-      else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
-    }
-    const sizeUpper = cleanAscii(s.size).toUpperCase();
+    const totalBadge = `TOTAL: ${totalRoll} IKAT / ${totalPcsRoll} PCS`;
+    lines.push(`${BOLD_ON}${padR("[B] IKAT PER ROLL / TIKEL (1 ROLL = 1 IKAT)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+
+    // Lebar 80: NO(2)|ROLL(6)|TIKEL(7)|PCS(5) = 23 char; sisa 57 char dibagi activeSizes
+    const szW = activeSizes.length > 0 ? Math.min(10, Math.max(4, Math.floor(57 / activeSizes.length) - 1)) : 6;
+    const fmtSzHead = (sz: string) => {
+      const up = cleanAscii(sz).toUpperCase();
+      return szW <= 4 && up === "XXXL" ? "3XL" : up;
+    };
+    const headerSizes = activeSizes.map((sz) => `|${padL(fmtSzHead(sz), szW)}`).join("");
     lines.push(
-      `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+      `${BOLD_ON}${padL("NO", 2)}|${padL("ROLL", 6)}|${centerText("TIKEL", 7)}|${padL("PCS", 5)}${headerSizes}${BOLD_OFF}`
     );
-  });
-  lines.push(hrSingle);
-  lines.push(
-    `${BOLD_ON}${padR(`TOTAL POTONGAN : ${pemotongan.total_pcs || 0} PCS`, 34)}  (Siap transfer ke Jahit / CMT)${BOLD_OFF}`
-  );
-  lines.push(hrSingle);
+    lines.push(hrSingle);
+
+    rollRows.forEach((r, idx) => {
+      const meterStr = Number(r.meter) > 0 ? `${r.meter}m` : "-";
+      const tikelStr = r.tikel ? (r.pcs_per_tikel ? `${r.tikel}x${r.pcs_per_tikel}` : `${r.tikel}`) : "-";
+      const pcsStr = String(r.total_pcs || 0);
+      const szCells = activeSizes
+        .map((sz) => {
+          const val = Number(r.sizes?.[sz]) || 0;
+          return `|${padL(val > 0 ? String(val) : "-", szW)}`;
+        })
+        .join("");
+      lines.push(
+        `${padL(String(idx + 1), 2)}|${padL(meterStr, 6)}|${centerText(tikelStr, 7)}|${BOLD_ON}${padL(pcsStr, 5)}${BOLD_OFF}${szCells}`
+      );
+    });
+    lines.push(hrSingle);
+    const totalSzCells = activeSizes.map((sz) => `|${padL(String(sizeTotals[sz] || 0), szW)}`).join("");
+    lines.push(
+      `${BOLD_ON}${padR("TT", 2)}|${padL(`${totalMeter}m`, 6)}|${centerText(`${totalRoll} IKT`, 7)}|${padL(String(totalPcsRoll), 5)}${totalSzCells}${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+  } else {
+    const totalBadge = `TOTAL: ${pemotongan.total_pcs || 0} PCS`;
+    lines.push(`${BOLD_ON}${padR("[B] TARGET POTONGAN (SIZE)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+    // Lebar 80: NO(2) + 3 + UKURAN(9) + 3 + TARGET(10) + 3 + RINCIAN IKAT(40) + 3 + QC(7) = 80
+    lines.push(
+      `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("TARGET", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("QC", 7)}${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+
+    const sizes = Array.isArray(pemotongan.sizeBreakdown) ? pemotongan.sizeBreakdown : [];
+    const perBundle = Number(pemotongan.isi_per_bundle) || 20;
+    sizes.forEach((s: any, idx: number) => {
+      const qty = Number(s.jumlah) || 0;
+      const customIkat = Number(s.jumlah_ikat || 0);
+      const fullBundles = Math.floor(qty / perBundle);
+      const remainder = qty % perBundle;
+      let bundleText = "-";
+      if (qty > 0) {
+        if (customIkat > 0) {
+          bundleText =
+            qty % customIkat === 0
+              ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+              : `${customIkat} Ikat (Total ${qty} pcs)`;
+        } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+        else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
+        else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
+      }
+      const sizeUpper = cleanAscii(s.size).toUpperCase();
+      lines.push(
+        `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+      );
+    });
+    lines.push(hrSingle);
+    lines.push(
+      `${BOLD_ON}${padR(`TOTAL POTONGAN : ${pemotongan.total_pcs || 0} PCS`, 34)}  (Siap transfer ke Jahit / CMT)${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+  }
 
   // SECTION [C] BAHAN PENDUKUNG & AKSESORIS (RINGKAS & JELAS)
   lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS${BOLD_OFF}`);
