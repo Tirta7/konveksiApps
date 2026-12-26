@@ -22,8 +22,14 @@ function CetakCeklistKainInner() {
   const [selectedKainIds, setSelectedKainIds] = useState<number[]>([]);
   const [tukangList, setTukangList] = useState<any[]>([]);
   const [kategoriList, setKategoriList] = useState<any[]>([]);
+  const [cmtVendors, setCmtVendors] = useState<any[]>([]);
+  const [poProduksi, setPoProduksi] = useState<any[]>([]);
+  const [cmtProgres, setCmtProgres] = useState<any[]>([]);
+  const [allTransfers, setAllTransfers] = useState<any[]>([]);
   const [selectedTukangNama, setSelectedTukangNama] = useState("");
   const [selectedModelNama, setSelectedModelNama] = useState("");
+  const [selectedCmtId, setSelectedCmtId] = useState<number | null>(null);
+  const [showCmtPicker, setShowCmtPicker] = useState(false);
   const [seqOffset, setSeqOffset] = useState<number>(0);
   const [customSeqInput, setCustomSeqInput] = useState<string>("");
   const [serverLastPrintedNum, setServerLastPrintedNum] = useState<number>(0);
@@ -56,7 +62,7 @@ function CetakCeklistKainInner() {
   useEffect(() => {
     async function loadAll() {
       try {
-        const [kRes, pRes, potRes, tRes, katRes, sRes, qRes] = await Promise.all([
+        const [kRes, pRes, potRes, tRes, katRes, sRes, qRes, vRes, poRes, progRes, tfRes] = await Promise.all([
           fetch("/api/kain", { cache: "no-store" }),
           fetch("/api/pembelian", { cache: "no-store" }).catch(() => null),
           fetch("/api/pemotongan", { cache: "no-store" }).catch(() => null),
@@ -64,6 +70,10 @@ function CetakCeklistKainInner() {
           fetch("/api/kategori", { cache: "no-store" }).catch(() => null),
           fetch("/api/pengaturan", { cache: "no-store" }).catch(() => null),
           fetch("/api/nota-potong-queue", { cache: "no-store" }).catch(() => null),
+          fetch("/api/vendors", { cache: "no-store" }).catch(() => null),
+          fetch("/api/po-produksi", { cache: "no-store" }).catch(() => null),
+          fetch("/api/cmt-progres", { cache: "no-store" }).catch(() => null),
+          fetch("/api/produksi-transfer", { cache: "no-store" }).catch(() => null),
         ]);
         const kData = kRes.ok ? await kRes.json() : [];
         const available = (Array.isArray(kData) ? kData : []).filter(
@@ -101,6 +111,23 @@ function CetakCeklistKainInner() {
         if (sRes && sRes.ok) {
           const sd = await sRes.json();
           setPengaturan((prev: any) => ({ ...prev, ...sd }));
+        }
+        if (vRes && vRes.ok) {
+          const vd = await vRes.json();
+          const list = Array.isArray(vd) ? vd : [];
+          setCmtVendors(list.filter((v: any) => v.tipe === "cmt" && v.aktif !== false));
+        }
+        if (poRes && poRes.ok) {
+          const pod = await poRes.json();
+          setPoProduksi(Array.isArray(pod) ? pod : []);
+        }
+        if (progRes && progRes.ok) {
+          const prd = await progRes.json();
+          setCmtProgres(Array.isArray(prd) ? prd : []);
+        }
+        if (tfRes && tfRes.ok) {
+          const tfd = await tfRes.json();
+          setAllTransfers(Array.isArray(tfd) ? tfd : []);
         }
       } finally {
         setLoading(false);
@@ -149,6 +176,139 @@ function CetakCeklistKainInner() {
   const chosenKains = kainList.filter((k) => selectedKainIds.includes(Number(k.id)));
   const activeSizes = SIZE_PRESETS[sizePresetKey].sizes;
 
+  // Hitung beban & skor kelayakan CMT persis seperti halaman Buat PO / SPK
+  const cmtWorkloads = (() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const isOverdueDate = (t?: string) => {
+      if (!t) return false;
+      const td = new Date(t);
+      td.setHours(0, 0, 0, 0);
+      const grace = new Date(td);
+      grace.setDate(grace.getDate() + 1);
+      return today > grace;
+    };
+    const calcOverdueDays = (t?: string) => {
+      if (!t) return 0;
+      const td = new Date(t);
+      td.setHours(0, 0, 0, 0);
+      const grace = new Date(td);
+      grace.setDate(grace.getDate() + 1);
+      if (today <= grace) return 0;
+      return Math.floor((today.getTime() - grace.getTime()) / (1000 * 60 * 60 * 24));
+    };
+    const calcRemainingDays = (t?: string) => {
+      if (!t) return null;
+      const td = new Date(t);
+      td.setHours(0, 0, 0, 0);
+      return Math.ceil((td.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    };
+
+    return cmtVendors
+      .map((vendor: any) => {
+        const vendorId = Number(vendor.id);
+        const activePOs = poProduksi.filter(
+          (p: any) =>
+            Number(p.vendorId) === vendorId &&
+            !p.cmt_selesai &&
+            p.status !== "Selesai" &&
+            p.status !== "Pipeline Selesai" &&
+            p.status !== "Closed"
+        );
+        const activeTransfers = allTransfers.filter(
+          (t: any) =>
+            Number(t.vendor_id) === vendorId &&
+            (t.status === "Proses" || t.status === "Dikerjakan" || t.status === "Kirim")
+        );
+
+        const items: { sisaPcs: number; isOverdue: boolean; overdueDays: number; sisaHari: number | null }[] = [];
+        for (const po of activePOs) {
+          const records = cmtProgres.filter(
+            (p: any) =>
+              Number(p.po_id) === Number(po.id) &&
+              !p.transfer_id &&
+              (!po.vendorId || Number(p.vendor_id) === Number(po.vendorId)) &&
+              p.status !== "Ditolak"
+          );
+          const acc = records
+            .filter((p: any) => p.status === "Diverifikasi" || p.status === "Diterima")
+            .reduce(
+              (s: number, r: any) => s + (r.items || []).reduce((ss: number, i: any) => ss + Number(i.jumlah || 0), 0),
+              0
+            );
+          const sisa = Math.max(0, Number(po.jumlahTerbit || 0) - acc);
+          if (sisa <= 0) continue;
+          const targetDate = po.target_selesai || null;
+          items.push({
+            sisaPcs: sisa,
+            isOverdue: po.cmt_is_overdue ?? isOverdueDate(targetDate),
+            overdueDays: po.cmt_late_days ?? calcOverdueDays(targetDate),
+            sisaHari: calcRemainingDays(targetDate),
+          });
+        }
+
+        for (const t of activeTransfers) {
+          if (activePOs.find((p: any) => Number(p.id) === Number(t.po_id)) && t.dari === "cmt") continue;
+          const po = poProduksi.find((p: any) => Number(p.id) === Number(t.po_id));
+          const diterima = Number(t.progress?.approved ?? t.jumlah_diterima ?? 0);
+          const sisa = Math.max(0, Number(t.jumlah_kirim || 0) - diterima);
+          if (sisa <= 0) continue;
+          const targetDate = t.target_selesai || po?.target_selesai || null;
+          items.push({
+            sisaPcs: sisa,
+            isOverdue: isOverdueDate(targetDate),
+            overdueDays: calcOverdueDays(targetDate),
+            sisaHari: calcRemainingDays(targetDate),
+          });
+        }
+
+        const totalPcsUnfinished = items.reduce((s, i) => s + i.sisaPcs, 0);
+        const overdueItems = items.filter((i) => i.isOverdue);
+        const overdueCount = overdueItems.length;
+        const maxOverdueDays = items.reduce((mx, i) => Math.max(mx, i.overdueDays), 0);
+        const nearDeadline = items.filter((i) => !i.isOverdue && i.sisaHari !== null && i.sisaHari <= 3).length;
+
+        let score = 100;
+        score -= overdueCount * 15;
+        score -= Math.min(40, maxOverdueDays);
+        score -= Math.min(25, Math.floor(totalPcsUnfinished / 80));
+        score -= nearDeadline * 5;
+        score = Math.max(0, Math.min(100, score));
+
+        let capacityLevel: "safe" | "medium" | "overloaded" = "safe";
+        let capacityLabel = "Siap Terima Order";
+        let recommendation = "Direkomendasikan";
+        if (score < 50) {
+          capacityLevel = "overloaded";
+          capacityLabel = "Beban Berat / Bermasalah";
+          recommendation = "Tidak Disarankan";
+        } else if (score < 80 || totalPcsUnfinished > 0) {
+          capacityLevel = "medium";
+          capacityLabel = "Beban Sedang";
+          recommendation = "Bisa, dengan Catatan";
+        }
+
+        return {
+          vendorId,
+          vendorNama: String(vendor.nama || ""),
+          kodeVendor: String(vendor.kodeVendor || `CMT-${String(vendorId).padStart(3, "0")}`),
+          kontak: String(vendor.kontak || vendor.no_hp || ""),
+          totalActivePO: items.length,
+          totalPcsUnfinished,
+          overdueCount,
+          maxOverdueDays,
+          score,
+          capacityLevel,
+          capacityLabel,
+          recommendation,
+        };
+      })
+      .sort((a, b) => b.score - a.score || a.totalPcsUnfinished - b.totalPcsUnfinished || a.vendorNama.localeCompare(b.vendorNama));
+  })();
+
+  const selectedCmtObj = cmtWorkloads.find((w) => w.vendorId === selectedCmtId) || null;
+  const selectedCmtNama = selectedCmtObj?.vendorNama || "";
+
   // Hitung nomor urut otomatis & tersimpan (persisten meski refresh):
   // Jika Tukang Potong dipilih (misal SJ), maka nomor PO-POT disamakan dengan nomor urut tukang potong (SJ-0005 / PO-POT-0005)
   const selectedTukangObj = tukangList.find((t: any) => `${t.nama} [${t.kode}]` === selectedTukangNama) || null;
@@ -189,6 +349,8 @@ function CetakCeklistKainInner() {
         : `PO-POT-${String(printedNum).padStart(4, "0")}`,
       tukangId: selectedTukangObj?.id ? Number(selectedTukangObj.id) : null,
       tukangNama: selectedTukangNama || "",
+      cmtId: selectedCmtObj?.vendorId ?? null,
+      cmtNama: selectedCmtNama || "",
       modelNama: selectedModelNama || "",
       kainNama: chosenKains[0]?.nama_kain || "",
       printedAt: new Date().toISOString(),
@@ -355,6 +517,7 @@ function CetakCeklistKainInner() {
         pengaturan,
         sizes: activeSizes,
         tukangNama: selectedTukangNama,
+        cmtNama: selectedCmtNama,
         modelNama: selectedModelNama,
         tanggalBeli: tanggalBeliKain,
         noPotong: noPotongDisplay,
@@ -583,9 +746,9 @@ function CetakCeklistKainInner() {
             )}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
             <div>
-              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Tukang Potong (Opsional / Tulis Tangan)</label>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Tukang Potong (Opsional)</label>
               <select
                 value={selectedTukangNama}
                 onChange={(e) => {
@@ -594,14 +757,68 @@ function CetakCeklistKainInner() {
                 }}
                 style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
               >
-                <option value="">-- Kosong (Isi Tulis Tangan) --</option>
+                <option value="">-- Kosong (Tulis Tangan) --</option>
                 {tukangList.map((t: any) => <option key={t.id} value={`${t.nama} [${t.kode}]`}>{t.nama} [{t.kode}]</option>)}
               </select>
             </div>
             <div>
-              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Model Pola (Opsional / Tulis Tangan)</label>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Mitra CMT Tujuan (Cek Beban)</label>
+              <button
+                type="button"
+                onClick={() => setShowCmtPicker((prev) => !prev)}
+                style={{
+                  width: "100%",
+                  padding: "5px 8px",
+                  borderRadius: 6,
+                  border: selectedCmtObj ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
+                  fontSize: 11.5,
+                  background: selectedCmtObj ? "#EFF6FF" : "#FFF",
+                  color: "#0F172A",
+                  fontWeight: selectedCmtObj ? 800 : 500,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 6,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {selectedCmtObj ? `${selectedCmtObj.vendorNama}` : "-- Pilih CMT & Lihat Beban --"}
+                </span>
+                {selectedCmtObj ? (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 900,
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      flexShrink: 0,
+                      background:
+                        selectedCmtObj.capacityLevel === "safe"
+                          ? "#DCFCE7"
+                          : selectedCmtObj.capacityLevel === "medium"
+                            ? "#FEF3C7"
+                            : "#FEE2E2",
+                      color:
+                        selectedCmtObj.capacityLevel === "safe"
+                          ? "#15803D"
+                          : selectedCmtObj.capacityLevel === "medium"
+                            ? "#B45309"
+                            : "#B91C1C",
+                    }}
+                  >
+                    {selectedCmtObj.score}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 10, color: "#64748B", flexShrink: 0 }}>{showCmtPicker ? "▲" : "▼"}</span>
+                )}
+              </button>
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 3 }}>Model Pola (Opsional)</label>
               <select value={selectedModelNama} onChange={(e) => setSelectedModelNama(e.target.value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}>
-                <option value="">-- Kosong (Isi Tulis Tangan) --</option>
+                <option value="">-- Kosong (Tulis Tangan) --</option>
                 {kategoriList.map((k: any) => <option key={k.id} value={k.nama}>{k.nama}</option>)}
               </select>
             </div>
@@ -612,6 +829,140 @@ function CetakCeklistKainInner() {
               </select>
             </div>
           </div>
+
+          {showCmtPicker && (
+            <div style={{ background: "#FFFFFF", border: "1px solid #BFDBFE", borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                <div>
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "#0F172A" }}>
+                    👥 Pilih Mitra CMT Penjahit Tujuan ({cmtWorkloads.length} Mitra)
+                  </div>
+                  <div style={{ fontSize: 10, color: "#64748B" }}>
+                    Diurutkan dari beban teraman &amp; skor kelayakan tertinggi (sama dengan menu Buat PO / SPK)
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {selectedCmtId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCmtId(null);
+                        setShowCmtPicker(false);
+                      }}
+                      style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#F8FAFC", color: "#475569", cursor: "pointer" }}
+                    >
+                      Kosongkan (Tulis Tangan)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowCmtPicker(false)}
+                    style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", color: "#334155", cursor: "pointer" }}
+                  >
+                    Tutup ✕
+                  </button>
+                </div>
+              </div>
+
+              {cmtWorkloads.length === 0 ? (
+                <div style={{ fontSize: 11, color: "#64748B", padding: "8px 4px" }}>Belum ada mitra CMT aktif.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto", paddingRight: 2 }}>
+                  {cmtWorkloads.map((w, idx) => {
+                    const isSelected = selectedCmtId === w.vendorId;
+                    const scoreColor =
+                      w.capacityLevel === "safe" ? "#16A34A" : w.capacityLevel === "medium" ? "#D97706" : "#DC2626";
+                    const pillBg =
+                      w.capacityLevel === "safe" ? "#DCFCE7" : w.capacityLevel === "medium" ? "#FEF3C7" : "#FEE2E2";
+                    const pillText =
+                      w.capacityLevel === "safe" ? "#15803D" : w.capacityLevel === "medium" ? "#B45309" : "#B91C1C";
+                    return (
+                      <div
+                        key={w.vendorId}
+                        onClick={() => {
+                          setSelectedCmtId(isSelected ? null : w.vendorId);
+                          setShowCmtPicker(false);
+                        }}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          border: isSelected ? "2px solid #2563EB" : "1px solid #E2E8F0",
+                          background: isSelected ? "#EFF6FF" : "#FFFFFF",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
+                          <div
+                            style={{
+                              width: 16,
+                              height: 16,
+                              borderRadius: "50%",
+                              border: isSelected ? "5px solid #2563EB" : "1.5px solid #CBD5E1",
+                              marginTop: 2,
+                              flexShrink: 0,
+                              background: "#FFF",
+                            }}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span style={{ fontSize: 12, fontWeight: 900, color: "#0F172A" }}>{w.vendorNama}</span>
+                              <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 5px", borderRadius: 4, background: "#DBEAFE", color: "#1D4ED8" }}>CMT</span>
+                              <span style={{ fontSize: 10, color: "#64748B" }}>
+                                Kode: {w.kodeVendor}{w.kontak ? ` · ${w.kontak}` : ""}
+                              </span>
+                              {idx === 0 && w.capacityLevel === "safe" && (
+                                <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 6px", borderRadius: 999, background: "#EFF6FF", color: "#2563EB", border: "1px solid #BFDBFE" }}>
+                                  ⭐ Paling Layak
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap", fontSize: 10.5 }}>
+                              <span style={{ fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: pillBg, color: pillText }}>
+                                ● {w.capacityLabel}
+                              </span>
+                              <span style={{ fontWeight: 700, color: "#334155" }}>{w.totalActivePO} PO aktif</span>
+                              <span style={{ fontWeight: 700, color: "#334155" }}>{w.totalPcsUnfinished.toLocaleString("id-ID")} pcs tertahan</span>
+                              {w.overdueCount > 0 && (
+                                <span style={{ fontWeight: 800, color: "#DC2626" }}>
+                                  ⚠ {w.overdueCount} telat (+{w.maxOverdueDays}h)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, minWidth: 74 }}>
+                          <div
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: "50%",
+                              border: `2.5px solid ${scoreColor}`,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: 12,
+                              fontWeight: 900,
+                              color: scoreColor,
+                            }}
+                          >
+                            {w.score}
+                          </div>
+                          <span style={{ fontSize: 9.5, fontWeight: 700, color: scoreColor, marginTop: 2, textAlign: "center" }}>
+                            {w.recommendation}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, borderTop: "1px dashed #86EFAC", paddingTop: 6 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -730,10 +1081,11 @@ function CetakCeklistKainInner() {
               </div>
 
               <div style={{ fontSize: 10, marginBottom: 8, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-                <span>Tgl Potong: <strong>___/___/_____</strong></span>
-                <span>Tukang Potong: <strong>{selectedTukangNama || "______________"}</strong></span>
-                <span>Model Pola: <strong>{selectedModelNama || "______________"}</strong></span>
-                <span>Warna: <strong>____________</strong></span>
+                <span>Tgl Potong: <strong>___/___/___</strong></span>
+                <span>Tukang Potong: <strong>{selectedTukangNama || "___________"}</strong></span>
+                <span>CMT: <strong>{selectedCmtNama || "___________"}</strong></span>
+                <span>Model Pola: <strong>{selectedModelNama || "___________"}</strong></span>
+                <span>Warna: <strong>_________</strong></span>
               </div>
 
               {/* TABEL SPREADSHEET: NO | CEK | ROLL | TIKEL | PCS | SIZE (XS .. 5L) */}

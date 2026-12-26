@@ -558,6 +558,7 @@ function buildEscpCeklistKain(payload: {
   pengaturan: any;
   sizes?: string[];
   tukangNama?: string;
+  cmtNama?: string;
   modelNama?: string;
   tanggalBeli?: string;
   noPotong?: string;
@@ -571,6 +572,7 @@ function buildEscpCeklistKain(payload: {
     pengaturan,
     sizes = ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"],
     tukangNama = "",
+    cmtNama = "",
     modelNama = "",
     tanggalBeli = "",
     noPotong = "",
@@ -624,8 +626,9 @@ function buildEscpCeklistKain(payload: {
   lines.push(`${BOLD_ON}${padR(leftHeader, W - titleRight.length)}${titleRight}${BOLD_OFF}`);
 
   const tglStr = cleanAscii(tanggalBeli) || "-";
-  const tpStr = cleanAscii(tukangNama) || "______________";
-  const mdlStr = cleanAscii(modelNama) || "______________";
+  const tpStr = cleanAscii(tukangNama) || "___________";
+  const cmtStr = cleanAscii(cmtNama) || "___________";
+  const mdlStr = cleanAscii(modelNama) || "___________";
   const notaBlank = "Nota Kain: ______________________";
   const rightBudget = W - notaBlank.length - 1; // 62 char
   const tailInfo = ` | ${totalStokM.toFixed(1)}m (${allRolls.length} Roll) | Beli: ${tglStr}`;
@@ -633,7 +636,7 @@ function buildEscpCeklistKain(payload: {
   const shortKainName = kainInfoName.length > maxNameLen ? kainInfoName.slice(0, maxNameLen) : kainInfoName;
   const stokAndDate = `Info: ${shortKainName}${tailInfo}`;
   lines.push(`${BOLD_ON}${notaBlank}${BOLD_OFF} ${padL(stokAndDate, rightBudget)}`);
-  lines.push(padR(`Tgl Potong: __/__/__ | Tukang: ${tpStr} | Model: ${mdlStr} | Warna: ___________`, W));
+  lines.push(padR(`Tgl:__/__/__ | Tukang:${tpStr} | CMT:${cmtStr} | Model:${mdlStr} | Warna:_________`, W));
   lines.push(hrDouble);
 
   // Hitung lebar kolom SIZE dinamis agar pas 96 kolom (tanpa kolom NO)
@@ -840,7 +843,7 @@ export async function POST(req: NextRequest) {
         : body?.docType === "ceklist_kain"
           ? "ceklist_kain"
           : "po_potongan";
-    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, modelNama, tanggalBeli, noPotong } = body || {};
+    const { pemotongan, tukang, pengaturan, po, vendor, supirNama, kainList, sizes, tukangNama, cmtNama, modelNama, tanggalBeli, noPotong } = body || {};
     const paperSize: "half" | "full" = body?.options?.paperSize === "full" ? "full" : "half";
     const ply: "ncr" | "1" | "2" | "3" = ["ncr", "1", "2", "3"].includes(body?.options?.ply)
       ? body.options.ply
@@ -867,7 +870,7 @@ export async function POST(req: NextRequest) {
         docType === "po_jahit"
           ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, plainPreview: true })
           : docType === "ceklist_kain"
-            ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, noPotong, paperSize, plainPreview: true })
+            ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, cmtNama, modelNama, tanggalBeli, noPotong, paperSize, plainPreview: true })
             : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, plainPreview: true });
       return NextResponse.json({ ok: true, previewText });
     }
@@ -883,7 +886,7 @@ export async function POST(req: NextRequest) {
       docType === "po_jahit"
         ? buildEscpSpkJahit({ po, vendor, pemotongan, pengaturan, supirNama, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false })
         : docType === "ceklist_kain"
-          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, noPotong, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
+          ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, cmtNama, modelNama, tanggalBeli, noPotong, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
           : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
 
     // Mode Local Bridge (Docker / Cloud -> browser -> 127.0.0.1:9191 -> USB LQ-310)
