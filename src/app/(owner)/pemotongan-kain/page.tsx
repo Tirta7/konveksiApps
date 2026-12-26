@@ -53,26 +53,42 @@ export default function PemotonganKainPage() {
     { poNum: number; code: string; tukangId: number | null; tukangNama: string; modelNama: string; kainNama: string; printedAt: string }[]
   >([]);
 
-  const loadPrintedQueue = (existingData: any[] = data) => {
+  const loadPrintedQueue = async (existingData: any[] = data) => {
+    const usedIds = new Set((existingData || []).map((p: any) => Number(p.id)));
+    let serverList: any[] = [];
+    try {
+      const res = await fetch(`/api/nota-potong-queue?_t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const qd = await res.json();
+        if (Array.isArray(qd?.queue)) serverList = qd.queue;
+      }
+    } catch {}
+
+    let localList: any[] = [];
     try {
       const raw = localStorage.getItem("ceklist_kain_printed_queue_v1");
       const arr = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(arr)) {
-        setPrintedNotaQueue([]);
-        return;
-      }
-      const usedIds = new Set((existingData || []).map((p: any) => Number(p.id)));
-      const pending = arr.filter((x: any) => Number(x?.poNum) > 0 && !usedIds.has(Number(x.poNum)));
-      if (pending.length !== arr.length) {
-        localStorage.setItem("ceklist_kain_printed_queue_v1", JSON.stringify(pending));
-      }
-      setPrintedNotaQueue(pending);
-    } catch {
-      setPrintedNotaQueue([]);
+      if (Array.isArray(arr)) localList = arr;
+    } catch {}
+
+    const mapByNum = new Map<number, any>();
+    for (const item of [...localList, ...serverList]) {
+      const num = Number(item?.poNum || 0);
+      if (num > 0 && !usedIds.has(num)) mapByNum.set(num, item);
     }
+    const merged = Array.from(mapByNum.values()).sort((a, b) => Number(a.poNum) - Number(b.poNum));
+    try {
+      localStorage.setItem("ceklist_kain_printed_queue_v1", JSON.stringify(merged));
+    } catch {}
+    setPrintedNotaQueue(merged);
   };
 
   const removePrintedQueueItem = (poNum: number) => {
+    fetch("/api/nota-potong-queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "remove", poNum }),
+    }).catch(() => {});
     setPrintedNotaQueue((prev) => {
       const next = prev.filter((x) => Number(x.poNum) !== Number(poNum));
       try {

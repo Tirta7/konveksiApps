@@ -154,10 +154,25 @@ export async function POST(req: NextRequest) {
   const tukangPotong = data.tukang_potong.find((t:any) => t.id === pemotongan.tukang_potong_id);
   const prefix = tukangPotong ? tukangPotong.kode : "PO";
 
-  // 3. Generate No PO (e.g. GH-01)
-  const existingPOs = data.po_produksi.filter((p:any) => p.noPo.startsWith(prefix + "-"));
-  const sequence = existingPOs.length + 1;
-  const noPo = `${prefix}-${String(sequence).padStart(2, '0')}`;
+  // 3. Sinkronkan No PO dengan nomor PO-POT induknya (misal PO-POT-0535 + tukang SJ -> SJ-0535)
+  // Jika 1 potongan dipecah ke beberapa CMT, otomatis diberi akhiran -B, -C, dst agar unik & tetap jelas asalnya.
+  const baseNoPo = `${prefix}-${String(pemotongan.id).padStart(4, "0")}`;
+  let noPo = baseNoPo;
+  if (data.po_produksi.some((p: any) => String(p.noPo || "").toUpperCase() === noPo.toUpperCase())) {
+    const suffixes = "BCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let found = false;
+    for (let i = 0; i < suffixes.length; i++) {
+      const candidate = `${baseNoPo}-${suffixes[i]}`;
+      if (!data.po_produksi.some((p: any) => String(p.noPo || "").toUpperCase() === candidate.toUpperCase())) {
+        noPo = candidate;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      noPo = `${baseNoPo}-${Date.now().toString().slice(-3)}`;
+    }
+  }
 
   const now = new Date().toISOString();
   const poId = nextId(data, "po_produksi");

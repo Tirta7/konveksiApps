@@ -26,6 +26,7 @@ function CetakCeklistKainInner() {
   const [selectedModelNama, setSelectedModelNama] = useState("");
   const [seqOffset, setSeqOffset] = useState<number>(0);
   const [customSeqInput, setCustomSeqInput] = useState<string>("");
+  const [serverLastPrintedNum, setServerLastPrintedNum] = useState<number>(0);
   const [printedSeqMap, setPrintedSeqMap] = useState<Record<string, number>>({});
   const [sizePresetKey, setSizePresetKey] = useState<"xs_5l" | "s_xxxl" | "jeans" | "anak">("xs_5l");
 
@@ -55,13 +56,14 @@ function CetakCeklistKainInner() {
   useEffect(() => {
     async function loadAll() {
       try {
-        const [kRes, pRes, potRes, tRes, katRes, sRes] = await Promise.all([
+        const [kRes, pRes, potRes, tRes, katRes, sRes, qRes] = await Promise.all([
           fetch("/api/kain", { cache: "no-store" }),
           fetch("/api/pembelian", { cache: "no-store" }).catch(() => null),
           fetch("/api/pemotongan", { cache: "no-store" }).catch(() => null),
           fetch("/api/tukang-potong", { cache: "no-store" }).catch(() => null),
           fetch("/api/kategori", { cache: "no-store" }).catch(() => null),
           fetch("/api/pengaturan", { cache: "no-store" }).catch(() => null),
+          fetch("/api/nota-potong-queue", { cache: "no-store" }).catch(() => null),
         ]);
         const kData = kRes.ok ? await kRes.json() : [];
         const available = (Array.isArray(kData) ? kData : []).filter(
@@ -76,6 +78,10 @@ function CetakCeklistKainInner() {
         if (potRes && potRes.ok) {
           const potd = await potRes.json();
           setPemotonganList(Array.isArray(potd) ? potd : []);
+        }
+        if (qRes && qRes.ok) {
+          const qd = await qRes.json();
+          if (qd?.lastPrintedNum) setServerLastPrintedNum(Number(qd.lastPrintedNum));
         }
 
         if (initialKainId && available.some((k: any) => String(k.id) === String(initialKainId))) {
@@ -163,7 +169,10 @@ function CetakCeklistKainInner() {
 
   const storedLastNum = Number(printedSeqMap[activeSeqKey] || 0);
   const storedGlobalLast = Number(printedSeqMap["__GLOBAL__"] || 0);
-  const autoSeqNum = Math.max(1, Math.max(dbBaseCount, maxPoPotId, storedLastNum, storedGlobalLast) + 1 + seqOffset);
+  const autoSeqNum = Math.max(
+    1,
+    Math.max(dbBaseCount, maxPoPotId, storedLastNum, storedGlobalLast, serverLastPrintedNum) + 1 + seqOffset
+  );
   const parsedCustomNum = customSeqInput.trim() ? Math.max(1, Math.floor(Number(customSeqInput) || 0)) : 0;
   const currentSeqNum = parsedCustomNum > 0 ? parsedCustomNum : autoSeqNum;
   const paddedSeq = String(currentSeqNum).padStart(4, "0");
@@ -173,6 +182,27 @@ function CetakCeklistKainInner() {
   const noPotongDisplay = nextTukangCode ? `${nextTukangCode} / ${nextPoPotCode}` : nextPoPotCode;
 
   function recordPrintedSeq(printedNum: number) {
+    const entry = {
+      poNum: printedNum,
+      code: selectedTukangObj?.kode
+        ? `${activeSeqKey}-${String(printedNum).padStart(4, "0")}`
+        : `PO-POT-${String(printedNum).padStart(4, "0")}`,
+      tukangId: selectedTukangObj?.id ? Number(selectedTukangObj.id) : null,
+      tukangNama: selectedTukangNama || "",
+      modelNama: selectedModelNama || "",
+      kainNama: chosenKains[0]?.nama_kain || "",
+      printedAt: new Date().toISOString(),
+    };
+
+    // Simpan ke server (sinkron lintas PC MacBook & Windows secara realtime!)
+    setServerLastPrintedNum((prev) => Math.max(prev, printedNum));
+    fetch("/api/nota-potong-queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "record", ...entry }),
+    }).catch(() => {});
+
+    // Juga simpan di localStorage sebagai cadangan lokal
     setPrintedSeqMap((prev) => {
       const next = {
         ...prev,
@@ -181,20 +211,8 @@ function CetakCeklistKainInner() {
       };
       try {
         localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
-        // Simpan ke Antrean Nota Tercetak (untuk 1-klik isi di Form Pemotongan Kain)
         const rawQ = localStorage.getItem("ceklist_kain_printed_queue_v1");
         const prevQ = rawQ ? JSON.parse(rawQ) : [];
-        const entry = {
-          poNum: printedNum,
-          code: selectedTukangObj?.kode
-            ? `${activeSeqKey}-${String(printedNum).padStart(4, "0")}`
-            : `PO-POT-${String(printedNum).padStart(4, "0")}`,
-          tukangId: selectedTukangObj?.id ? Number(selectedTukangObj.id) : null,
-          tukangNama: selectedTukangNama || "",
-          modelNama: selectedModelNama || "",
-          kainNama: chosenKains[0]?.nama_kain || "",
-          printedAt: new Date().toISOString(),
-        };
         const merged = [
           ...(Array.isArray(prevQ) ? prevQ.filter((x: any) => Number(x?.poNum) !== printedNum) : []),
           entry,
@@ -210,6 +228,12 @@ function CetakCeklistKainInner() {
   }
 
   function resetSeqToDb() {
+    setServerLastPrintedNum(maxPoPotId);
+    fetch("/api/nota-potong-queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reset" }),
+    }).catch(() => {});
     setPrintedSeqMap((prev) => {
       const next = { ...prev };
       delete next[activeSeqKey];

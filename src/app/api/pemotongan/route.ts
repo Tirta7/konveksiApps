@@ -138,6 +138,15 @@ export async function POST(req: Request) {
   }
 
   data.pemotongan_kain.push(newPemotongan);
+
+  // Hapus nomor ini dari antrean nota cetak server (jika sebelumnya dicetak dari Cetak Ceklist Kain)
+  if (Array.isArray((data as any).nota_potong_queue)) {
+    (data as any).nota_potong_queue = (data as any).nota_potong_queue.filter(
+      (q: any) => Number(q?.poNum) !== Number(newId)
+    );
+  }
+  (data as any)._last_printed_po_num = Math.max(Number((data as any)._last_printed_po_num || 0), Number(newId));
+
   writeData(data);
   return NextResponse.json({ success: true, id: newId });
 }
