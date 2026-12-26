@@ -191,16 +191,18 @@ function buildEscpPoPotongan(payload: {
   // SECTION [B] RINCIAN TARGET POTONGAN — IKAT PER ROLL (TIKEL) ATAU PER SIZE
   const rollRows: any[] = Array.isArray(pemotongan.roll_breakdown) ? pemotongan.roll_breakdown : [];
   if (rollRows.length > 0) {
-    const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+    const STD_ORDER = ["XS", "S", "M", "L", "XL", "2L", "XXL", "3L", "XXXL", "3XL", "4L", "4XL", "5L", "5XL"];
     const sizeSet = new Set<string>();
     rollRows.forEach((r) => {
       Object.entries(r.sizes || {}).forEach(([sz, v]) => {
         if (Number(v) > 0) sizeSet.add(sz);
       });
     });
-    Object.entries(pemotongan.seri_per_tikel || {}).forEach(([sz, v]) => {
-      if (Number(v) > 0) sizeSet.add(sz);
-    });
+    if (sizeSet.size === 0) {
+      Object.entries(pemotongan.seri_per_tikel || {}).forEach(([sz, v]) => {
+        if (Number(v) > 0) sizeSet.add(sz);
+      });
+    }
     const activeSizes = Array.from(sizeSet).sort((a, b) => {
       const ia = STD_ORDER.indexOf(a.toUpperCase());
       const ib = STD_ORDER.indexOf(b.toUpperCase());
@@ -484,16 +486,18 @@ function buildEscpSpkJahit(payload: {
     (totalPcs === rollTotalPcsPo || totalPcs === Number(pemotongan?.total_pcs || 0));
 
   if (isFullRollMatchPo) {
-    const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+    const STD_ORDER = ["XS", "S", "M", "L", "XL", "2L", "XXL", "3L", "XXXL", "3XL", "4L", "4XL", "5L", "5XL"];
     const sizeSet = new Set<string>();
     rollRowsPo.forEach((r) => {
       Object.entries(r.sizes || {}).forEach(([sz, v]) => {
         if (Number(v) > 0) sizeSet.add(sz);
       });
     });
-    Object.entries(pemotongan?.seri_per_tikel || {}).forEach(([sz, v]) => {
-      if (Number(v) > 0) sizeSet.add(sz);
-    });
+    if (sizeSet.size === 0) {
+      Object.entries(pemotongan?.seri_per_tikel || {}).forEach(([sz, v]) => {
+        if (Number(v) > 0) sizeSet.add(sz);
+      });
+    }
     const activeSizes = Array.from(sizeSet).sort((a, b) => {
       const ia = STD_ORDER.indexOf(a.toUpperCase());
       const ib = STD_ORDER.indexOf(b.toUpperCase());

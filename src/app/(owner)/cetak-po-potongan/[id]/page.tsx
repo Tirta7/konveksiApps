@@ -427,16 +427,18 @@ export default function CetakPOPotonganPage() {
           const hasRollMode = rollRows.length > 0;
 
           if (hasRollMode) {
-            const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+            const STD_ORDER = ["XS", "S", "M", "L", "XL", "2L", "XXL", "3L", "XXXL", "3XL", "4L", "4XL", "5L", "5XL"];
             const sizeSet = new Set<string>();
             rollRows.forEach((r) => {
               Object.entries(r.sizes || {}).forEach(([sz, v]) => {
                 if (Number(v) > 0) sizeSet.add(sz);
               });
             });
-            Object.entries(pemotongan.seri_per_tikel || {}).forEach(([sz, v]) => {
-              if (Number(v) > 0) sizeSet.add(sz);
-            });
+            if (sizeSet.size === 0) {
+              Object.entries(pemotongan.seri_per_tikel || {}).forEach(([sz, v]) => {
+                if (Number(v) > 0) sizeSet.add(sz);
+              });
+            }
             const activeSizes = Array.from(sizeSet).sort((a, b) => {
               const ia = STD_ORDER.indexOf(a.toUpperCase());
               const ib = STD_ORDER.indexOf(b.toUpperCase());
