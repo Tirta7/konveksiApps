@@ -451,84 +451,227 @@ export default function CetakPOPage() {
           </div>
         </div>
 
-        {/* SECTION 2: RINCIAN ALOKASI POTONGAN PER SIZE & BUNDLE */}
-        <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
-          <div style={{
-            background: "#F1F5F9",
-            padding: isExtra ? "3px 8px" : "4px 10px",
-            fontWeight: 700,
-            borderBottom: "1px solid #000",
-            fontSize: isExtra ? 9 : 10,
-            display: "flex",
-            justifyContent: "space-between"
-          }}>
-            <span style={{ whiteSpace: "nowrap" }}>[B] RINCIAN POTONGAN KAIN & TARGET JAHIT (SIZE BREAKDOWN)</span>
-            <span style={{ whiteSpace: "nowrap" }}>TOTAL: {totalPcs} PCS</span>
-          </div>
-          <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9, textAlign: "center" }}>
-            <colgroup>
-              <col style={{ width: "5%" }} />
-              <col style={{ width: "18%" }} />
-              <col style={{ width: "16%" }} />
-              <col style={{ width: "45%" }} />
-              <col style={{ width: "16%" }} />
-            </colgroup>
-            <thead>
-              <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC" }}>
-                <th style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>NO</th>
-                <th style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "left", whiteSpace: "nowrap" }}>UKURAN (SIZE)</th>
-                <th style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>JUMLAH (PCS)</th>
-                <th style={{ borderRight: "1px solid #000", padding: "2px 8px", textAlign: "left", whiteSpace: "nowrap" }}>RINCIAN IKAT / BUNDLE</th>
-                <th style={{ padding: "2px 6px", textAlign: "left", whiteSpace: "nowrap" }}>CHECK CMT</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(po.sizeBreakdown || []).map((s: any, idx: number) => {
-                const qty = Number(s.jumlah) || 0;
-                const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
-                const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
-                const perBundle = pemotongan?.isi_per_bundle || 20;
-                const fullBundles = Math.floor(qty / perBundle);
-                const remainder = qty % perBundle;
+        {/* SECTION 2: RINCIAN ALOKASI POTONGAN — IKAT PER ROLL (TIKEL) ATAU PER SIZE */}
+        {(() => {
+          const rollRows: any[] = Array.isArray(pemotongan?.roll_breakdown)
+            ? pemotongan.roll_breakdown
+            : [];
+          const rollTotalPcs = rollRows.reduce((s, r) => s + (Number(r.total_pcs) || 0), 0);
+          const isFullRollMatch =
+            rollRows.length > 0 &&
+            (totalPcs === rollTotalPcs || totalPcs === Number(pemotongan?.total_pcs || 0));
 
-                let bundleText = "-";
-                if (qty > 0) {
-                  if (customIkat > 0) {
-                    bundleText =
-                      qty % customIkat === 0
-                        ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
-                        : `${customIkat} Ikat (Total ${qty} pcs)`;
-                  } else if (remainder === 0) {
-                    bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
-                  } else if (fullBundles === 0) {
-                    bundleText = `1 Ikat (@${remainder} pcs)`;
-                  } else {
-                    bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
-                  }
-                }
+          if (isFullRollMatch) {
+            const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+            const sizeSet = new Set<string>();
+            rollRows.forEach((r) => {
+              Object.entries(r.sizes || {}).forEach(([sz, v]) => {
+                if (Number(v) > 0) sizeSet.add(sz);
+              });
+            });
+            Object.entries(pemotongan?.seri_per_tikel || {}).forEach(([sz, v]) => {
+              if (Number(v) > 0) sizeSet.add(sz);
+            });
+            const activeSizes = Array.from(sizeSet).sort((a, b) => {
+              const ia = STD_ORDER.indexOf(a.toUpperCase());
+              const ib = STD_ORDER.indexOf(b.toUpperCase());
+              if (ia !== -1 && ib !== -1) return ia - ib;
+              if (ia !== -1) return -1;
+              if (ib !== -1) return 1;
+              return a.localeCompare(b);
+            });
+            const totalRoll = rollRows.length;
+            const totalMeter =
+              Math.round(rollRows.reduce((s, r) => s + (Number(r.meter) || 0), 0) * 100) / 100;
+            const sizeTotals: Record<string, number> = {};
+            activeSizes.forEach((sz) => {
+              sizeTotals[sz] = rollRows.reduce((s, r) => s + (Number(r.sizes?.[sz]) || 0), 0);
+            });
+            const sizeColPct = activeSizes.length > 0 ? Math.floor(62 / activeSizes.length) : 12;
 
-                return (
-                  <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{idx + 1}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "left", fontWeight: 700, whiteSpace: "nowrap" }}>SIZE {s.size}</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 6px", fontWeight: 700, whiteSpace: "nowrap" }}>{s.jumlah} pcs</td>
-                    <td style={{ borderRight: "1px solid #000", padding: "2px 8px", textAlign: "left", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>
-                      {bundleText}
-                    </td>
-                    <td style={{ padding: "2px 6px", textAlign: "left", color: "#333", fontSize: 8, whiteSpace: "nowrap", overflow: "hidden" }}>
-                      [✓] Lengkap
-                    </td>
+            return (
+              <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
+                <div
+                  style={{
+                    background: "#F1F5F9",
+                    padding: isExtra ? "3px 8px" : "4px 10px",
+                    fontWeight: 700,
+                    borderBottom: "1px solid #000",
+                    fontSize: isExtra ? 9 : 10,
+                    display: "flex",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span style={{ whiteSpace: "nowrap" }}>[B] RINCIAN IKAT PER ROLL / TIKEL (1 ROLL = 1 IKAT)</span>
+                  <span style={{ whiteSpace: "nowrap" }}>TOTAL: {totalRoll} IKAT · {totalPcs} PCS</span>
+                </div>
+                <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9, textAlign: "center" }}>
+                  <colgroup>
+                    <col style={{ width: "5%" }} />
+                    <col style={{ width: "11%" }} />
+                    <col style={{ width: "12%" }} />
+                    <col style={{ width: "10%" }} />
+                    {activeSizes.map((sz) => (
+                      <col key={sz} style={{ width: `${sizeColPct}%` }} />
+                    ))}
+                  </colgroup>
+                  <thead>
+                    <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC" }}>
+                      <th style={{ borderRight: "1px solid #000", padding: "2px 4px", whiteSpace: "nowrap" }}>NO</th>
+                      <th style={{ borderRight: "1px solid #000", padding: "2px 4px", whiteSpace: "nowrap" }}>ROLL (m)</th>
+                      <th style={{ borderRight: "1px solid #000", padding: "2px 4px", whiteSpace: "nowrap" }}>TIKEL</th>
+                      <th style={{ borderRight: "1px solid #000", padding: "2px 4px", whiteSpace: "nowrap" }}>PCS</th>
+                      {activeSizes.map((sz, i) => (
+                        <th
+                          key={sz}
+                          style={{
+                            borderRight: i < activeSizes.length - 1 ? "1px solid #000" : undefined,
+                            padding: "2px 4px",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {sz}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rollRows.map((r, idx) => {
+                      const tikelLabel = r.tikel
+                        ? r.pcs_per_tikel
+                          ? `${r.tikel} × ${r.pcs_per_tikel}`
+                          : `${r.tikel}`
+                        : "-";
+                      return (
+                        <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
+                          <td style={{ borderRight: "1px solid #000", padding: "1.5px 4px", whiteSpace: "nowrap" }}>{idx + 1}</td>
+                          <td style={{ borderRight: "1px solid #000", padding: "1.5px 4px", fontWeight: 700, whiteSpace: "nowrap" }}>
+                            {Number(r.meter) > 0 ? `${r.meter}` : "-"}
+                          </td>
+                          <td style={{ borderRight: "1px solid #000", padding: "1.5px 4px", whiteSpace: "nowrap" }}>{tikelLabel}</td>
+                          <td style={{ borderRight: "1px solid #000", padding: "1.5px 4px", fontWeight: 700, whiteSpace: "nowrap" }}>{r.total_pcs || 0}</td>
+                          {activeSizes.map((sz, i) => {
+                            const val = Number(r.sizes?.[sz]) || 0;
+                            return (
+                              <td
+                                key={sz}
+                                style={{
+                                  borderRight: i < activeSizes.length - 1 ? "1px solid #000" : undefined,
+                                  padding: "1.5px 4px",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {val > 0 ? val : "-"}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                    <tr style={{ borderTop: "1.5px solid #000", fontWeight: 700, background: "#F1F5F9" }}>
+                      <td style={{ borderRight: "1px solid #000", padding: "2.5px 4px", whiteSpace: "nowrap" }}>TOT</td>
+                      <td style={{ borderRight: "1px solid #000", padding: "2.5px 4px", whiteSpace: "nowrap" }}>{totalMeter}m</td>
+                      <td style={{ borderRight: "1px solid #000", padding: "2.5px 4px", whiteSpace: "nowrap" }}>{totalRoll} Ikat</td>
+                      <td style={{ borderRight: "1px solid #000", padding: "2.5px 4px", fontSize: isExtra ? 9.5 : 10, whiteSpace: "nowrap" }}>{totalPcs}</td>
+                      {activeSizes.map((sz, i) => (
+                        <td
+                          key={sz}
+                          style={{
+                            borderRight: i < activeSizes.length - 1 ? "1px solid #000" : undefined,
+                            padding: "2.5px 4px",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {sizeTotals[sz] || 0}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+
+          return (
+            <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>
+              <div style={{
+                background: "#F1F5F9",
+                padding: isExtra ? "3px 8px" : "4px 10px",
+                fontWeight: 700,
+                borderBottom: "1px solid #000",
+                fontSize: isExtra ? 9 : 10,
+                display: "flex",
+                justifyContent: "space-between"
+              }}>
+                <span style={{ whiteSpace: "nowrap" }}>[B] RINCIAN POTONGAN KAIN &amp; TARGET JAHIT (SIZE BREAKDOWN)</span>
+                <span style={{ whiteSpace: "nowrap" }}>TOTAL: {totalPcs} PCS</span>
+              </div>
+              <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: isExtra ? 8.5 : 9, textAlign: "center" }}>
+                <colgroup>
+                  <col style={{ width: "5%" }} />
+                  <col style={{ width: "18%" }} />
+                  <col style={{ width: "16%" }} />
+                  <col style={{ width: "45%" }} />
+                  <col style={{ width: "16%" }} />
+                </colgroup>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #000", background: "#F8FAFC" }}>
+                    <th style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>NO</th>
+                    <th style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "left", whiteSpace: "nowrap" }}>UKURAN (SIZE)</th>
+                    <th style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>JUMLAH (PCS)</th>
+                    <th style={{ borderRight: "1px solid #000", padding: "2px 8px", textAlign: "left", whiteSpace: "nowrap" }}>RINCIAN IKAT / BUNDLE</th>
+                    <th style={{ padding: "2px 6px", textAlign: "left", whiteSpace: "nowrap" }}>CHECK CMT</th>
                   </tr>
-                );
-              })}
-              <tr style={{ borderTop: "1.5px solid #000", fontWeight: 700, background: "#F1F5F9" }}>
-                <td colSpan={2} style={{ borderRight: "1px solid #000", padding: "3px 8px", textAlign: "right", whiteSpace: "nowrap" }}>TOTAL KESELURUHAN:</td>
-                <td style={{ borderRight: "1px solid #000", padding: "3px 6px", fontSize: isExtra ? 9.5 : 10.5, whiteSpace: "nowrap" }}>{totalPcs} PCS</td>
-                <td colSpan={2} style={{ padding: "3px 8px", textAlign: "left", fontSize: 8.5, whiteSpace: "nowrap" }}>Siap rakit / jahit oleh Vendor CMT</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  {(po.sizeBreakdown || []).map((s: any, idx: number) => {
+                    const qty = Number(s.jumlah) || 0;
+                    const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
+                    const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
+                    const perBundle = pemotongan?.isi_per_bundle || 20;
+                    const fullBundles = Math.floor(qty / perBundle);
+                    const remainder = qty % perBundle;
+
+                    let bundleText = "-";
+                    if (qty > 0) {
+                      if (customIkat > 0) {
+                        bundleText =
+                          qty % customIkat === 0
+                            ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+                            : `${customIkat} Ikat (Total ${qty} pcs)`;
+                      } else if (remainder === 0) {
+                        bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+                      } else if (fullBundles === 0) {
+                        bundleText = `1 Ikat (@${remainder} pcs)`;
+                      } else {
+                        bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
+                      }
+                    }
+
+                    return (
+                      <tr key={idx} style={{ borderBottom: "1px dotted #CBD5E1" }}>
+                        <td style={{ borderRight: "1px solid #000", padding: "2px 6px", whiteSpace: "nowrap" }}>{idx + 1}</td>
+                        <td style={{ borderRight: "1px solid #000", padding: "2px 6px", textAlign: "left", fontWeight: 700, whiteSpace: "nowrap" }}>SIZE {s.size}</td>
+                        <td style={{ borderRight: "1px solid #000", padding: "2px 6px", fontWeight: 700, whiteSpace: "nowrap" }}>{s.jumlah} pcs</td>
+                        <td style={{ borderRight: "1px solid #000", padding: "2px 8px", textAlign: "left", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>
+                          {bundleText}
+                        </td>
+                        <td style={{ padding: "2px 6px", textAlign: "left", color: "#333", fontSize: 8, whiteSpace: "nowrap", overflow: "hidden" }}>
+                          [✓] Lengkap
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr style={{ borderTop: "1.5px solid #000", fontWeight: 700, background: "#F1F5F9" }}>
+                    <td colSpan={2} style={{ borderRight: "1px solid #000", padding: "3px 8px", textAlign: "right", whiteSpace: "nowrap" }}>TOTAL KESELURUHAN:</td>
+                    <td style={{ borderRight: "1px solid #000", padding: "3px 6px", fontSize: isExtra ? 9.5 : 10.5, whiteSpace: "nowrap" }}>{totalPcs} PCS</td>
+                    <td colSpan={2} style={{ padding: "3px 8px", textAlign: "left", fontSize: 8.5, whiteSpace: "nowrap" }}>Siap rakit / jahit oleh Vendor CMT</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
 
         {/* SECTION 3: SURAT JALAN BAHAN PENDUKUNG & AKSESORIS KELUAR */}
         <div style={{ marginBottom: isExtra ? 5 : 8, border: "1px solid #000", boxSizing: "border-box", overflow: "hidden" }}>

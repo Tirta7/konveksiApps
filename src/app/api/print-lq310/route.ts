@@ -438,42 +438,110 @@ function buildEscpSpkJahit(payload: {
     lines.push(hrSingle);
   }
 
-  // [B] RINCIAN POTONGAN & TARGET JAHIT
-  const totalBadge = `TOTAL: ${totalPcs} PCS`;
-  lines.push(`${BOLD_ON}${padR("[B] TARGET JAHIT (SIZE BREAKDOWN)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
-  lines.push(
-    `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("JUMLAH", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("CHECK", 7)}${BOLD_OFF}`
-  );
-  lines.push(hrSingle);
+  // [B] RINCIAN POTONGAN & TARGET JAHIT — IKAT PER ROLL (TIKEL) JIKA SESUAI PEMOTONGAN
+  const rollRowsPo: any[] = Array.isArray(pemotongan?.roll_breakdown) ? pemotongan.roll_breakdown : [];
+  const rollTotalPcsPo = rollRowsPo.reduce((s, r) => s + (Number(r.total_pcs) || 0), 0);
+  const isFullRollMatchPo =
+    rollRowsPo.length > 0 &&
+    (totalPcs === rollTotalPcsPo || totalPcs === Number(pemotongan?.total_pcs || 0));
 
-  const perBundle = Number(pemotongan?.isi_per_bundle) || 20;
-  (po.sizeBreakdown || []).forEach((s: any, idx: number) => {
-    const qty = Number(s.jumlah) || 0;
-    const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
-    const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
-    const fullBundles = Math.floor(qty / perBundle);
-    const remainder = qty % perBundle;
-    let bundleText = "-";
-    if (qty > 0) {
-      if (customIkat > 0) {
-        bundleText =
-          qty % customIkat === 0
-            ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
-            : `${customIkat} Ikat (Total ${qty} pcs)`;
-      } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
-      else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
-      else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
-    }
-    const sizeUpper = cleanAscii(s.size).toUpperCase();
+  if (isFullRollMatchPo) {
+    const STD_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "XXXL", "3XL", "4L", "5L"];
+    const sizeSet = new Set<string>();
+    rollRowsPo.forEach((r) => {
+      Object.entries(r.sizes || {}).forEach(([sz, v]) => {
+        if (Number(v) > 0) sizeSet.add(sz);
+      });
+    });
+    Object.entries(pemotongan?.seri_per_tikel || {}).forEach(([sz, v]) => {
+      if (Number(v) > 0) sizeSet.add(sz);
+    });
+    const activeSizes = Array.from(sizeSet).sort((a, b) => {
+      const ia = STD_ORDER.indexOf(a.toUpperCase());
+      const ib = STD_ORDER.indexOf(b.toUpperCase());
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+    const totalRoll = rollRowsPo.length;
+    const totalMeter = Math.round(rollRowsPo.reduce((s, r) => s + (Number(r.meter) || 0), 0) * 100) / 100;
+    const sizeTotals: Record<string, number> = {};
+    activeSizes.forEach((sz) => {
+      sizeTotals[sz] = rollRowsPo.reduce((s, r) => s + (Number(r.sizes?.[sz]) || 0), 0);
+    });
+
+    const totalBadge = `TOTAL: ${totalRoll} IKAT / ${totalPcs} PCS`;
+    lines.push(`${BOLD_ON}${padR("[B] IKAT PER ROLL / TIKEL (1 ROLL = 1 IKAT)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+
+    const szW = activeSizes.length > 0 ? Math.min(10, Math.max(4, Math.floor(57 / activeSizes.length) - 1)) : 6;
+    const fmtSzHead = (sz: string) => {
+      const up = cleanAscii(sz).toUpperCase();
+      return szW <= 4 && up === "XXXL" ? "3XL" : up;
+    };
+    const headerSizes = activeSizes.map((sz) => `|${padL(fmtSzHead(sz), szW)}`).join("");
     lines.push(
-      `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+      `${BOLD_ON}${padL("NO", 2)}|${padL("ROLL", 6)}|${centerText("TIKEL", 7)}|${padL("PCS", 5)}${headerSizes}${BOLD_OFF}`
     );
-  });
-  lines.push(hrSingle);
-  lines.push(
-    `${BOLD_ON}${padR(`TOTAL KESELURUHAN : ${totalPcs} PCS`, 34)}  (Siap rakit / jahit Vendor CMT)${BOLD_OFF}`
-  );
-  lines.push(hrSingle);
+    lines.push(hrSingle);
+
+    rollRowsPo.forEach((r, idx) => {
+      const meterStr = Number(r.meter) > 0 ? `${r.meter}m` : "-";
+      const tikelStr = r.tikel ? (r.pcs_per_tikel ? `${r.tikel}x${r.pcs_per_tikel}` : `${r.tikel}`) : "-";
+      const pcsStr = String(r.total_pcs || 0);
+      const szCells = activeSizes
+        .map((sz) => {
+          const val = Number(r.sizes?.[sz]) || 0;
+          return `|${padL(val > 0 ? String(val) : "-", szW)}`;
+        })
+        .join("");
+      lines.push(
+        `${padL(String(idx + 1), 2)}|${padL(meterStr, 6)}|${centerText(tikelStr, 7)}|${BOLD_ON}${padL(pcsStr, 5)}${BOLD_OFF}${szCells}`
+      );
+    });
+    lines.push(hrSingle);
+    const totalSzCells = activeSizes.map((sz) => `|${padL(String(sizeTotals[sz] || 0), szW)}`).join("");
+    lines.push(
+      `${BOLD_ON}${padR("TT", 2)}|${padL(`${totalMeter}m`, 6)}|${centerText(`${totalRoll} IKT`, 7)}|${padL(String(totalPcs), 5)}${totalSzCells}${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+  } else {
+    const totalBadge = `TOTAL: ${totalPcs} PCS`;
+    lines.push(`${BOLD_ON}${padR("[B] TARGET JAHIT (SIZE BREAKDOWN)", W - totalBadge.length)}${totalBadge}${BOLD_OFF}`);
+    lines.push(
+      `${BOLD_ON}${padL("NO", 2)} | ${padR("UKURAN", 9)} | ${padL("JUMLAH", 10)} | ${padR("RINCIAN IKAT / BUNDLE", 40)} | ${padR("CHECK", 7)}${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+
+    const perBundle = Number(pemotongan?.isi_per_bundle) || 20;
+    (po.sizeBreakdown || []).forEach((s: any, idx: number) => {
+      const qty = Number(s.jumlah) || 0;
+      const matchedPotSize = (pemotongan?.sizeBreakdown || []).find((ps: any) => String(ps.size) === String(s.size));
+      const customIkat = Number(s.jumlah_ikat || (matchedPotSize && Number(matchedPotSize.jumlah) === qty ? matchedPotSize.jumlah_ikat : 0) || 0);
+      const fullBundles = Math.floor(qty / perBundle);
+      const remainder = qty % perBundle;
+      let bundleText = "-";
+      if (qty > 0) {
+        if (customIkat > 0) {
+          bundleText =
+            qty % customIkat === 0
+              ? `${customIkat} Ikat (@${qty / customIkat} pcs)`
+              : `${customIkat} Ikat (Total ${qty} pcs)`;
+        } else if (remainder === 0) bundleText = `${fullBundles} Ikat (@${perBundle} pcs)`;
+        else if (fullBundles === 0) bundleText = `1 Ikat (@${remainder} pcs)`;
+        else bundleText = `${fullBundles} Ikat (@${perBundle}) + 1 Ikat (@${remainder})`;
+      }
+      const sizeUpper = cleanAscii(s.size).toUpperCase();
+      lines.push(
+        `${padL(String(idx + 1), 2)} | ${BOLD_ON}${padR(`SIZE ${sizeUpper}`, 9)}${BOLD_OFF} | ${BOLD_ON}${padL(`${qty} pcs`, 10)}${BOLD_OFF} | ${padR(bundleText, 40)} | [ ] OK`
+      );
+    });
+    lines.push(hrSingle);
+    lines.push(
+      `${BOLD_ON}${padR(`TOTAL KESELURUHAN : ${totalPcs} PCS`, 34)}  (Siap rakit / jahit Vendor CMT)${BOLD_OFF}`
+    );
+    lines.push(hrSingle);
+  }
 
   // [C] BAHAN PENDUKUNG & AKSESORIS (Proporsional sesuai porsi PO)
   lines.push(`${BOLD_ON}[C] BAHAN PENDUKUNG & AKSESORIS KELUAR${BOLD_OFF}`);
