@@ -65,7 +65,7 @@ export async function GET() {
       badge: "Menunggu ACC",
       badgeColor: "#F59E0B",
       timestamp: pr.tanggal || pr.createdAt || new Date().toISOString(),
-      url: `/alur-produksi?po=${pr.po_id || ""}`,
+      url: `/alur-produksi?filter=PerluACC&po=${pr.po_id || ""}`,
       vendor_nama: vendor?.nama || "Vendor",
       jumlah: sumJumlah,
       urgency: "high"
@@ -119,9 +119,18 @@ export async function GET() {
     });
   }
 
-  // 5. Vendor Aktif Mengerjakan (Realtime) — CMT yang belum selesai + vendor lanjutan yang sedang mengerjakan
+  // 5. Vendor Aktif Mengerjakan (Realtime) — hanya PO yang benar-benar masih dikerjakan (bukan yang sudah lapor & menunggu ACC)
+  const pendingReportPoIds = new Set(pendingReports.map((pr: any) => Number(pr.po_id)));
   const activeWorking = (data.po_produksi || [])
-    .filter((p: any) => p.status === "Dikerjakan" && p.mulai_kerja_at && p.cmt_status !== "Selesai")
+    .filter(
+      (p: any) =>
+        p.status === "Dikerjakan" &&
+        p.mulai_kerja_at &&
+        p.cmt_status !== "Selesai" &&
+        !p.cmt_selesai &&
+        !p.cmt_menunggu_acc &&
+        !pendingReportPoIds.has(Number(p.id))
+    )
     .slice(0, 5);
 
   for (const p of activeWorking) {

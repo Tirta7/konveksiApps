@@ -15,13 +15,15 @@ import {
   Sparkles,
   X,
   Zap,
-  Clock
+  Clock,
+  PlayCircle,
+  AlertTriangle
 } from "lucide-react";
 
 export interface NotificationItem {
   id: string;
   rawId?: number;
-  type: "vendor_request" | "lapor_progres" | "standby_pool" | "potongan_siap";
+  type: "vendor_request" | "lapor_progres" | "standby_pool" | "potongan_siap" | "vendor_working" | "vendor_reject" | "retur_banding";
   title: string;
   desc: string;
   detail?: string;
@@ -39,6 +41,8 @@ interface NotificationCounts {
   reports: number;
   pools: number;
   cuts: number;
+  vendorReject?: number;
+  returBanding?: number;
   total: number;
   actionRequired: number;
 }
@@ -69,7 +73,7 @@ export default function NotificationBell({
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [counts, setCounts] = useState<NotificationCounts>({ requests: 0, reports: 0, pools: 0, cuts: 0, total: 0, actionRequired: 0 });
   const [readIds, setReadIds] = useState<string[]>([]);
-  const [filter, setFilter] = useState<"semua" | "requests" | "reports" | "pools">("semua");
+  const [filter, setFilter] = useState<"semua" | "requests" | "reports" | "reject" | "pools">("semua");
   const [ringing, setRinging] = useState(false);
 
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -192,6 +196,7 @@ export default function NotificationBell({
   const filteredItems = notifications.filter(n => {
     if (filter === "requests") return n.type === "vendor_request";
     if (filter === "reports") return n.type === "lapor_progres";
+    if (filter === "reject") return n.type === "vendor_reject" || n.type === "retur_banding";
     if (filter === "pools") return n.type === "standby_pool";
     return true;
   });
@@ -206,6 +211,13 @@ export default function NotificationBell({
         return <Package size={17} color="#34D399" />;
       case "potongan_siap":
         return <Scissors size={17} color="#A78BFA" />;
+      case "vendor_working":
+        return <PlayCircle size={17} color="#34D399" />;
+      case "vendor_reject":
+      case "retur_banding":
+        return <AlertTriangle size={17} color="#F87171" />;
+      default:
+        return <Bell size={17} color="#94A3B8" />;
     }
   };
 
@@ -216,9 +228,15 @@ export default function NotificationBell({
       case "lapor_progres":
         return "rgba(245, 158, 11, 0.2)";
       case "standby_pool":
+      case "vendor_working":
         return "rgba(16, 185, 129, 0.2)";
       case "potongan_siap":
         return "rgba(139, 92, 246, 0.2)";
+      case "vendor_reject":
+      case "retur_banding":
+        return "rgba(239, 68, 68, 0.22)";
+      default:
+        return "rgba(148, 163, 184, 0.15)";
     }
   };
 
@@ -274,7 +292,7 @@ export default function NotificationBell({
           <div>
             <div style={{ fontSize: 14.5, fontWeight: 900, color: "#FFFFFF", display: "flex", alignItems: "center", gap: 8 }}>
               Notifikasi Masuk
-              {unreadCount > 0 && (
+              {(counts.actionRequired > 0 || unreadCount > 0) && (
                 <span
                   style={{
                     fontSize: 10.5,
@@ -286,7 +304,7 @@ export default function NotificationBell({
                     boxShadow: "0 2px 6px rgba(0,0,0,0.3)"
                   }}
                 >
-                  {unreadCount} baru
+                  {counts.actionRequired > 0 ? `${counts.actionRequired} perlu tindakan` : `${unreadCount} info baru`}
                 </span>
               )}
             </div>
@@ -340,21 +358,22 @@ export default function NotificationBell({
         </div>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs (wrap rapi agar tidak terpotong di tepi kanan) */}
       <div
         style={{
           display: "flex",
+          flexWrap: "wrap",
           gap: 6,
-          padding: "10px 16px",
+          padding: "10px 14px",
           background: "rgba(10, 15, 29, 0.6)",
           borderBottom: "1px solid rgba(255, 255, 255, 0.06)",
-          overflowX: "auto"
         }}
       >
         {[
           { id: "semua", label: `Semua (${notifications.length})` },
+          { id: "reports", label: `Perlu ACC (${counts.reports})`, alert: counts.reports > 0 },
           { id: "requests", label: `Permohonan (${counts.requests})`, alert: counts.requests > 0 },
-          { id: "reports", label: `Laporan (${counts.reports})`, alert: counts.reports > 0 },
+          { id: "reject", label: `Reject (${(counts.vendorReject || 0) + (counts.returBanding || 0)})`, alert: ((counts.vendorReject || 0) + (counts.returBanding || 0)) > 0 },
           { id: "pools", label: `Siap Kirim (${counts.pools})` }
         ].map((tab: any) => {
           const active = filter === tab.id;
@@ -364,12 +383,12 @@ export default function NotificationBell({
               type="button"
               onClick={() => setFilter(tab.id)}
               style={{
-                padding: "6px 12px",
+                padding: "5px 10px",
                 borderRadius: 8,
                 border: active ? "1px solid #3B82F6" : "1px solid rgba(255, 255, 255, 0.08)",
                 background: active ? "linear-gradient(135deg, #2563EB, #1D4ED8)" : "rgba(30, 41, 59, 0.6)",
                 color: active ? "#FFFFFF" : (tab.alert ? "#FCA5A5" : "#94A3B8"),
-                fontSize: 11.5,
+                fontSize: 11,
                 fontWeight: active ? 800 : 700,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
@@ -562,8 +581,8 @@ export default function NotificationBell({
           }}
         />
 
-        {/* Counter Badge */}
-        {unreadCount > 0 && (
+        {/* Counter Badge: Merah = hanya yang butuh tindakan Admin (actionRequired); Biru = info biasa */}
+        {(counts.actionRequired > 0 || unreadCount > 0) && (
           <span
             style={{
               position: "absolute",
@@ -585,7 +604,10 @@ export default function NotificationBell({
               animation: counts.actionRequired > 0 ? "pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite" : "none"
             }}
           >
-            {unreadCount > 99 ? "99+" : unreadCount}
+            {(() => {
+              const badgeNum = counts.actionRequired > 0 ? counts.actionRequired : unreadCount;
+              return badgeNum > 99 ? "99+" : badgeNum;
+            })()}
           </span>
         )}
       </button>

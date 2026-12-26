@@ -214,6 +214,15 @@ export default function AlurProduksiPage() {
     }
   };
 
+  // Baca query ?filter=PerluACC dari notifikasi agar langsung tersaring ke PO yang butuh ACC
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const f = sp.get("filter");
+      if (f === "PerluACC") setFilterStatus("PerluACC");
+    } catch {}
+  }, []);
+
   const handleManualSync = async () => {
     setSyncing(true);
     try { 
