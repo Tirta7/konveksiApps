@@ -731,7 +731,7 @@ export default function CetakPOPage() {
 
         {/* TANDA TANGAN 4 PIHAK: GUDANG, SUPIR PENGANTAR, CMT JAHIT, ADMIN */}
         <div style={{ border: "1px solid #000", padding: isExtra ? "5px 10px" : "7px 12px", marginTop: isExtra ? 4 : 6, boxSizing: "border-box", overflow: "hidden" }}>
-          <div style={{ fontSize: 8, textAlign: "center", marginBottom: isExtra ? 4 : 6, color: "#333", fontStyle: "italic", whiteSpace: "nowrap" }}>
+          <div style={{ fontSize: 8.5, textAlign: "center", marginBottom: isExtra ? 4 : 6, color: "#1E293B", fontStyle: "italic", whiteSpace: "pre-line", lineHeight: 1.35 }}>
             *{pengaturan.catatan_surat_jalan || "Potongan kain dan bahan pendukung di atas telah diperiksa dan diserahkan dalam kondisi lengkap dan tepat jumlah."}*
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", textAlign: "center", gap: 8, boxSizing: "border-box" }}>

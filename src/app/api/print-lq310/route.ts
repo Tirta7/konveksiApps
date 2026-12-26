@@ -309,6 +309,21 @@ function buildEscpPoPotongan(payload: {
   }
   lines.push(hrSingle);
 
+  // CATATAN PERNYATAAN SERAH TERIMA (DARI PENGATURAN)
+  const catatanSjPot = String(
+    pengaturan?.catatan_surat_jalan ||
+      "Barang/kain & bahan pendukung di atas telah diperiksa dan diserahkan dalam kondisi lengkap dan tepat jumlah."
+  ).trim();
+  if (catatanSjPot) {
+    catatanSjPot.split(/\r?\n/).forEach((para) => {
+      const cleanPara = cleanAscii(para).trim();
+      if (!cleanPara) return;
+      wrapText(cleanPara, W - 2).forEach((ln) => {
+        lines.push(centerText(ln, W));
+      });
+    });
+  }
+
   // TANDA TANGAN 4 PIHAK (GUDANG, SUPIR, TUKANG JAHIT, ADMIN — 4 x 20 = 80 KOLOM PAS!)
   const colW = 20;
   const supirLabel = pemotongan.supir_nama
@@ -323,14 +338,16 @@ function buildEscpPoPotongan(payload: {
   lines.push(
     `${centerText("( .............. )", colW)}${BOLD_ON}${centerText(supirLabel, colW)}${BOLD_OFF}${centerText("( .............. )", colW)}${centerText("( .............. )", colW)}`
   );
+  lines.push(hrSingle);
 
   // FOOTER & LEGEND 3-PLY NCR (1 BARIS RAPI)
   const c1 = ply === "1" ? "v" : " ";
   const c2 = ply === "2" ? "v" : " ";
   const c3 = ply === "3" ? "v" : " ";
-  const dateShort = new Date().toLocaleDateString("id-ID");
+  const nowPot = new Date();
+  const dtPot = `${String(nowPot.getDate()).padStart(2, "0")}/${String(nowPot.getMonth() + 1).padStart(2, "0")}/${nowPot.getFullYear()} ${String(nowPot.getHours()).padStart(2, "0")}:${String(nowPot.getMinutes()).padStart(2, "0")}`;
   const plyLegend = `3-Ply:(${c1})Putih:Kantor (${c2})Merah:Jahit/CMT (${c3})Kuning:Gudang`;
-  lines.push(`${padR(plyLegend, W - dateShort.length - 1)} ${dateShort}`);
+  lines.push(`${padR(plyLegend, W - dtPot.length - 1)} ${dtPot}`);
 
   if (plainPreview) {
     return lines.join("\n");
@@ -594,6 +611,21 @@ function buildEscpSpkJahit(payload: {
   }
   lines.push(hrSingle);
 
+  // CATATAN PERNYATAAN SERAH TERIMA (DARI PENGATURAN)
+  const catatanSjPo = String(
+    pengaturan?.catatan_surat_jalan ||
+      "Potongan kain & bahan pendukung di atas telah diperiksa dan diserahkan dalam kondisi lengkap dan tepat jumlah."
+  ).trim();
+  if (catatanSjPo) {
+    catatanSjPo.split(/\r?\n/).forEach((para) => {
+      const cleanPara = cleanAscii(para).trim();
+      if (!cleanPara) return;
+      wrapText(cleanPara, W - 2).forEach((ln) => {
+        lines.push(centerText(ln, W));
+      });
+    });
+  }
+
   // TANDA TANGAN 4 PIHAK (GUDANG, SUPIR PENGANTAR, CMT JAHIT, ADMIN — 4 x 20 = 80 KOLOM PAS!)
   const colW = 20;
   const resolvedSupir = cleanAscii(supirNama || po.supir_nama || pemotongan?.supir_nama || "");
@@ -609,14 +641,16 @@ function buildEscpSpkJahit(payload: {
   lines.push(
     `${centerText("( .............. )", colW)}${BOLD_ON}${centerText(supirLabel, colW)}${centerText(cmtLabel, colW)}${BOLD_OFF}${centerText("( .............. )", colW)}`
   );
+  lines.push(hrSingle);
 
   // FOOTER & LEGEND 3-PLY NCR
   const c1 = ply === "1" ? "v" : " ";
   const c2 = ply === "2" ? "v" : " ";
   const c3 = ply === "3" ? "v" : " ";
-  const dateShort = new Date().toLocaleDateString("id-ID");
+  const nowPo = new Date();
+  const dtPo = `${String(nowPo.getDate()).padStart(2, "0")}/${String(nowPo.getMonth() + 1).padStart(2, "0")}/${nowPo.getFullYear()} ${String(nowPo.getHours()).padStart(2, "0")}:${String(nowPo.getMinutes()).padStart(2, "0")}`;
   const plyLegend = `3-Ply:(${c1})Putih:Kantor (${c2})Merah:CMT/Jahit (${c3})Kuning:Gudang`;
-  lines.push(`${padR(plyLegend, W - dateShort.length - 1)} ${dateShort}`);
+  lines.push(`${padR(plyLegend, W - dtPo.length - 1)} ${dtPo}`);
 
   if (plainPreview) {
     return lines.join("\n");
