@@ -50,7 +50,23 @@ export async function POST(req: Request) {
 
   const finalStatus = body.status || "Selesai";
 
-  const newId = nextId(data, "pemotongan_kain" as any);
+  // Dukung nomor PO custom (misal 535 -> PO-POT-0535) agar sinkron dengan nomor cetak ceklist kain / buku lama
+  const customNum = body.custom_po_number ? Math.floor(Number(body.custom_po_number)) : 0;
+  let newId: number;
+  if (customNum > 0) {
+    const exists = data.pemotongan_kain.some((p: any) => Number(p.id) === customNum);
+    if (exists) {
+      return NextResponse.json(
+        { error: `Nomor PO-POT-${String(customNum).padStart(4, "0")} sudah digunakan. Silakan pilih nomor lain.` },
+        { status: 409 }
+      );
+    }
+    newId = customNum;
+    if (!data._counters) data._counters = {};
+    data._counters["pemotongan_kain"] = Math.max(Number(data._counters["pemotongan_kain"] || 0), customNum);
+  } else {
+    newId = nextId(data, "pemotongan_kain" as any);
+  }
   const newPemotongan = {
     id: newId,
     tanggal,

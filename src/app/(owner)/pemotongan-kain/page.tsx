@@ -51,6 +51,7 @@ export default function PemotonganKainPage() {
   const [pinnedColors, setPinnedColors] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<{
     id?: number;
+    custom_po_number?: string;
     tanggal: string;
     nama_barang: string;
     meter_kain: number;
@@ -70,6 +71,7 @@ export default function PemotonganKainPage() {
     isi_per_bundle: number;
     item_pendukung_used: { item_id: number; nama_item: string; kategori: string; qty: number | ""; satuan: string; sumber?: "beli_order" | "cmt" | "gudang" }[];
   }>({ 
+    custom_po_number: "",
     tanggal: new Date().toISOString().split("T")[0], 
     nama_barang: "", 
     meter_kain: 0, 
@@ -250,6 +252,12 @@ export default function PemotonganKainPage() {
       });
       if (res.ok) {
         toast.success("Data pemotongan berhasil disimpan!");
+        try {
+          if (!form.id && form.custom_po_number) {
+            const usedNum = Number(form.custom_po_number);
+            if (usedNum > 0) localStorage.setItem("ceklist_kain_active_po_num", String(usedNum + 1));
+          }
+        } catch {}
         setShowForm(false);
         fetchData();
       } else {
@@ -490,7 +498,15 @@ export default function PemotonganKainPage() {
                 tipe_resleting: "",
                 catatan_jahitan: "",
                 isi_per_bundle: 20,
-                item_pendukung_used: []
+                item_pendukung_used: [],
+                custom_po_number: (() => {
+                  try {
+                    const saved = localStorage.getItem("ceklist_kain_active_po_num");
+                    const num = saved ? Math.floor(Number(saved)) : 0;
+                    if (num > 0 && !data.some((p: any) => Number(p.id) === num)) return String(num);
+                  } catch {}
+                  return "";
+                })()
               }); 
               setShowForm(true); 
             }}
@@ -1388,6 +1404,33 @@ export default function PemotonganKainPage() {
                             Langkah 1/6
                           </span>
                         </div>
+
+                        {/* NOMOR PO POTONG CUSTOM / SINKRON DENGAN CEKLIST KAIN */}
+                        {!form.id && (
+                          <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, background: "#EFF6FF", border: "1px solid #BFDBFE", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
+                                Nomor PO Pemotongan (Custom / Sinkron Cetak Kain)
+                              </div>
+                              <div style={{ fontSize: 10, color: "#3B82F6", marginTop: 1 }}>
+                                Kosongkan untuk lanjut otomatis, atau ketik nomor berjalan (misal <b>535</b>) agar sama dengan kertas ceklist.
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <span style={{ fontSize: 11.5, fontWeight: 900, fontFamily: "monospace", color: "#1E40AF", background: "#DBEAFE", padding: "5px 8px", borderRadius: 6 }}>
+                                PO-POT-{String(Number(form.custom_po_number) > 0 ? Number(form.custom_po_number) : (data.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0) + 1)).padStart(4, "0")}
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Auto"
+                                value={form.custom_po_number || ""}
+                                onChange={(e) => setForm({ ...form, custom_po_number: e.target.value.replace(/[^0-9]/g, "") })}
+                                style={{ width: 80, padding: "6px 8px", fontSize: 12, fontWeight: 800, borderRadius: 7, border: "1px solid #93C5FD", background: "white", textAlign: "center", fontFamily: "monospace" }}
+                              />
+                            </div>
+                          </div>
+                        )}
 
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
                           <div>

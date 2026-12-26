@@ -25,6 +25,7 @@ function CetakCeklistKainInner() {
   const [selectedTukangNama, setSelectedTukangNama] = useState("");
   const [selectedModelNama, setSelectedModelNama] = useState("");
   const [seqOffset, setSeqOffset] = useState<number>(0);
+  const [customSeqInput, setCustomSeqInput] = useState<string>("");
   const [printedSeqMap, setPrintedSeqMap] = useState<Record<string, number>>({});
   const [sizePresetKey, setSizePresetKey] = useState<"xs_5l" | "s_xxxl" | "jeans" | "anak">("xs_5l");
 
@@ -161,21 +162,34 @@ function CetakCeklistKainInner() {
   })();
 
   const storedLastNum = Number(printedSeqMap[activeSeqKey] || 0);
-  const currentSeqNum = Math.max(1, Math.max(dbBaseCount, storedLastNum) + 1 + seqOffset);
+  const autoSeqNum = Math.max(1, Math.max(dbBaseCount, storedLastNum) + 1 + seqOffset);
+  const parsedCustomNum = customSeqInput.trim() ? Math.max(1, Math.floor(Number(customSeqInput) || 0)) : 0;
+  const currentSeqNum = parsedCustomNum > 0 ? parsedCustomNum : autoSeqNum;
   const paddedSeq = String(currentSeqNum).padStart(4, "0");
 
   const nextTukangCode = selectedTukangObj?.kode ? `${activeSeqKey}-${paddedSeq}` : "";
   const nextPoPotCode = `PO-POT-${paddedSeq}`;
   const noPotongDisplay = nextTukangCode ? `${nextTukangCode} / ${nextPoPotCode}` : nextPoPotCode;
 
+  // Simpan nomor aktif ke localStorage agar Form Pemotongan Kain otomatis sinkron dengan nomor cetak
+  useEffect(() => {
+    try {
+      if (currentSeqNum > 0) {
+        localStorage.setItem("ceklist_kain_active_po_num", String(currentSeqNum));
+      }
+    } catch { }
+  }, [currentSeqNum]);
+
   function recordPrintedSeq(printedNum: number) {
     setPrintedSeqMap((prev) => {
       const next = { ...prev, [activeSeqKey]: Math.max(Number(prev[activeSeqKey] || 0), printedNum) };
       try {
         localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
+        localStorage.setItem("ceklist_kain_active_po_num", String(printedNum));
       } catch { }
       return next;
     });
+    setCustomSeqInput("");
     setSeqOffset(0);
   }
 
@@ -185,9 +199,11 @@ function CetakCeklistKainInner() {
       delete next[activeSeqKey];
       try {
         localStorage.setItem("ceklist_kain_last_seq_v1", JSON.stringify(next));
+        localStorage.removeItem("ceklist_kain_active_po_num");
       } catch { }
       return next;
     });
+    setCustomSeqInput("");
     setSeqOffset(0);
   }
 
@@ -572,13 +588,27 @@ function CetakCeklistKainInner() {
                 (Otomatis lanjut +1 setiap selesai cetak)
               </span>
             </div>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFF", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 6px" }}>
-              <button onClick={() => setSeqOffset((p) => p - 1)} title="Mundurkan nomor urut (cetak ulang)" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>−</button>
-              <span style={{ fontSize: 10.5, fontWeight: 700, color: "#334155", minWidth: 42, textAlign: "center" }}>{seqOffset === 0 ? "Auto" : seqOffset > 0 ? `+${seqOffset}` : seqOffset}</span>
-              <button onClick={() => setSeqOffset((p) => p + 1)} title="Majukan nomor urut" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>+</button>
-              {(seqOffset !== 0 || storedLastNum > dbBaseCount) && (
-                <button onClick={resetSeqToDb} title="Kembalikan urutan sesuai data terakhir di sistem" style={{ border: "none", background: "#F1F5F9", borderRadius: 4, cursor: "pointer", fontSize: 10, fontWeight: 700, padding: "1px 5px", color: "#475569" }}>Reset</button>
-              )}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFF", border: "1px solid #93C5FD", borderRadius: 6, padding: "2px 6px" }}>
+                <span style={{ fontSize: 10, fontWeight: 700, color: "#1E40AF" }}>No Custom:</span>
+                <input
+                  type="number"
+                  min={1}
+                  placeholder={String(autoSeqNum)}
+                  value={customSeqInput}
+                  onChange={(e) => setCustomSeqInput(e.target.value.replace(/[^0-9]/g, ""))}
+                  style={{ width: 62, border: "none", outline: "none", fontSize: 11.5, fontWeight: 800, color: "#0F172A", textAlign: "center", fontFamily: "monospace" }}
+                  title="Ketik nomor PO berjalan (misal 535) agar otomatis sinkron dengan Form Pemotongan Kain"
+                />
+              </div>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#FFF", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 6px" }}>
+                <button onClick={() => { setCustomSeqInput(""); setSeqOffset((p) => p - 1); }} title="Mundurkan nomor urut (cetak ulang)" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>−</button>
+                <span style={{ fontSize: 10.5, fontWeight: 700, color: "#334155", minWidth: 42, textAlign: "center" }}>{customSeqInput ? "Custom" : seqOffset === 0 ? "Auto" : seqOffset > 0 ? `+${seqOffset}` : seqOffset}</span>
+                <button onClick={() => { setCustomSeqInput(""); setSeqOffset((p) => p + 1); }} title="Majukan nomor urut" style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 900, fontSize: 12, padding: "0 4px" }}>+</button>
+                {(seqOffset !== 0 || storedLastNum > dbBaseCount || customSeqInput !== "") && (
+                  <button onClick={resetSeqToDb} title="Kembalikan urutan sesuai data terakhir di sistem" style={{ border: "none", background: "#F1F5F9", borderRadius: 4, cursor: "pointer", fontSize: 10, fontWeight: 700, padding: "1px 5px", color: "#475569" }}>Reset</button>
+                )}
+              </div>
             </div>
           </div>
         </div>
