@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Printer, ArrowLeft, Layers, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
+import { discoverLq310Printers, lq310PrintRaw, lq310ResetQueue, lq310TestPrint } from "@/lib/lq310-client";
 
 export default function CetakPOPotonganPage() {
   const { id } = useParams();
@@ -16,6 +17,7 @@ export default function CetakPOPotonganPage() {
   const [printers, setPrinters] = useState<string[]>([]);
   const [selectedPrinter, setSelectedPrinter] = useState<string>("");
   const [detectedLq310, setDetectedLq310] = useState<string | null>(null);
+  const [printerMode, setPrinterMode] = useState<"server" | "bridge">("server");
   const [printerStatus, setPrinterStatus] = useState<{ state: string; pendingJobs: number; statusText: string } | null>(null);
   const [isPrintingRaw, setIsPrintingRaw] = useState(false);
   const [isResettingQueue, setIsResettingQueue] = useState(false);
@@ -86,12 +88,10 @@ export default function CetakPOPotonganPage() {
 
   async function loadPrinters(targetPrinter?: string) {
     try {
-      const qs = targetPrinter ? `?printer=${encodeURIComponent(targetPrinter)}` : "";
-      const res = await fetch(`/api/print-lq310${qs}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const d = await res.json();
-      setPrinters(Array.isArray(d.printers) ? d.printers : []);
-      setDetectedLq310(d.detectedLq310 || null);
+      const d = await discoverLq310Printers(targetPrinter);
+      setPrinterMode(d.mode);
+      setPrinters(d.printers);
+      setDetectedLq310(d.detectedLq310);
       if (d.printerStatus) setPrinterStatus(d.printerStatus);
       if (!targetPrinter && d.detectedLq310) {
         setSelectedPrinter(d.detectedLq310);
@@ -103,17 +103,9 @@ export default function CetakPOPotonganPage() {
     setPrintFeedback(null);
     setIsResettingQueue(true);
     try {
-      const res = await fetch("/api/print-lq310", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reset_queue",
-          printerName: selectedPrinter || detectedLq310 || undefined,
-        }),
-      });
-      const data = await res.json();
+      const { ok, data } = await lq310ResetQueue(printerMode, selectedPrinter || detectedLq310 || undefined);
       if (data.printerStatus) setPrinterStatus(data.printerStatus);
-      if (res.ok && data.ok) {
+      if (ok) {
         setPrintFeedback({ type: "ok", text: data.message });
       } else {
         setPrintFeedback({ type: "err", text: data.error || "Gagal membersihkan antrean printer" });
@@ -129,17 +121,9 @@ export default function CetakPOPotonganPage() {
     setPrintFeedback(null);
     setIsTestingPrint(true);
     try {
-      const res = await fetch("/api/print-lq310", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "test_print",
-          printerName: selectedPrinter || detectedLq310 || undefined,
-        }),
-      });
-      const data = await res.json();
+      const { ok, data } = await lq310TestPrint(printerMode, selectedPrinter || detectedLq310 || undefined);
       if (data.printerStatus) setPrinterStatus(data.printerStatus);
-      if (res.ok && data.ok) {
+      if (ok) {
         setPrintFeedback({ type: "ok", text: data.message });
         setTimeout(() => loadPrinters(selectedPrinter || detectedLq310 || undefined), 2000);
       } else {
@@ -164,31 +148,26 @@ export default function CetakPOPotonganPage() {
       setIsPrintingRaw(true);
     }
     try {
-      const res = await fetch("/api/print-lq310", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pemotongan,
-          tukang: tp,
-          pengaturan,
-          options: {
-            paperSize,
-            ply: activePly === "all" ? "ncr" : activePly,
-            printerName: selectedPrinter || undefined,
-            tearOffMm,
-            pullBackBeforePrint,
-            previewOnly,
-          },
-        }),
+      const { ok, data } = await lq310PrintRaw(printerMode, {
+        pemotongan,
+        tukang: tp,
+        pengaturan,
+        options: {
+          paperSize,
+          ply: activePly === "all" ? "ncr" : activePly,
+          printerName: selectedPrinter || detectedLq310 || undefined,
+          tearOffMm,
+          pullBackBeforePrint,
+          previewOnly,
+        },
       });
-      const data = await res.json();
       if (previewOnly) {
         if (data.ok && data.previewText) {
           setRawPreviewText(data.previewText);
         }
         return;
       }
-      if (res.ok && data.ok) {
+      if (ok) {
         setPrintFeedback({ type: "ok", text: data.message || "Berhasil mencetak ke Epson LQ-310!" });
       } else {
         setPrintFeedback({ type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" });

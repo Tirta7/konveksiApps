@@ -759,6 +759,7 @@ export async function POST(req: NextRequest) {
     const tearOffMm = Math.max(0, Math.min(60, Number(body?.options?.tearOffMm) || 0));
     const pullBackBeforePrint = body?.options?.pullBackBeforePrint === true;
     const previewOnly = body?.options?.previewOnly === true;
+    const returnRawBase64 = body?.options?.returnRawBase64 === true;
 
     if (docType === "po_jahit") {
       if (!po || !po.id) {
@@ -782,21 +783,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, previewText });
     }
 
-    if (!printerName) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "NO_LQ310_PRINTER",
-          printers,
-          error:
-            "Printer Epson LQ-310 belum terdeteksi di sistem macOS. Colokkan kabel USB LQ-310 dan tambahkan printer di System Settings -> Printers & Scanners (atau sebagai Raw Queue CUPS).",
-        },
-        { status: 404 }
-      );
-    }
-
-    // Auto-enable agar printer tidak pernah tertahan dalam status disabled/paused
-    tryEnablePrinter(printerName);
+    const docLabel =
+      docType === "po_jahit"
+        ? cleanAscii(po.noPo || `PO-${po.id}`)
+        : docType === "ceklist_kain"
+          ? "Form Ceklist Kain & Hasil Potong"
+          : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
 
     const rawData =
       docType === "po_jahit"
@@ -805,12 +797,28 @@ export async function POST(req: NextRequest) {
           ? buildEscpCeklistKain({ kainList, pengaturan, sizes, tukangNama, modelNama, tanggalBeli, noPotong, paperSize, tearOffMm, pullBackBeforePrint, plainPreview: false })
           : buildEscpPoPotongan({ pemotongan, tukang, pengaturan, paperSize, ply, tearOffMm, pullBackBeforePrint, plainPreview: false });
 
-    const docLabel =
-      docType === "po_jahit"
-        ? cleanAscii(po.noPo || `PO-${po.id}`)
-        : docType === "ceklist_kain"
-          ? "Form Ceklist Kain & Hasil Potong"
-          : `PO-POT-${String(pemotongan.id).padStart(4, "0")}`;
+    // Mode Local Bridge (Docker / Cloud -> browser -> 127.0.0.1:9191 -> USB LQ-310)
+    if (returnRawBase64) {
+      const rawBase64 = Buffer.from(rawData, "latin1").toString("base64");
+      return NextResponse.json({ ok: true, rawBase64, docLabel, paperSize });
+    }
+
+    if (!printerName) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "NO_LQ310_PRINTER",
+          printers,
+          error:
+            "Printer Epson LQ-310 belum terdeteksi di server. Jika memakai Docker/Online, jalankan start-lq310-bridge di komputer yang tercolok printer lalu klik Cek Ulang.",
+        },
+        { status: 404 }
+      );
+    }
+
+    // Auto-enable agar printer tidak pernah tertahan dalam status disabled/paused
+    tryEnablePrinter(printerName);
+
     const tmpFile = path.join(os.tmpdir(), `lq310_${docType}_${Date.now()}.prn`);
     fs.writeFileSync(tmpFile, Buffer.from(rawData, "latin1"));
 
