@@ -383,7 +383,12 @@ export default function CetakPOPage() {
                 <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Total Order Jahit</td>
                 <td style={{ padding: "1.5px 8px 1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: <strong>{totalPcs} PCS</strong></td>
                 <td style={{ whiteSpace: "nowrap", padding: "1.5px 6px 1.5px 0", fontWeight: 700, verticalAlign: "top" }}>Asal Bahan / Lot</td>
-                <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>: {pemotongan ? `PO-POT-${String(pemotongan.id).padStart(4, "0")} (${pemotongan.nama_barang || "Bahan Utama"})` : "Pemotongan Kain"}</td>
+                <td style={{ padding: "1.5px 0", wordBreak: "break-word", verticalAlign: "top" }}>
+                  : {pemotongan ? `PO-POT-${String(pemotongan.id).padStart(4, "0")} (${pemotongan.nama_barang || "Bahan Utama"})` : "Pemotongan Kain"}
+                  {pemotongan?.tukang_potong_nama ? (
+                    <> · Tukang Potong: <strong>{String(pemotongan.tukang_potong_nama).toUpperCase()}{pemotongan.tukang_potong_kode ? ` [${pemotongan.tukang_potong_kode}]` : ""}</strong></>
+                  ) : null}
+                </td>
               </tr>
             </tbody>
           </table>

@@ -418,8 +418,11 @@ function buildEscpSpkJahit(payload: {
   const colL = 42;
   const colR = W - colL;
   const vendorLabel = `${cleanAscii(vendor?.nama || "-")}${vendor?.kodeVendor ? ` [${cleanAscii(vendor.kodeVendor)}]` : ""}`;
+  const tukangPotLabel = pemotongan?.tukang_potong_nama
+    ? ` | Potong: ${cleanAscii(pemotongan.tukang_potong_nama).toUpperCase()}${pemotongan.tukang_potong_kode ? ` [${cleanAscii(pemotongan.tukang_potong_kode)}]` : ""}`
+    : "";
   const asalLot = pemotongan
-    ? `PO-POT-${String(pemotongan.id).padStart(4, "0")} (${cleanAscii(pemotongan.nama_barang || "Kain")})`
+    ? `PO-POT-${String(pemotongan.id).padStart(4, "0")} (${cleanAscii(pemotongan.nama_barang || "Kain")})${tukangPotLabel}`
     : "Pemotongan Kain";
 
   lines.push(
