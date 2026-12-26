@@ -2043,6 +2043,7 @@ export default function PemotonganKainPage() {
 
                             {availableRolls.length > 0 ? (() => {
                               const q = rollSearch.trim().toLowerCase();
+                              const qDot = q.replace(/,/g, ".");
                               const indexedRolls = availableRolls.map((roll, i) => {
                                 const rollMeter = typeof roll === "object" ? Number(roll.meter || 0) : Number(roll || 0);
                                 const isSelected = form.selectedRolls.some(r => r.id === roll.id);
@@ -2050,33 +2051,98 @@ export default function PemotonganKainPage() {
                               });
                               const nonEmptyRolls = indexedRolls.filter(x => x.rollMeter > 0 || x.isSelected);
                               const hiddenZeroCount = indexedRolls.length - nonEmptyRolls.length;
+
+                              // Parser pintar: bedakan koma desimal ("130,8") vs koma pemisah roll ("120, 130,8, 110,2")
+                              const parseBatchRollMeters = (input: string): number[] => {
+                                const raw = input.trim();
+                                if (!raw || raw.startsWith("#")) return [];
+                                const roughTokens = raw
+                                  .split(/(?:\s*,\s+|\s*[;\n]+\s*|\s+)/)
+                                  .map(t => t.replace(/^,+|,+$/g, "").trim())
+                                  .filter(Boolean);
+                                const out: number[] = [];
+                                for (const tok of roughTokens) {
+                                  const parts = tok.split(/,(?=\d{2,}(?:[.,]\d+)?(?:$|,))/);
+                                  for (const part of parts) {
+                                    const cleaned = part.trim().replace(/m$/i, "").replace(",", ".");
+                                    if (!/^\d+(?:\.\d+)?$/.test(cleaned)) continue;
+                                    const n = Number(cleaned);
+                                    if (Number.isFinite(n) && n > 0) out.push(n);
+                                  }
+                                }
+                                return out;
+                              };
+
+                              const batchTargets = parseBatchRollMeters(rollSearch);
+                              const isBatchMode = batchTargets.length >= 2;
+
+                              // Simulasi pencocokan batch terhadap roll yang belum terpilih (duplikat meter misal "120, 120" ambil 2 roll berbeda)
+                              const claimedIds = new Set(form.selectedRolls.map(r => String(r.id)));
+                              const batchMatches = batchTargets.map(target => {
+                                const found = nonEmptyRolls.find(
+                                  x => !claimedIds.has(String(x.roll.id)) && Math.abs(x.rollMeter - target) < 0.01
+                                );
+                                if (found) claimedIds.add(String(found.roll.id));
+                                return { target, matched: found || null };
+                              });
+                              const matchedRollsToAdd = batchMatches.filter(m => m.matched).map(m => m.matched!.roll);
+                              const missingMeters = batchMatches.filter(m => !m.matched).map(m => m.target);
+
+                              const handleApplyBatchSelect = () => {
+                                if (matchedRollsToAdd.length === 0) {
+                                  toast.error("Tidak ada roll tersedia yang cocok dengan angka meter tersebut.");
+                                  return;
+                                }
+                                const nextSelected = [...form.selectedRolls, ...matchedRollsToAdd];
+                                const totalMeter = Math.round(nextSelected.reduce((s, r) => s + (Number(r.meter) || 0), 0) * 1000) / 1000;
+                                setForm({ ...form, selectedRolls: nextSelected, meter_kain: totalMeter });
+                                setRollSearch("");
+                                if (missingMeters.length > 0) {
+                                  toast.success(
+                                    `${matchedRollsToAdd.length} roll dipilih otomatis · ${missingMeters.length} tidak ditemukan: ${missingMeters.map(m => `${m}m`).join(", ")}`
+                                  );
+                                } else {
+                                  toast.success(`${matchedRollsToAdd.length} roll berhasil dipilih otomatis!`);
+                                }
+                              };
+
                               const filteredRolls = q
-                                ? nonEmptyRolls.filter(({ roll, idx, rollMeter }) => {
-                                    const numStr = String(idx + 1);
-                                    const meterStr = String(rollMeter);
-                                    const labelStr = `roll #${numStr} ${meterStr}m ${roll?.id || ""}`.toLowerCase();
-                                    return (
-                                      labelStr.includes(q) ||
-                                      meterStr.includes(q.replace(/m$/i, "")) ||
-                                      numStr === q.replace(/^#/, "")
-                                    );
-                                  })
+                                ? isBatchMode
+                                  ? nonEmptyRolls.filter(({ rollMeter }) =>
+                                      batchTargets.some(t => Math.abs(rollMeter - t) < 0.01)
+                                    )
+                                  : nonEmptyRolls.filter(({ roll, idx, rollMeter }) => {
+                                      const numStr = String(idx + 1);
+                                      const meterStr = String(rollMeter);
+                                      const labelStr = `roll #${numStr} ${meterStr}m ${roll?.id || ""}`.toLowerCase();
+                                      return (
+                                        labelStr.includes(qDot) ||
+                                        meterStr.includes(qDot.replace(/m$/i, "")) ||
+                                        numStr === q.replace(/^#/, "")
+                                      );
+                                    })
                                 : nonEmptyRolls;
 
                               return (
                                 <>
-                                  <div style={{ position: "relative", marginBottom: 8 }}>
+                                  <div style={{ position: "relative", marginBottom: 6 }}>
                                     <Search size={13} style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", color: "#64748B", pointerEvents: "none" }} />
                                     <input
                                       type="text"
                                       value={rollSearch}
                                       onChange={e => setRollSearch(e.target.value)}
-                                      placeholder="Cari roll (ketik meter misal: 142, 96 atau nomor #15)..."
+                                      onKeyDown={e => {
+                                        if (e.key === "Enter" && batchTargets.length >= 1) {
+                                          e.preventDefault();
+                                          handleApplyBatchSelect();
+                                        }
+                                      }}
+                                      placeholder="Cari atau pilih cepat sekaligus (misal: 120, 130,8, 110,2 lalu Enter)..."
                                       style={{
                                         width: "100%",
                                         padding: "6px 28px 6px 28px",
                                         borderRadius: 8,
-                                        border: "1px solid #CBD5E1",
+                                        border: isBatchMode ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
                                         background: "#FFFFFF",
                                         fontSize: 11.5,
                                         color: "#0F172A",
@@ -2111,6 +2177,49 @@ export default function PemotonganKainPage() {
                                       </button>
                                     )}
                                   </div>
+
+                                  {/* BAR PILIH CEPAT BATCH / ENTER (PINTAR BEDAKAN KOMA DESIMAL VS PEMISAH) */}
+                                  {batchTargets.length >= 1 && (
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 8, padding: "6px 8px", marginBottom: 6 }}>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+                                        {batchMatches.map((m, mi) => (
+                                          <span
+                                            key={mi}
+                                            style={{
+                                              fontSize: 10,
+                                              fontWeight: 800,
+                                              padding: "2px 6px",
+                                              borderRadius: 5,
+                                              background: m.matched ? "#DCFCE7" : "#FEE2E2",
+                                              color: m.matched ? "#15803D" : "#B91C1C",
+                                              border: m.matched ? "1px solid #86EFAC" : "1px solid #FECACA",
+                                            }}
+                                            title={m.matched ? `Cocok dengan Roll #${m.matched.idx + 1} (${m.matched.rollMeter}m)` : "Tidak ada roll sisa dengan panjang ini"}
+                                          >
+                                            {m.matched ? "✓" : "✕"} {m.target}m
+                                          </span>
+                                        ))}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={handleApplyBatchSelect}
+                                        disabled={matchedRollsToAdd.length === 0}
+                                        style={{
+                                          border: "none",
+                                          borderRadius: 6,
+                                          padding: "4px 10px",
+                                          fontSize: 10.5,
+                                          fontWeight: 800,
+                                          cursor: matchedRollsToAdd.length > 0 ? "pointer" : "not-allowed",
+                                          background: matchedRollsToAdd.length > 0 ? "#2563EB" : "#CBD5E1",
+                                          color: "#FFFFFF",
+                                          whiteSpace: "nowrap",
+                                        }}
+                                      >
+                                        ⚡ Pilih {matchedRollsToAdd.length} Roll (Enter)
+                                      </button>
+                                    </div>
+                                  )}
 
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10, color: "#64748B", marginBottom: 6 }}>
                                     <span>
