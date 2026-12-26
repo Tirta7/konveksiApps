@@ -767,7 +767,7 @@ export default function BarangPage() {
                                     🛒 Pemetaan Varian Marketplace Terhubung ({item.marketplace_mappings.length} Varian)
                                   </span>
                                   <span style={{ fontSize: 11, color: "#047857", background: "#ECFDF5", border: "1px solid #A7F3D0", padding: "2px 8px", borderRadius: 6, fontWeight: 700 }}>
-                                    {item.marketplace_mappings[0]?.shop_name || "Shopee (lavaira.id)"}
+                                    {item.marketplace_mappings[0]?.shop_name || "Marketplace"}
                                   </span>
                                 </div>
                                 <button
@@ -1032,7 +1032,7 @@ export default function BarangPage() {
 
             <div style={{ padding: "20px 24px", maxHeight: "65vh", overflowY: "auto" }}>
               <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 10, padding: "10px 14px", marginBottom: 16, fontSize: 12, color: "#1E40AF", lineHeight: 1.5 }}>
-                ℹ️ Varian ini terhubung secara langsung dengan katalog toko <b>Shopee & TikTok (lavaira.id)</b>. Saat customer checkout pesanan di marketplace, sistem ERP akan memotong stok varian ukuran dan kode SKU yang cocok di bawah ini:
+                ℹ️ Varian ini terhubung secara langsung dengan katalog toko <b>Marketplace (Shopee / TikTok)</b> Anda. Saat customer checkout pesanan di marketplace, sistem ERP akan memotong stok varian ukuran dan kode SKU yang cocok di bawah ini:
               </div>
 
               <div style={{ border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
@@ -1180,7 +1180,7 @@ export default function BarangPage() {
                       <AlertTriangle size={13} /> TINJAUAN PERUBAHAN STOK
                     </span>
                     <span style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
-                      Toko: <b>Shopee (lavaira.id)</b>
+                      Toko: <b>{confirmSyncData.item?.marketplace_mappings?.[0]?.shop_name || "Marketplace Terhubung"}</b>
                     </span>
                   </div>
 
