@@ -49,6 +49,22 @@ export default function PembelianPage() {
   const [viewRolls, setViewRolls] = useState<{ itemName: string; rolls: any[] } | null>(null);
   const [selectedPoDetail, setSelectedPoDetail] = useState<any | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingPo, setEditingPo] = useState<{
+    id: number;
+    uid: string;
+    tanggal: string;
+    supplier_id: string;
+    status: "PO" | "Dikirim" | "Diterima";
+    metode_pembayaran: "Cash" | "Transfer" | "Tempo" | "Hutang";
+    catatan: string;
+    items: {
+      nama_kain: string;
+      warna: string;
+      harga_meter: string;
+      roll_details: string[];
+    }[];
+  } | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // New PO Form state
@@ -316,8 +332,9 @@ export default function PembelianPage() {
         let details: number[] = [];
         if (it.roll_details_text && it.roll_details_text.trim()) {
           details = it.roll_details_text
-            .split(/[,;\n]+/)
-            .map(s => Number(s.trim()))
+            .split(/[;\n]+|\s+/)
+            .flatMap(token => token.includes(",") && !/^\d+,\d+$/.test(token.trim()) ? token.split(",") : [token])
+            .map(s => Number(s.trim().replace(",", ".")))
             .filter(n => !isNaN(n) && n > 0);
         } else if (it.roll && Number(it.roll) > 0 && it.meter) {
           // Auto split equally if not manually typed
@@ -373,6 +390,85 @@ export default function PembelianPage() {
       toast.error("Terjadi kesalahan sistem saat membuat PO");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const parseEditDecimal = (val: string | number) => {
+    const n = Number(String(val ?? "").trim().replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const openEditPo = (po: any) => {
+    setEditingPo({
+      id: po.id,
+      uid: po.uid || `POK-${String(po.id).padStart(4, "0")}`,
+      tanggal: po.tanggal || new Date().toISOString().split("T")[0],
+      supplier_id: String(po.supplier_id || ""),
+      status: (po.status || "Diterima") as any,
+      metode_pembayaran: (po.metode_pembayaran || "Tempo") as any,
+      catatan: po.catatan || "",
+      items: (po.items || []).map((it: any) => ({
+        nama_kain: String(it.nama_kain || ""),
+        warna: String(it.warna || ""),
+        harga_meter: String(it.harga_meter ?? ""),
+        roll_details:
+          Array.isArray(it.roll_details) && it.roll_details.length > 0
+            ? it.roll_details.map((rd: any) => {
+                const n = parseEditDecimal(rd);
+                return String(n);
+              })
+            : [String(parseEditDecimal(it.meter || 0))],
+      })),
+    });
+  };
+
+  const handleSaveEditPo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPo) return;
+    if (!editingPo.supplier_id) return toast.error("Supplier wajib dipilih");
+    setIsSavingEdit(true);
+    try {
+      const normalizedItems = editingPo.items.map((it) => {
+        const cleanedRolls = it.roll_details.map((rd) => String(Math.round(parseEditDecimal(rd) * 1000) / 1000));
+        const meter = Math.round(cleanedRolls.reduce((s, v) => s + parseEditDecimal(v), 0) * 1000) / 1000;
+        const harga_meter = Math.max(0, parseEditDecimal(it.harga_meter));
+        return {
+          nama_kain: it.nama_kain,
+          warna: it.warna,
+          roll: cleanedRolls.length,
+          meter,
+          harga_meter,
+          subtotal: Math.round(meter * harga_meter),
+          roll_details: cleanedRolls,
+        };
+      });
+
+      const res = await fetch("/api/pembelian", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "edit",
+          id: editingPo.id,
+          tanggal: editingPo.tanggal,
+          supplier_id: Number(editingPo.supplier_id),
+          status: editingPo.status,
+          metode_pembayaran: editingPo.metode_pembayaran,
+          catatan: editingPo.catatan,
+          items: normalizedItems,
+        }),
+      });
+      if (res.ok) {
+        toast.success(`${editingPo.uid} diperbarui! Stok Kain & Buku Hutang otomatis tersinkron.`);
+        setEditingPo(null);
+        fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || "Gagal menyimpan perubahan PO");
+      }
+    } catch {
+      toast.error("Gagal menghubungi server saat menyimpan edit PO");
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -962,6 +1058,26 @@ export default function PembelianPage() {
                       {/* AKSI */}
                       <td style={{ padding: "14px 18px", textAlign: "right", verticalAlign: "top" }}>
                         <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>
+                          <button 
+                            onClick={() => openEditPo(item)}
+                            style={{ 
+                              padding: "6px 11px", 
+                              fontSize: 12, 
+                              display: "inline-flex", 
+                              alignItems: "center", 
+                              gap: 5, 
+                              fontWeight: 700,
+                              borderRadius: 8,
+                              border: "1px solid #FDE68A",
+                              background: "#FFFBEB",
+                              color: "#B45309",
+                              cursor: "pointer"
+                            }}
+                            title="Edit panjang roll (termasuk roll 0m), harga/m, & sinkronkan hutang otomatis"
+                          >
+                            <Edit size={13} color="#D97706" /> Edit
+                          </button>
+
                           <button 
                             onClick={() => setSelectedPoDetail(item)}
                             style={{ 
@@ -1679,6 +1795,231 @@ export default function PembelianPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL EDIT PO PEMBELIAN (PERBAIKI ROLL 0m, HARGA/M, AUTO-SYNC STOK & HUTANG) */}
+      {editingPo && (() => {
+        const zeroRollCount = editingPo.items.reduce(
+          (sum, it) => sum + it.roll_details.filter((rd) => parseEditDecimal(rd) <= 0).length,
+          0
+        );
+        const editGrandTotal = editingPo.items.reduce((sum, it) => {
+          const m = it.roll_details.reduce((s, v) => s + parseEditDecimal(v), 0);
+          return sum + Math.round(m * Math.max(0, parseEditDecimal(it.harga_meter)));
+        }, 0);
+
+        return (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.65)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1050, padding: 16 }}>
+            <div style={{ background: "white", width: "100%", maxWidth: 880, maxHeight: "90vh", borderRadius: 16, overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.3)" }}>
+              <div style={{ padding: "16px 24px", borderBottom: "1px solid #E2E8F0", background: "#F8FAFC", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900, color: "#0F172A" }}>
+                    Edit Pembelian Kain · {editingPo.uid}
+                  </h3>
+                  <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>
+                    Mendukung angka desimal koma (,) maupun titik (.) · Stok Kain Gudang &amp; Buku Hutang otomatis diperbarui.
+                  </div>
+                </div>
+                <button type="button" onClick={() => setEditingPo(null)} style={{ border: "none", background: "#E2E8F0", borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#334155" }}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form id="form-edit-po" onSubmit={handleSaveEditPo} style={{ padding: "18px 24px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+                {zeroRollCount > 0 && (
+                  <div style={{ background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", borderRadius: 10, padding: "10px 14px", fontSize: 12, fontWeight: 700 }}>
+                    ⚠️ Ditemukan {zeroRollCount} roll bernilai 0m (ditandai kotak merah di bawah). Silakan isi panjang meter aslinya (boleh pakai koma, misal 124,5).
+                  </div>
+                )}
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Tanggal</label>
+                    <input type="date" value={editingPo.tanggal} onChange={(e) => setEditingPo({ ...editingPo, tanggal: e.target.value })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5 }} />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Supplier</label>
+                    <select value={editingPo.supplier_id} onChange={(e) => setEditingPo({ ...editingPo, supplier_id: e.target.value })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, background: "#FFF" }}>
+                      <option value="">-- Pilih Supplier --</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>{s.nama_supplier}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Pembayaran</label>
+                    <select value={editingPo.metode_pembayaran} onChange={(e) => setEditingPo({ ...editingPo, metode_pembayaran: e.target.value as any })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, background: "#FFF" }}>
+                      <option value="Tempo">Tempo (Hutang)</option>
+                      <option value="Cash">Cash / Tunai</option>
+                      <option value="Transfer">Transfer Bank</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Status</label>
+                    <select value={editingPo.status} onChange={(e) => setEditingPo({ ...editingPo, status: e.target.value as any })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, background: "#FFF" }}>
+                      <option value="Diterima">Diterima (Masuk Stok)</option>
+                      <option value="Dikirim">Dikirim</option>
+                      <option value="PO">PO</option>
+                    </select>
+                  </div>
+                </div>
+
+                {editingPo.items.map((it, itemIdx) => {
+                  const totalMeterItem = Math.round(it.roll_details.reduce((s, v) => s + parseEditDecimal(v), 0) * 1000) / 1000;
+                  const subtotalItem = Math.round(totalMeterItem * Math.max(0, parseEditDecimal(it.harga_meter)));
+                  return (
+                    <div key={itemIdx} style={{ border: "1px solid #E2E8F0", borderRadius: 12, padding: 14, background: "#F8FAFC" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr 1fr", gap: 10, marginBottom: 10 }}>
+                        <div>
+                          <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>Nama Kain</label>
+                          <input
+                            type="text"
+                            value={it.nama_kain}
+                            onChange={(e) => {
+                              const next = [...editingPo.items];
+                              next[itemIdx] = { ...next[itemIdx], nama_kain: e.target.value };
+                              setEditingPo({ ...editingPo, items: next });
+                            }}
+                            style={{ width: "100%", padding: "6px 10px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 700, background: "#FFF" }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>Warna</label>
+                          <input
+                            type="text"
+                            value={it.warna}
+                            onChange={(e) => {
+                              const next = [...editingPo.items];
+                              next[itemIdx] = { ...next[itemIdx], warna: e.target.value };
+                              setEditingPo({ ...editingPo, items: next });
+                            }}
+                            style={{ width: "100%", padding: "6px 10px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, background: "#FFF" }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>Harga/m (Rp)</label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="Contoh: 28000"
+                            value={it.harga_meter}
+                            onChange={(e) => {
+                              const next = [...editingPo.items];
+                              next[itemIdx] = { ...next[itemIdx], harga_meter: e.target.value };
+                              setEditingPo({ ...editingPo, items: next });
+                            }}
+                            style={{ width: "100%", padding: "6px 10px", borderRadius: 7, border: "1.5px solid #93C5FD", fontSize: 12.5, fontWeight: 800, background: "#FFF" }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>Total ({it.roll_details.length} Roll)</label>
+                          <div style={{ fontSize: 12.5, fontWeight: 900, color: "#0F172A", paddingTop: 5 }}>
+                            {totalMeterItem.toLocaleString("id-ID")} m · Rp {subtotalItem.toLocaleString("id-ID")}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: "#334155" }}>
+                          Rincian Panjang Meter per Roll (boleh pakai koma `,` atau titik `.`):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...editingPo.items];
+                            next[itemIdx] = { ...next[itemIdx], roll_details: [...next[itemIdx].roll_details, "0"] };
+                            setEditingPo({ ...editingPo, items: next });
+                          }}
+                          style={{ fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 6, border: "1px solid #BFDBFE", background: "#EFF6FF", color: "#2563EB", cursor: "pointer" }}
+                        >
+                          + Tambah Roll
+                        </button>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))", gap: 6, maxHeight: 240, overflowY: "auto", padding: 2 }}>
+                        {it.roll_details.map((rd, rIdx) => {
+                          const isZero = parseEditDecimal(rd) <= 0;
+                          return (
+                            <div
+                              key={rIdx}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                                background: isZero ? "#FEF2F2" : "#FFFFFF",
+                                border: isZero ? "1.5px solid #EF4444" : "1px solid #CBD5E1",
+                                borderRadius: 7,
+                                padding: "4px 6px",
+                              }}
+                            >
+                              <span style={{ fontSize: 10.5, fontWeight: 800, color: isZero ? "#DC2626" : "#64748B", minWidth: 22 }}>
+                                #{rIdx + 1}
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={rd}
+                                onChange={(e) => {
+                                  const next = [...editingPo.items];
+                                  const rolls = [...next[itemIdx].roll_details];
+                                  rolls[rIdx] = e.target.value;
+                                  next[itemIdx] = { ...next[itemIdx], roll_details: rolls };
+                                  setEditingPo({ ...editingPo, items: next });
+                                }}
+                                style={{ width: "100%", border: "none", outline: "none", background: "transparent", fontSize: 12.5, fontWeight: 800, color: isZero ? "#DC2626" : "#0F172A" }}
+                              />
+                              {it.roll_details.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = [...editingPo.items];
+                                    next[itemIdx] = {
+                                      ...next[itemIdx],
+                                      roll_details: next[itemIdx].roll_details.filter((_, i) => i !== rIdx),
+                                    };
+                                    setEditingPo({ ...editingPo, items: next });
+                                  }}
+                                  style={{ border: "none", background: "transparent", color: "#94A3B8", cursor: "pointer", padding: 0, display: "flex" }}
+                                  title="Hapus roll ini"
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 10, padding: "12px 16px" }}>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: "#1E40AF" }}>Total Tagihan / Hutang Baru</div>
+                    <div style={{ fontSize: 10.5, color: "#3B82F6" }}>Otomatis memperbarui Stok Kain Gudang &amp; Buku Hutang Usaha</div>
+                  </div>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: "#0F172A" }}>
+                    Rp {editGrandTotal.toLocaleString("id-ID")}
+                  </div>
+                </div>
+              </form>
+
+              <div style={{ padding: "14px 24px", borderTop: "1px solid #E2E8F0", background: "#F8FAFC", display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                <button type="button" onClick={() => setEditingPo(null)} style={{ padding: "8px 16px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFF", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  form="form-edit-po"
+                  disabled={isSavingEdit}
+                  style={{ padding: "8px 20px", borderRadius: 8, border: "none", background: "#2563EB", color: "#FFF", fontSize: 13, fontWeight: 800, cursor: isSavingEdit ? "not-allowed" : "pointer", opacity: isSavingEdit ? 0.7 : 1 }}
+                >
+                  {isSavingEdit ? "Menyimpan..." : "Simpan Perubahan (Auto-Sync Stok & Hutang)"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

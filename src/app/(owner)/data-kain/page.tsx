@@ -211,10 +211,17 @@ export default function DataKainPage() {
     }
 
     try {
+      const normalizedPayload = {
+        ...beliForm,
+        items: beliForm.items.map((it) => ({
+          ...it,
+          roll_details: (it.roll_details || []).map((rd) => String(rd ?? "").trim().replace(",", ".")),
+        })),
+      };
       const res = await fetch("/api/pembelian", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(beliForm)
+        body: JSON.stringify(normalizedPayload),
       });
       if (res.ok) {
         toast.success("Pembelian berhasil disimpan!");
