@@ -822,7 +822,7 @@ export default function DataKainPage() {
                   </button>
                 </div>
 
-                <div style={{ padding: "18px 22px 22px", overflowY: "auto", background: "#F8FAFC" }}>
+                <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden", background: "#F8FAFC" }}>
                   {(!viewRolls.rolls || viewRolls.rolls.length === 0) ? (
                     <div style={{ textAlign: "center", color: "#64748B", padding: "40px 20px" }}>
                       <ShoppingCart size={32} color="#CBD5E1" style={{ margin: "0 auto 12px" }} />
@@ -874,8 +874,8 @@ export default function DataKainPage() {
 
                       return (
                         <>
-                          {/* TOOLBAR RINGKASAN + FILTER + SEARCH */}
-                          <div style={{ background: "white", padding: "12px 14px", borderRadius: 14, border: "1px solid #E2E8F0", marginBottom: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                          {/* PINNED TOOLBAR RINGKASAN + FILTER + SEARCH (TIDAK IKUT TERSCROLL) */}
+                          <div style={{ flexShrink: 0, background: "white", padding: "14px 22px", borderBottom: "1px solid #E2E8F0", boxShadow: "0 2px 8px rgba(15,23,42,0.04)", display: "flex", flexDirection: "column", gap: 10, zIndex: 2 }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                                 <span style={{ fontSize: 12, fontWeight: 800, color: "#059669", background: "#D1FAE5", padding: "4px 10px", borderRadius: 8 }}>
@@ -945,7 +945,8 @@ export default function DataKainPage() {
                             </div>
                           </div>
 
-                          {/* COMPACT ROLL GRID (STYLE GAMBAR 2) */}
+                          {/* SCROLLABLE AREA: COMPACT ROLL GRID */}
+                          <div style={{ flex: 1, overflowY: "auto", padding: "16px 22px 22px" }}>
                           {visible.length === 0 ? (
                             <div style={{ textAlign: "center", padding: "36px 16px", background: "white", borderRadius: 14, border: "1px dashed #CBD5E1", color: "#64748B" }}>
                               <div style={{ fontSize: 14, fontWeight: 700 }}>Tidak ada roll yang cocok dengan &quot;{rollModalSearch}&quot;</div>
@@ -1014,6 +1015,7 @@ export default function DataKainPage() {
                               })}
                             </div>
                           )}
+                          </div>
                         </>
                       );
                     })()
