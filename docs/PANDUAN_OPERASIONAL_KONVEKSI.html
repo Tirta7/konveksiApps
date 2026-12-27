@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Panduan Operasional Harian — Aplikasi Konveksi</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 14mm 16mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #0F172A;
+      font-size: 10.5pt;
+      line-height: 1.5;
+      margin: 0;
+      padding: 0;
+      background: #FFFFFF;
+    }
+    .cover-header {
+      background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
+      color: #FFFFFF;
+      padding: 20px 24px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+    .cover-header .badge {
+      display: inline-block;
+      background: rgba(255,255,255,0.16);
+      color: #E0F2FE;
+      font-size: 8.5pt;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .cover-header h1 {
+      margin: 0 0 6px 0;
+      font-size: 19pt;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+    }
+    .cover-header p {
+      margin: 0;
+      font-size: 10pt;
+      color: #CBD5E1;
+    }
+    h2 {
+      font-size: 13pt;
+      font-weight: 900;
+      color: #1E3A8A;
+      margin: 18px 0 8px 0;
+      padding-bottom: 4px;
+      border-bottom: 2px solid #DBEAFE;
+      page-break-after: avoid;
+    }
+    h3 {
+      font-size: 10.5pt;
+      font-weight: 800;
+      color: #0F172A;
+      margin: 12px 0 4px 0;
+      page-break-after: avoid;
+    }
+    p { margin: 4px 0 8px 0; }
+    ul, ol { margin: 4px 0 10px 0; padding-left: 20px; }
+    li { margin-bottom: 4px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px 0;
+      font-size: 9.5pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #CBD5E1;
+      padding: 7px 9px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #F1F5F9;
+      font-weight: 800;
+      color: #0F172A;
+    }
+    .box {
+      border-radius: 10px;
+      padding: 11px 14px;
+      margin: 10px 0 12px 0;
+      page-break-inside: avoid;
+    }
+    .box-blue { background: #EFF6FF; border: 1px solid #BFDBFE; }
+    .box-green { background: #ECFDF5; border: 1px solid #A7F3D0; }
+    .box-amber { background: #FFFBEB; border: 1px solid #FDE68A; }
+    .box-title {
+      font-weight: 900;
+      font-size: 10pt;
+      margin-bottom: 4px;
+      display: block;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 8px 0 12px 0;
+      page-break-inside: avoid;
+    }
+    .card {
+      border: 1px solid #E2E8F0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: #F8FAFC;
+    }
+    .step-pill {
+      display: inline-block;
+      background: #2563EB;
+      color: #FFFFFF;
+      font-size: 8.5pt;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-right: 5px;
+    }
+    .tag-yes {
+      display: inline-block;
+      background: #DCFCE7;
+      color: #15803D;
+      font-weight: 800;
+      font-size: 8.5pt;
+      padding: 1px 7px;
+      border-radius: 5px;
+    }
+    .tag-no {
+      display: inline-block;
+      background: #FEE2E2;
+      color: #B91C1C;
+      font-weight: 800;
+      font-size: 8.5pt;
+      padding: 1px 7px;
+      border-radius: 5px;
+    }
+    .code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #F1F5F9;
+      border: 1px solid #E2E8F0;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 9pt;
+      font-weight: 700;
+    }
+    .page-break { page-break-before: always; }
+    .footer-note {
+      margin-top: 16px;
+      padding-top: 8px;
+      border-top: 1px dashed #CBD5E1;
+      font-size: 8.5pt;
+      color: #64748B;
+      display: flex;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="cover-header">
+    <div class="badge">SOP Operasional Harian &amp; Panduan Admin</div>
+    <h1>Panduan Penggunaan Aplikasi Konveksi</h1>
+    <p>Alur Lengkap Produksi (Kain Masuk → Potong → CMT → Washing → Gudang), Aturan Draft vs Terbitkan SPK, Efisiensi Cetak 3-Ply, &amp; Checklist Pagi Hari.</p>
+  </div>
+
+  <h2>1. Checklist Rutin Setiap Pagi (3 Menit)</h2>
+  <p>Lakukan 4 pengecekan ini secara berurutan setiap pagi saat baru membuka aplikasi agar tidak ada barang macet atau laporan yang terlewat:</p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 7%;">No</th>
+        <th style="width: 26%;">Menu yang Dicek</th>
+        <th>Apa yang Harus Dilakukan</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td style="text-align:center; font-weight:800;">1</td>
+        <td><strong>🔔 Lonceng Notifikasi</strong><br/>(Pojok kiri atas)</td>
+        <td>Jika ada angka merah, klik langsung untuk melihat laporan setoran CMT/Washing yang <strong>Perlu ACC</strong> atau laporan <strong>Reject</strong>. Lakukan <strong>1-klik ✓ ACC Terima</strong> atau <strong>× Tolak</strong>.</td>
+      </tr>
+      <tr>
+        <td style="text-align:center; font-weight:800;">2</td>
+        <td><strong>⚡ Alur Produksi</strong></td>
+        <td>Gunakan filter <strong>Perlu ACC</strong> &amp; cek PO yang mendekati/melewati target selesai. Barang yang sudah di-ACC segera kirim ke pos berikutnya (<strong>Washing → Finishing → Gudang</strong>).</td>
+      </tr>
+      <tr>
+        <td style="text-align:center; font-weight:800;">3</td>
+        <td><strong>✂️ Pemotongan Kain</strong></td>
+        <td>Cek tab <strong>Draft</strong> (selesaikan input jika kertas ceklist tukang potong sudah kembali) dan cek kartu <strong>Sisa Stok Siap Jahit</strong> — klik <strong>+ PO Sisa</strong> agar potongan cepat dikirim ke CMT.</td>
+      </tr>
+      <tr>
+        <td style="text-align:center; font-weight:800;">4</td>
+        <td><strong>🧵 Data Kain</strong></td>
+        <td>Cek sisa roll kain mentah yang tersedia, lalu cetak <strong>Ceklist Potong</strong> untuk pekerjaan potong hari ini.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Efisiensi Cetak Invoice (Cukup 2 Dokumen — Anti Tumpuk Kertas!)</h2>
+  <p>Aplikasi memiliki 3 tombol cetak, namun dalam operasional harian Anda <strong>cukup mencetak 2 dokumen saja</strong> agar hemat kertas dan tidak membawa banyak invoice:</p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Menu</th>
+        <th style="width: 22%;">Nama Dokumen</th>
+        <th style="width: 14%;">Perlu Cetak?</th>
+        <th>Untuk Siapa &amp; Fungsinya</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Data Kain</strong> →<br/><em>Cetak Ceklist Potong</em></td>
+        <td>Nota Kain &amp; Form Ceklist Kosong</td>
+        <td><span class="tag-yes">✓ YA (1×)</span></td>
+        <td><strong>Diberikan ke Tukang Potong</strong> sebelum memotong. Tukang potong menulis manual Roll, Tikel, Pcs &amp; Size, lalu mengembalikan kertas ini ke Admin untuk diinput. <em>(Cukup 1 lembar, tidak wajib 3-ply.)</em></td>
+      </tr>
+      <tr>
+        <td><strong>Pemotongan Kain</strong> →<br/><em>Cetak (3-Ply)</em></td>
+        <td>SPK Potong</td>
+        <td><span class="tag-no">✕ LEWATI</span></td>
+        <td><strong>Tidak perlu dicetak</strong> jika potongan langsung diterbitkan menjadi PO ke CMT (cukup tersimpan digital di sistem). Hanya cetak jika butuh slip khusus tukang potong tanpa langsung kirim CMT.</td>
+      </tr>
+      <tr>
+        <td><strong>Daftar PO / SPK</strong> →<br/><em>Cetak</em></td>
+        <td><strong>SPK Jahit &amp; Surat Jalan (3-Ply NCR)</strong></td>
+        <td><span class="tag-yes">✓ YA (3-Ply)</span></td>
+        <td><strong>Ini satu-satunya invoice resmi 3-Ply</strong> (sudah lengkap: Roll/Tikel/Ikat, Warna, Aksesoris, Nama Tukang Potong, Supir):<br/>
+        • <strong>Putih</strong> = Arsip Kantor / Admin &nbsp;|&nbsp; <strong>Merah</strong> = Vendor CMT (untuk cair gaji) &nbsp;|&nbsp; <strong>Kuning</strong> = Gudang / Supir</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. Kapan Harus "Simpan Draft Saja" vs "Terbitkan SPK"?</h2>
+  <div class="grid-2">
+    <div class="card" style="border-color: #FDE68A; background: #FFFBEB;">
+      <span class="box-title" style="color: #B45309;">📝 Pilih "Simpan Draft Saja" JIKA:</span>
+      <ul style="margin-bottom:0; font-size:9.5pt;">
+        <li>Tukang potong <strong>masih proses memotong</strong> atau belum menyerahkan hasil hitungan pcs/size final.</li>
+        <li>Roll kain masih mungkin berubah (misal tukang potong mengambil roll lain dari tumpukan).</li>
+        <li>Anda hanya ingin mencatat sementara dulu sebelum dicek ulang.</li>
+        <li><strong>Efek di Sistem:</strong> Stok roll gudang <strong>BELUM dipotong</strong>, belum bisa dibuatkan PO ke CMT, dan <strong>GRATIS (tidak memotong kuota transaksi)</strong>.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-color: #A7F3D0; background: #ECFDF5;">
+      <span class="box-title" style="color: #047857;">✅ Pilih "Simpan Data Potongan &amp; Terbitkan SPK" JIKA:</span>
+      <ul style="margin-bottom:0; font-size:9.5pt;">
+        <li>Kertas ceklist dari tukang potong <strong>sudah final</strong> (roll, tikel, dan jumlah pcs tiap size sudah pasti).</li>
+        <li>Potongan sudah siap diserahkan/dibagikan ke Vendor CMT.</li>
+        <li><strong>Efek di Sistem:</strong> Roll yang dipilih otomatis ditandai <strong>HABIS / TERPAKAI</strong> (hilang dari pilihan potongan baru, tapi tetap tercatat di Data Kain), stok potongan masuk <strong>Siap Jahit</strong>, dan langsung muncul di dropdown <strong>Buat PO / SPK</strong>.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
+
+  <h2>4. Panduan Langkah Demi Langkah: Input Pemotongan Kain (6 Langkah)</h2>
+  <p>Buka menu <strong>Pemotongan Kain → + Catat Potongan Baru</strong> (atau klik <strong>Edit</strong> pada Draft yang sudah dibuat), lalu isi urut dari Langkah 1 sampai 6:</p>
+
+  <div class="box box-blue">
+    <span class="box-title"><span class="step-pill">Langkah 1</span> Informasi Dokumen, Model Pola &amp; Varian Warna</span>
+    <ul style="margin-bottom:0;">
+      <li><strong>Nomor PO Potong:</strong> Jika sebelumnya sudah cetak Ceklist Potong, klik chip nomor nota di bar antrean atas (misal <span class="code">GH-0535</span>) agar nomor PO otomatis sinkron, atau ketik manual nomor custom.</li>
+      <li><strong>Tanggal Potong &amp; Target Selesai:</strong> Isi tanggal potong dan target selesai jahit (wajib diisi sebagai acuan keterlambatan CMT).</li>
+      <li><strong>Tukang Potong &amp; Supir:</strong> Pilih Tukang Potong penanggung jawab. Supir bersifat opsional (bisa diisi saat cetak SPK Jahit).</li>
+      <li><strong>Model Pola &amp; Template Warna:</strong> Pilih Model Pola (misal <em>GOMBRONG</em>, <em>FALERIE</em>, <em>NINE</em>). Jika model sudah punya template warna, varian warna otomatis terisi! Untuk menyimpan template baru, isi daftar warna lalu klik <strong>💾 Simpan Template [MODEL]</strong>.</li>
+      <li><strong>Pembagian Pcs per Warna:</strong> Otomatis dibagi rata / prioritas sesuai total pcs di Langkah 5 (bisa dikunci per warna dengan ikon gembok 🔒).</li>
+    </ul>
+  </div>
+
+  <div class="box box-blue">
+    <span class="box-title"><span class="step-pill">Langkah 2</span> Alokasi Kain Mentah dari Gudang (Pilih Roll Pintar)</span>
+    <ul style="margin-bottom:0;">
+      <li>Pilih <strong>Kain Mentah</strong> di gudang — hanya roll yang masih <strong>Tersedia</strong> yang muncul (roll yang sudah dipotong di PO lain otomatis disembunyikan agar tidak terpakai dua kali).</li>
+      <li><strong>Input Cepat Batch Roll:</strong> Di kotak pencarian roll, ketik langsung semua meter roll sekaligus lalu tekan <strong>Enter</strong>!<br/>
+        Contoh: <span class="code">120, 130,8, 110,2</span> — sistem pintar membedakan koma desimal (<span class="code">130,8</span>) dengan koma pemisah roll (<span class="code">, </span>).</li>
+      <li><strong>Rumus Estimasi Konsumsi Dinamis:</strong> Sistem otomatis menghitung <span class="code">Panjang Kain × Faktor ÷ Jumlah PCS</span>. Angka <strong>Faktor (×)</strong> default <span class="code">90</span> dan bisa langsung diubah kapan saja (misal <span class="code">80</span> atau <span class="code">100</span>).</li>
+    </ul>
+  </div>
+
+  <div class="box box-blue">
+    <span class="box-title"><span class="step-pill">Langkah 3 &amp; 4</span> Spesifikasi Teknis Jahitan &amp; Bahan Pendukung / Aksesoris</span>
+    <ul style="margin-bottom:0;">
+      <li><strong>Langkah 3 (Opsional):</strong> Isi Jenis Jahitan, Benang, Resleting, atau Catatan Khusus <em>hanya jika diperlukan</em>. Field yang dikosongkan tidak akan dicetak secara otomatis di SPK.</li>
+      <li><strong>Langkah 4 (Bahan Pendukung):</strong> Klik <strong>+ Tambah Item</strong> (misal Resleting, Kancing, Rivet). Pilih sumbernya:
+        <strong>Beli Sesuai Order</strong> (tidak memotong stok gudang, hanya dicatat untuk SPK &amp; estimasi beli), <strong>Dari CMT</strong> (disediakan CMT), atau <strong>Stok Gudang</strong> (memotong stok gudang).</li>
+    </ul>
+  </div>
+
+  <div class="box box-blue">
+    <span class="box-title"><span class="step-pill">Langkah 5 &amp; 6</span> Target Hasil Potong (Ikat per Roll / Tikel) &amp; Analisis Efisiensi</span>
+    <ul style="margin-bottom:0;">
+      <li>Pilih mode <strong>Ikat per Roll (Tikel)</strong> (sesuai sistem 1 Roll = 1 Ikat).</li>
+      <li>Atur <strong>Seri Pola per 1 Tikel</strong> (atau klik cepat <strong>Preset 2-2-4-4-2 (14)</strong>), lalu klik <strong>↻ Tarik N Roll Terpilih</strong>.</li>
+      <li>Masukkan angka <strong>Tikel</strong> di tiap baris roll (misal <span class="code">8</span>, <span class="code">7</span>, <span class="code">6</span>) → kolom <strong>PCS</strong> dan semua ukuran langsung terhitung otomatis dan menyinkronkan total rincian size. Sel size tetap bisa dikoreksi manual jika ada selisih.</li>
+      <li>Cek <strong>Langkah 6</strong> untuk memastikan konsumsi aktual (cm/pcs) wajar, lalu klik <strong>Simpan Draft Saja</strong> (jika belum final) atau <strong>Simpan Data Potongan &amp; Terbitkan SPK</strong> (jika sudah final).</li>
+    </ul>
+  </div>
+
+  <h2>5. Alur Lanjutan: Buat PO ke CMT → Alur Produksi → Gudang</h2>
+  <ol>
+    <li><strong>Buat PO / SPK:</strong> Pilih stok potongan berdasarkan kode <span class="code">PO-POT-XXXX</span>, pilih <strong>Vendor CMT</strong> (sistem menampilkan skor kelayakan &amp; beban aktif tiap CMT), lalu klik <strong>Terbitkan PO / SPK</strong>. Nomor PO otomatis sinkron dengan kode tukang potong (misal <span class="code">GH-0535</span>).</li>
+    <li><strong>Cetak SPK Jahit (3-Ply):</strong> Buka <strong>Daftar PO / SPK → Cetak</strong>. Pastikan <em>Epson LQ-310 Bridge</em> berjalan (<span class="code">● Siap (Bridge)</span>), lalu klik <strong>Cetak Langsung LQ-310 (RAW)</strong>.</li>
+    <li><strong>Pantau &amp; ACC di Alur Produksi:</strong> Saat CMT menyetor progres lewat Portal CMT, buka <strong>Alur Produksi</strong> (atau klik dari Lonceng Notifikasi) → klik <strong>✓ ACC Terima</strong> → kirim ke <strong>Washing → Finishing → Gudang</strong>.</li>
+  </ol>
+
+  <h2>6. Tips Penting Lainnya (Kain Masuk, Edit PO, &amp; Backup)</h2>
+  <div class="box box-green">
+    <ul style="margin-bottom:0;">
+      <li><strong>Input Pembelian Kain Masuk:</strong> Sudah mendukung desimal pakai <strong>koma (,) maupun titik (.)</strong>. Roll baru otomatis tercatat dengan tanggal pembelian baru tanpa menimpa tanggal roll lama.</li>
+      <li><strong>Salah Input Roll (0m) atau Harga Kain?</strong> Buka menu <strong>Pembelian (PO) → tombol Edit</strong>. Roll bernilai <span class="code">0m</span> ditandai merah — cukup perbaiki panjang meter atau harga/m lalu simpan; <strong>Stok Kain Gudang &amp; Buku Hutang Usaha otomatis tersinkron</strong> tanpa mengembalikan roll yang sudah terpakai potong.</li>
+      <li><strong>Pemilihan CMT Pintar saat Cetak Ceklist Potong:</strong> Di halaman <em>Cetak Ceklist Potong</em>, saat Anda memilih <strong>Model Pola</strong> (misal <em>FALERIE</em>), daftar CMT otomatis tersaring hanya CMT yang punya tarif model tersebut dan diurutkan dari <strong>ongkos termurah ke termahal</strong>.</li>
+      <li><strong>Backup Data Otomatis:</strong> Sistem otomatis membuat backup per jam (simpan 48 jam) dan harian (simpan 30 hari). Anda bisa mengunduh atau me-restore kapan saja di menu <strong>Pengaturan → Backup &amp; Restore Database Otomatis</strong>.</li>
+    </ul>
+  </div>
+
+  <div class="footer-note">
+    <span>Panduan Operasional Aplikasi Konveksi · Dokumen Internal Admin &amp; Owner</span>
+    <span>Siap cetak A4 · Update Desember 2026</span>
+  </div>
+
+</body>
+</html>
