@@ -505,6 +505,7 @@ export default function DataKainPage() {
   };
 
   const [rollModalFilter, setRollModalFilter] = useState<"all" | "available" | "used">("all");
+  const [rollModalSearch, setRollModalSearch] = useState("");
   const totalKainMeter = data.reduce((sum, k) => sum + (Number(k.stok_meter) || 0), 0);
   const totalKainRoll = data.reduce(
     (sum, k) => sum + (k.rolls || []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0).length,
@@ -800,24 +801,28 @@ export default function DataKainPage() {
         <>
           {/* MODAL LIHAT DETAIL ROLL */}
           {viewRolls && (
-            <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.7)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: 20 }}>
-              <div style={{ background: "white", width: "100%", maxWidth: 640, borderRadius: 20, overflow: "hidden", boxShadow: "0 24px 60px rgba(0,0,0,0.25)", display: "flex", flexDirection: "column", maxHeight: "90vh" }}>
-                <div style={{ padding: "20px 24px", borderBottom: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "center", background: "linear-gradient(135deg, #1E293B, #0F172A)" }}>
+            <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.7)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "clamp(12px, 2vw, 24px)" }}>
+              <div style={{ background: "white", width: "100%", maxWidth: 880, borderRadius: 20, overflow: "hidden", boxShadow: "0 24px 60px rgba(0,0,0,0.28)", display: "flex", flexDirection: "column", maxHeight: "90vh" }}>
+                <div style={{ padding: "18px 24px", borderBottom: "1px solid #1E293B", display: "flex", justifyContent: "space-between", alignItems: "center", background: "linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%)" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <div style={{ width: 40, height: 40, borderRadius: 10, background: "rgba(255,255,255,0.1)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <ShoppingCart size={20} color="#38BDF8" />
+                    <div style={{ width: 40, height: 40, borderRadius: 12, background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <ShoppingCart size={19} color="#93C5FD" />
                     </div>
                     <div>
-                      <h2 style={{ fontSize: 18, fontWeight: 900, color: "white", margin: 0 }}>Rincian Roll Kain</h2>
-                      <div style={{ fontSize: 13, color: "#94A3B8", marginTop: 2 }}>{viewRolls.nama_kain} ({viewRolls.warna})</div>
+                      <h2 style={{ fontSize: 17, fontWeight: 900, color: "white", margin: 0 }}>Rincian Roll Kain</h2>
+                      <div style={{ fontSize: 12.5, color: "#BFDBFE", marginTop: 2 }}>{viewRolls.nama_kain} ({viewRolls.warna || "Tanpa Warna"})</div>
                     </div>
                   </div>
-                  <button onClick={() => setViewRolls(null)} style={{ background: "rgba(255,255,255,0.1)", border: "none", width: 32, height: 32, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white" }}>
+                  <button
+                    type="button"
+                    onClick={() => { setViewRolls(null); setRollModalSearch(""); }}
+                    style={{ background: "rgba(255,255,255,0.12)", border: "1px solid rgba(255,255,255,0.2)", width: 34, height: 34, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white" }}
+                  >
                     <X size={16} />
                   </button>
                 </div>
-                
-                <div style={{ padding: 24, overflowY: "auto", background: "#F8FAFC" }}>
+
+                <div style={{ padding: "18px 22px 22px", overflowY: "auto", background: "#F8FAFC" }}>
                   {(!viewRolls.rolls || viewRolls.rolls.length === 0) ? (
                     <div style={{ textAlign: "center", color: "#64748B", padding: "40px 20px" }}>
                       <ShoppingCart size={32} color="#CBD5E1" style={{ margin: "0 auto 12px" }} />
@@ -832,109 +837,183 @@ export default function DataKainPage() {
                       const availMeter = Math.round(availR.reduce((s: number, r: any) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100) / 100;
                       const usedMeter = Math.round(usedR.reduce((s: number, r: any) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100) / 100;
                       const indexed: { r: any; idx: number }[] = allR.map((r: any, i: number) => ({ r, idx: i }));
-                      const visible =
+
+                      const statusFiltered =
                         rollModalFilter === "available"
                           ? indexed.filter(({ r }) => !r?.used)
                           : rollModalFilter === "used"
                             ? indexed.filter(({ r }) => r?.used === true)
                             : indexed;
 
+                      const qRaw = rollModalSearch.trim().toLowerCase();
+                      const qDot = qRaw.replace(",", ".");
+                      const qNoHash = qRaw.replace(/^#/, "");
+                      const visible = !qRaw
+                        ? statusFiltered
+                        : statusFiltered.filter(({ r, idx }) => {
+                            const meterVal = typeof r === "object" ? (r.meter || 0) : (r || 0);
+                            const meterStr = String(meterVal);
+                            const meterComma = meterStr.replace(".", ",");
+                            const rollNo = String(idx + 1);
+                            const poCut = String(r?.used_in_po_code || "").toLowerCase();
+                            const poBuy = String(r?.po_uid || "").toLowerCase();
+                            return (
+                              rollNo === qNoHash ||
+                              `#${rollNo}` === qRaw ||
+                              `roll ${rollNo}`.includes(qRaw) ||
+                              meterStr.includes(qDot) ||
+                              meterComma.includes(qRaw) ||
+                              poCut.includes(qRaw) ||
+                              poBuy.includes(qRaw)
+                            );
+                          });
+
+                      const visibleMeter = Math.round(
+                        visible.reduce((s, { r }) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100
+                      ) / 100;
+
                       return (
                         <>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12, background: "white", padding: "12px 16px", borderRadius: 12, border: "1px solid #E2E8F0" }}>
-                            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                              <span style={{ fontSize: 12.5, fontWeight: 800, color: "#059669", background: "#D1FAE5", padding: "4px 10px", borderRadius: 8 }}>
-                                Tersedia: {availR.length} Roll ({availMeter} m)
-                              </span>
-                              <span style={{ fontSize: 12.5, fontWeight: 800, color: "#B45309", background: "#FEF3C7", padding: "4px 10px", borderRadius: 8 }}>
-                                Terpakai: {usedR.length} Roll ({usedMeter} m)
-                              </span>
+                          {/* TOOLBAR RINGKASAN + FILTER + SEARCH */}
+                          <div style={{ background: "white", padding: "12px 14px", borderRadius: 14, border: "1px solid #E2E8F0", marginBottom: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                                <span style={{ fontSize: 12, fontWeight: 800, color: "#059669", background: "#D1FAE5", padding: "4px 10px", borderRadius: 8 }}>
+                                  Tersedia: {availR.length} Roll ({formatMeterID(availMeter)} m)
+                                </span>
+                                <span style={{ fontSize: 12, fontWeight: 800, color: "#B45309", background: "#FEF3C7", padding: "4px 10px", borderRadius: 8 }}>
+                                  Terpakai: {usedR.length} Roll ({formatMeterID(usedMeter)} m)
+                                </span>
+                              </div>
+                              <div style={{ display: "flex", gap: 4, background: "#F1F5F9", padding: 3, borderRadius: 9 }}>
+                                {(
+                                  [
+                                    ["all", `Semua (${allR.length})`],
+                                    ["available", `Tersedia (${availR.length})`],
+                                    ["used", `Terpakai (${usedR.length})`],
+                                  ] as const
+                                ).map(([key, label]) => (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => setRollModalFilter(key)}
+                                    style={{
+                                      border: "none",
+                                      borderRadius: 7,
+                                      padding: "5px 10px",
+                                      fontSize: 11.5,
+                                      fontWeight: 800,
+                                      cursor: "pointer",
+                                      background: rollModalFilter === key ? "#0F172A" : "transparent",
+                                      color: rollModalFilter === key ? "#FFFFFF" : "#475569",
+                                      transition: "all 0.15s",
+                                    }}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                            <div style={{ display: "flex", gap: 4, background: "#F1F5F9", padding: 3, borderRadius: 8 }}>
-                              {(
-                                [
-                                  ["all", `Semua (${allR.length})`],
-                                  ["available", `Tersedia (${availR.length})`],
-                                  ["used", `Terpakai (${usedR.length})`],
-                                ] as const
-                              ).map(([key, label]) => (
-                                <button
-                                  key={key}
-                                  type="button"
-                                  onClick={() => setRollModalFilter(key)}
-                                  style={{
-                                    border: "none",
-                                    borderRadius: 6,
-                                    padding: "4px 9px",
-                                    fontSize: 11,
-                                    fontWeight: 800,
-                                    cursor: "pointer",
-                                    background: rollModalFilter === key ? "#0F172A" : "transparent",
-                                    color: rollModalFilter === key ? "#FFFFFF" : "#475569",
-                                  }}
-                                >
-                                  {label}
-                                </button>
-                              ))}
+
+                            {/* SEARCH INPUT ROLL */}
+                            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                              <div style={{ flex: "1 1 260px", display: "flex", alignItems: "center", background: "#F8FAFC", border: "1.5px solid #CBD5E1", borderRadius: 10, padding: "0 12px", height: 38 }}>
+                                <Search size={15} color="#64748B" style={{ marginRight: 8, flexShrink: 0 }} />
+                                <input
+                                  type="text"
+                                  placeholder="Cari nomor roll (#12), panjang meter (144 / 110,2), atau kode PO..."
+                                  value={rollModalSearch}
+                                  onChange={(e) => setRollModalSearch(e.target.value)}
+                                  style={{ border: "none", outline: "none", background: "transparent", width: "100%", fontSize: 13, color: "#0F172A", fontWeight: 600 }}
+                                />
+                                {rollModalSearch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setRollModalSearch("")}
+                                    style={{ background: "#E2E8F0", border: "none", borderRadius: "50%", width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#475569", flexShrink: 0 }}
+                                    title="Hapus pencarian"
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                )}
+                              </div>
+                              {qRaw && (
+                                <span style={{ fontSize: 12, fontWeight: 700, color: "#2563EB", background: "#EFF6FF", padding: "6px 10px", borderRadius: 8, whiteSpace: "nowrap" }}>
+                                  Hasil: {visible.length} Roll ({formatMeterID(visibleMeter)} m)
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))", gap: 10 }}>
-                            {visible.map(({ r, idx }) => {
-                              const meter = typeof r === "object" ? (r.meter || 0) : (r || 0);
-                              const isUsed = Boolean(r && typeof r === "object" && r.used === true);
-                              return (
-                                <div
-                                  key={r?.id || idx}
-                                  style={{
-                                    background: isUsed ? "#F8FAFC" : "white",
-                                    borderRadius: 12,
-                                    textAlign: "center",
-                                    border: isUsed ? "1.5px dashed #CBD5E1" : "1px solid #E2E8F0",
-                                    boxShadow: isUsed ? "none" : "0 2px 4px rgba(0,0,0,0.02)",
-                                    overflow: "hidden",
-                                    opacity: isUsed ? 0.85 : 1,
-                                  }}
-                                >
+                          {/* COMPACT ROLL GRID (STYLE GAMBAR 2) */}
+                          {visible.length === 0 ? (
+                            <div style={{ textAlign: "center", padding: "36px 16px", background: "white", borderRadius: 14, border: "1px dashed #CBD5E1", color: "#64748B" }}>
+                              <div style={{ fontSize: 14, fontWeight: 700 }}>Tidak ada roll yang cocok dengan &quot;{rollModalSearch}&quot;</div>
+                              <button
+                                type="button"
+                                onClick={() => { setRollModalSearch(""); setRollModalFilter("all"); }}
+                                style={{ marginTop: 10, background: "#EFF6FF", color: "#2563EB", border: "1px solid #BFDBFE", borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                              >
+                                Tampilkan Semua Roll
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(136px, 1fr))", gap: 8 }}>
+                              {visible.map(({ r, idx }) => {
+                                const meter = typeof r === "object" ? (r.meter || 0) : (r || 0);
+                                const isUsed = Boolean(r && typeof r === "object" && r.used === true);
+                                const poCut = r && typeof r === "object" ? r.used_in_po_code : "";
+                                const poBuy = r && typeof r === "object" ? r.po_uid : "";
+                                return (
                                   <div
+                                    key={r?.id || idx}
+                                    title={isUsed ? `Roll #${idx + 1} (${meter} m) — Terpakai di ${poCut || "Pemotongan"}` : `Roll #${idx + 1} (${meter} m) — Tersedia${poBuy ? ` (${poBuy})` : ""}`}
                                     style={{
-                                      background: isUsed ? "#FEF3C7" : "#F1F5F9",
-                                      padding: "5px 4px",
-                                      fontSize: 10.5,
-                                      color: isUsed ? "#92400E" : "#64748B",
-                                      fontWeight: 800,
-                                      borderBottom: "1px solid #E2E8F0",
+                                      background: isUsed ? "#FFFBEB" : "#FFFFFF",
+                                      borderRadius: 10,
+                                      border: isUsed ? "1px dashed #F59E0B" : "1px solid #E2E8F0",
+                                      padding: "7px 10px",
                                       display: "flex",
-                                      justifyContent: "space-between",
-                                      alignItems: "center",
-                                      paddingLeft: 8,
-                                      paddingRight: 8,
+                                      flexDirection: "column",
+                                      gap: 3,
+                                      boxShadow: isUsed ? "none" : "0 1px 2px rgba(15,23,42,0.03)",
                                     }}
                                   >
-                                    <span>ROLL {idx + 1}</span>
-                                    {isUsed && <span style={{ fontSize: 9.5, fontWeight: 900, color: "#B45309" }}>HABIS</span>}
-                                  </div>
-                                  <div style={{ padding: isUsed ? "10px 8px" : "16px 10px" }}>
-                                    <div
-                                      style={{
-                                        fontSize: 19,
-                                        fontWeight: 900,
-                                        color: isUsed ? "#94A3B8" : "#0F172A",
-                                        textDecoration: isUsed ? "line-through" : "none",
-                                      }}
-                                    >
-                                      {meter} <span style={{ fontSize: 12, fontWeight: 600, color: "#94A3B8" }}>m</span>
+                                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                      <span style={{ fontSize: 11, fontWeight: 800, color: isUsed ? "#B45309" : "#64748B", flexShrink: 0 }}>
+                                        #{idx + 1}
+                                      </span>
+                                      <span
+                                        style={{
+                                          fontSize: 14,
+                                          fontWeight: 900,
+                                          color: isUsed ? "#94A3B8" : "#0F172A",
+                                          textDecoration: isUsed ? "line-through" : "none",
+                                          flex: 1,
+                                          textAlign: "left",
+                                        }}
+                                      >
+                                        {formatMeterID(meter)}
+                                        <span style={{ fontSize: 11, fontWeight: 600, color: "#94A3B8", marginLeft: 2 }}>m</span>
+                                      </span>
+                                      {isUsed ? (
+                                        <span style={{ fontSize: 9, fontWeight: 900, color: "#B45309", background: "#FEF3C7", padding: "1px 5px", borderRadius: 4, flexShrink: 0 }}>
+                                          HABIS
+                                        </span>
+                                      ) : (
+                                        <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#10B981", flexShrink: 0 }} />
+                                      )}
                                     </div>
-                                    {isUsed && (
-                                      <div style={{ marginTop: 4, fontSize: 10, fontWeight: 800, color: "#B45309", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 5, padding: "2px 5px" }}>
-                                        ✓ {r.used_in_po_code || "Sudah Dipotong"}
+                                    {(isUsed || poBuy) && (
+                                      <div style={{ fontSize: 10, fontWeight: 700, color: isUsed ? "#B45309" : "#64748B", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {isUsed ? `✓ ${poCut || "Sudah Dipotong"}` : poBuy}
                                       </div>
                                     )}
                                   </div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </>
                       );
                     })()
@@ -1450,7 +1529,7 @@ export default function DataKainPage() {
                             <Printer size={16} />
                           </Link>
                         )}
-                        <button className="btn btn-secondary" onClick={() => { setRollModalFilter("all"); setViewRolls(item); }} style={{ padding: "6px 12px", background: "#EFF6FF", color: "#3B82F6", border: "none" }} title="Lihat Detail Roll">
+                        <button className="btn btn-secondary" onClick={() => { setRollModalFilter("all"); setRollModalSearch(""); setViewRolls(item); }} style={{ padding: "6px 12px", background: "#EFF6FF", color: "#3B82F6", border: "none" }} title="Lihat Detail Roll">
                           <Eye size={16} />
                         </button>
                         <button className="btn btn-secondary" onClick={() => openEdit(item)} style={{ padding: "6px 12px", border: "none" }}>
