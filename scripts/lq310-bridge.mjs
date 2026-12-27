@@ -36,29 +36,71 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function listPrinters() {
+let cachedPrinters = null;
+let cachedAt = 0;
+
+function listPrinters(forceRefresh = false) {
+  if (!forceRefresh && cachedPrinters && Date.now() - cachedAt < 15000) {
+    return cachedPrinters;
+  }
+
+  let result = { printers: [], detectedLq310: null, shareMap: {} };
+
   if (IS_WIN) {
+    // 1. Jalur cepat: WMIC (~150ms) agar tidak pernah timeout di browser
     try {
-      const out = execSync(
-        'powershell -NoProfile -Command "Get-Printer | Select-Object Name,ShareName | ConvertTo-Json -Compress"',
-        { encoding: "utf8", timeout: 5000 }
-      ).trim();
-      if (!out) return { printers: [], detectedLq310: null, shareMap: {} };
-      const parsed = JSON.parse(out);
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      const shareMap = {};
+      const wmicOut = execSync("wmic printer get Name,ShareName /format:csv", {
+        encoding: "utf8",
+        timeout: 3000,
+      }).trim();
+      const lines = wmicOut.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       const printers = [];
-      for (const p of arr) {
-        const name = String(p.Name || "").trim();
-        if (!name) continue;
-        printers.push(name);
-        if (p.ShareName) shareMap[name] = String(p.ShareName).trim();
+      const shareMap = {};
+      for (const line of lines) {
+        if (/^Node,/i.test(line)) continue;
+        const parts = line.split(",");
+        if (parts.length >= 2) {
+          const name = String(parts[1] || "").trim();
+          const share = String(parts[2] || "").trim();
+          if (name) {
+            printers.push(name);
+            if (share) shareMap[name] = share;
+          }
+        }
       }
-      const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
-      return { printers, detectedLq310, shareMap };
-    } catch {
-      return { printers: [], detectedLq310: null, shareMap: {} };
+      if (printers.length > 0) {
+        const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
+        result = { printers, detectedLq310, shareMap };
+      }
+    } catch {}
+
+    // 2. Fallback: PowerShell Get-Printer (untuk Windows 11 tanpa WMIC)
+    if (result.printers.length === 0) {
+      try {
+        const out = execSync(
+          'powershell -NoProfile -Command "Get-Printer | Select-Object Name,ShareName | ConvertTo-Json -Compress"',
+          { encoding: "utf8", timeout: 8000 }
+        ).trim();
+        if (out) {
+          const parsed = JSON.parse(out);
+          const arr = Array.isArray(parsed) ? parsed : [parsed];
+          const shareMap = {};
+          const printers = [];
+          for (const p of arr) {
+            const name = String(p.Name || "").trim();
+            if (!name) continue;
+            printers.push(name);
+            if (p.ShareName) shareMap[name] = String(p.ShareName).trim();
+          }
+          const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
+          result = { printers, detectedLq310, shareMap };
+        }
+      } catch {}
     }
+
+    cachedPrinters = result;
+    cachedAt = Date.now();
+    return result;
   }
 
   // macOS / Linux (CUPS)
@@ -69,10 +111,12 @@ function listPrinters() {
       .map((l) => l.trim().split(/\s+/)[0])
       .filter(Boolean);
     const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
-    return { printers, detectedLq310, shareMap: {} };
-  } catch {
-    return { printers: [], detectedLq310: null, shareMap: {} };
-  }
+    result = { printers, detectedLq310, shareMap: {} };
+  } catch {}
+
+  cachedPrinters = result;
+  cachedAt = Date.now();
+  return result;
 }
 
 function getQueueStatus(printerName) {
@@ -116,19 +160,69 @@ function sendRawBytes(printerName, buf, shareMap = {}) {
     };
 
     if (IS_WIN) {
-      const shareName = shareMap[printerName] || printerName;
-      const target = `\\\\127.0.0.1\\${shareName}`;
-      execFile("cmd.exe", ["/c", "copy", "/b", tmpFile, target], (err, _stdout, stderr) => {
-        cleanup();
-        if (err) {
-          return reject(
-            new Error(
-              `Gagal kirim RAW ke "${target}". Pastikan printer "${printerName}" sudah di-Share di Windows (Printer Properties -> Sharing). Detail: ${stderr || err.message}`
-            )
-          );
+      // Kirim byte RAW langsung via Windows Spooler API (winspool.drv) — TIDAK PERLU setting Printer Sharing!
+      const psScript = `
+$code = @"
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+public class RawPrintHelper {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Ansi)]
+  public class DOCINFOA {
+    [MarshalAs(UnmanagedType.LPStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPStr)] public string pDataType;
+  }
+  [DllImport("winspool.Drv", EntryPoint="OpenPrinterA", SetLastError=true, CharSet=CharSet.Ansi)]
+  public static extern bool OpenPrinter(string szPrinter, out IntPtr hPrinter, IntPtr pd);
+  [DllImport("winspool.Drv", EntryPoint="ClosePrinter", SetLastError=true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="StartDocPrinterA", SetLastError=true, CharSet=CharSet.Ansi)]
+  public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+  [DllImport("winspool.Drv", EntryPoint="EndDocPrinter", SetLastError=true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="StartPagePrinter", SetLastError=true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="EndPagePrinter", SetLastError=true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint="WritePrinter", SetLastError=true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
+  public static void SendFile(string printerName, string filePath) {
+    byte[] bytes = File.ReadAllBytes(filePath);
+    IntPtr hPrinter;
+    if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero)) throw new Exception("OpenPrinter gagal: " + Marshal.GetLastWin32Error());
+    try {
+      var di = new DOCINFOA { pDocName = "Konveksi SPK RAW", pDataType = "RAW" };
+      if (!StartDocPrinter(hPrinter, 1, di)) throw new Exception("StartDocPrinter gagal: " + Marshal.GetLastWin32Error());
+      try {
+        StartPagePrinter(hPrinter);
+        IntPtr pUnmanaged = Marshal.AllocCoTaskMem(bytes.Length);
+        try {
+          Marshal.Copy(bytes, 0, pUnmanaged, bytes.Length);
+          int written = 0;
+          if (!WritePrinter(hPrinter, pUnmanaged, bytes.Length, out written)) throw new Exception("WritePrinter gagal: " + Marshal.GetLastWin32Error());
+        } finally { Marshal.FreeCoTaskMem(pUnmanaged); }
+        EndPagePrinter(hPrinter);
+      } finally { EndDocPrinter(hPrinter); }
+    } finally { ClosePrinter(hPrinter); }
+  }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp
+[RawPrintHelper]::SendFile($env:LQ310_PRINTER, $env:LQ310_FILE)
+`;
+      execFile(
+        "powershell",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
+        { env: { ...process.env, LQ310_PRINTER: printerName, LQ310_FILE: tmpFile }, timeout: 15000 },
+        (err, _stdout, stderr) => {
+          cleanup();
+          if (err) {
+            return reject(new Error(`Gagal kirim RAW ke "${printerName}": ${stderr || err.message}`));
+          }
+          resolve();
         }
-        resolve();
-      });
+      );
       return;
     }
 

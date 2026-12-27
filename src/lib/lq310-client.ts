@@ -38,7 +38,7 @@ export async function discoverLq310Printers(targetPrinter?: string): Promise<Lq3
   // 2. Jika server tidak punya printer (Docker/Cloud), cek Bridge Lokal 127.0.0.1:9191
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 1800);
+    const timer = setTimeout(() => ctrl.abort(), 6000);
     const bRes = await fetch(`${LQ310_BRIDGE_URL}/status${qs}`, { cache: "no-store", signal: ctrl.signal });
     clearTimeout(timer);
     if (bRes.ok) {
