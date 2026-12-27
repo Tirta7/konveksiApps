@@ -68,6 +68,8 @@ export default function HutangPage() {
   // Filters (Supplier)
   const [supplierFilter, setSupplierFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "belum" | "lunas">("all");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [subView, setSubView] = useState<"tagihan" | "riwayat">("tagihan");
 
@@ -78,9 +80,11 @@ export default function HutangPage() {
   const [upahSearch, setUpahSearch] = useState("");
   const [upahSubView, setUpahSubView] = useState<"mitra" | "slip">("mitra");
 
-  // Modal Bayar (Bisa per-PO maupun Gabungan Total Supplier FIFO)
+  // Modal Bayar (Bisa per-PO maupun Gabungan Total Supplier FIFO / Sisa Terkecil / Pilih PO)
   const [payModal, setPayModal] = useState<{
     mode: "supplier" | "po";
+    priority: "fifo" | "smallest";
+    selectedIds: number[];
     id?: number;
     po_uid?: string;
     supplier_id: number;
@@ -156,27 +160,31 @@ export default function HutangPage() {
       const sisa = Math.max(0, Number(item.total_tagihan || 0) - Number(item.jumlah_dibayar || 0));
       if (statusFilter === "belum" && sisa <= 0) return false;
       if (statusFilter === "lunas" && sisa > 0) return false;
+      if (dateFrom && String(item.tanggal || "") < dateFrom) return false;
+      if (dateTo && String(item.tanggal || "") > dateTo) return false;
       if (q) {
-        const hay = `${item.po_uid || ""} ${item.supplier_nama || ""} ${item.tanggal || ""}`.toLowerCase();
+        const hay = `${item.po_uid || ""} ${item.supplier_nama || ""} ${item.tanggal || ""} ${item.kain_ringkasan || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [dataSupplier, supplierFilter, statusFilter, searchQuery]);
+  }, [dataSupplier, supplierFilter, statusFilter, dateFrom, dateTo, searchQuery]);
 
   // Filtered payment history
   const filteredRiwayat = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return riwayatPembayaran.filter((p) => {
       if (supplierFilter !== "all" && String(p.supplier_id) !== supplierFilter) return false;
+      if (dateFrom && String(p.tanggal || "") < dateFrom) return false;
+      if (dateTo && String(p.tanggal || "") > dateTo) return false;
       if (q) {
-        const poList = (p.alokasi || []).map((a: any) => a.po_uid).join(" ");
+        const poList = (p.alokasi || []).map((a: any) => `${a.po_uid} ${a.kain_ringkasan || ""}`).join(" ");
         const hay = `${p.no_invoice || ""} ${p.supplier_nama || ""} ${p.tanggal || ""} ${p.catatan || ""} ${poList}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [riwayatPembayaran, supplierFilter, searchQuery]);
+  }, [riwayatPembayaran, supplierFilter, dateFrom, dateTo, searchQuery]);
 
   const filteredTotals = useMemo(() => {
     return filteredTagihan.reduce(
@@ -351,32 +359,58 @@ export default function HutangPage() {
     w.document.close();
   };
 
-  // Live preview alokasi FIFO saat bayar gabungan per supplier
+  // Live preview alokasi (FIFO / Sisa Terkecil / PO Terpilih) saat bayar gabungan per supplier
+  const supplierUnpaidPos = useMemo(() => {
+    if (!payModal || payModal.mode !== "supplier") return [];
+    return dataSupplier
+      .filter((h) => Number(h.supplier_id) === payModal.supplier_id && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0)
+      .sort((a, b) => {
+        if (payModal.priority === "smallest") {
+          const sa = Math.max(0, Number(a.total_tagihan || 0) - Number(a.jumlah_dibayar || 0));
+          const sb = Math.max(0, Number(b.total_tagihan || 0) - Number(b.jumlah_dibayar || 0));
+          if (sa !== sb) return sa - sb;
+        }
+        return String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id);
+      });
+  }, [payModal, dataSupplier]);
+
+  const activeMaxPayable = useMemo(() => {
+    if (!payModal) return 0;
+    if (payModal.mode === "po") return payModal.sisa;
+    const chosen = payModal.selectedIds.length > 0
+      ? supplierUnpaidPos.filter((h) => payModal.selectedIds.includes(Number(h.id)))
+      : supplierUnpaidPos;
+    return chosen.reduce((s, h) => s + Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)), 0);
+  }, [payModal, supplierUnpaidPos]);
+
   const fifoPreview = useMemo(() => {
     if (!payModal || payModal.mode !== "supplier") return [];
     const amt = parseRibuan(payModal.bayar_amount);
-    const unpaid = dataSupplier
-      .filter((h) => Number(h.supplier_id) === payModal.supplier_id && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0)
-      .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id));
     let rem = amt;
-    return unpaid.map((h) => {
+    return supplierUnpaidPos.map((h) => {
+      const included = payModal.selectedIds.length === 0 || payModal.selectedIds.includes(Number(h.id));
       const sisa = Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0));
-      const pay = Math.min(rem, sisa);
+      const pay = included ? Math.min(rem, sisa) : 0;
       rem -= pay;
       return {
+        id: Number(h.id),
+        included,
         po_uid: h.po_uid,
         tanggal: h.tanggal,
+        kain_ringkasan: h.kain_ringkasan || "",
         sisaSebelum: sisa,
         alokasiBayar: pay,
         sisaSesudah: Math.max(0, sisa - pay),
       };
     });
-  }, [payModal, dataSupplier]);
+  }, [payModal, supplierUnpaidPos]);
 
   const openPaySinglePo = (item: any) => {
     const sisa = Math.max(0, Number(item.total_tagihan || 0) - Number(item.jumlah_dibayar || 0));
     setPayModal({
       mode: "po",
+      priority: "fifo",
+      selectedIds: [Number(item.id)],
       id: item.id,
       po_uid: item.po_uid,
       supplier_id: Number(item.supplier_id),
@@ -390,8 +424,13 @@ export default function HutangPage() {
   };
 
   const openPayTotalSupplier = (sup: any) => {
+    const unpaidIds = dataSupplier
+      .filter((h) => Number(h.supplier_id) === Number(sup.supplier_id) && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0)
+      .map((h) => Number(h.id));
     setPayModal({
       mode: "supplier",
+      priority: "fifo",
+      selectedIds: unpaidIds,
       supplier_id: Number(sup.supplier_id),
       supplier_nama: sup.supplier_nama,
       sisa: Number(sup.sisa_hutang || 0),
@@ -399,6 +438,59 @@ export default function HutangPage() {
       tanggal: new Date().toISOString().split("T")[0],
       metode: "Transfer Bank",
       catatan: "",
+    });
+  };
+
+  const handleVoidPayment = async (inv: any) => {
+    if (
+      !confirm(
+        `Batalkan pembayaran ${inv.no_invoice} (${inv.supplier_nama} · ${formatRp(inv.nominal)})?\n\nSaldo sisa hutang PO terkait akan otomatis dikembalikan seperti sebelum tahap ini dibayar.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/hutang?paymentId=${inv.id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        toast.success(json.message || "Pembayaran berhasil dibatalkan");
+        fetchData();
+      } else {
+        toast.error(json.error || "Gagal membatalkan pembayaran");
+      }
+    } catch {
+      toast.error("Terjadi kesalahan saat membatalkan pembayaran");
+    }
+  };
+
+  // Cetak bukti untuk PO yang sudah dibayar (termasuk pembayaran terdahulu sebelum fitur Invoice Tahap)
+  const printLegacyPoReceipt = (item: any) => {
+    const dibayar = Number(item.jumlah_dibayar || 0);
+    const total = Number(item.total_tagihan || 0);
+    const sisa = Math.max(0, total - dibayar);
+    printPaymentInvoice({
+      no_invoice: `BUKTI-${item.po_uid}`,
+      tahap: 1,
+      mode: "po",
+      supplier_nama: item.supplier_nama,
+      supplier_kontak: item.supplier_kontak || "",
+      tanggal: item.tanggal,
+      metode: "Pembayaran Tercatat",
+      catatan: item.catatan_po || "Bukti pembayaran faktur pembelian kain",
+      total_hutang_supplier_sebelum: total,
+      nominal: dibayar,
+      sisa_hutang_supplier_sesudah: sisa,
+      alokasi: [
+        {
+          po_uid: item.po_uid,
+          tanggal_po: item.tanggal,
+          kain_ringkasan: item.kain_ringkasan || "",
+          tagihan_po: total,
+          dibayar_tahap_ini: dibayar,
+          sisa_po_sesudah: sisa,
+          status_sesudah: sisa <= 0 ? "Lunas" : "Belum Lunas",
+        },
+      ],
     });
   };
 
@@ -414,7 +506,7 @@ export default function HutangPage() {
         (a: any, i: number) => `
         <tr>
           <td style="text-align:center;">${i + 1}</td>
-          <td><strong>${escapeHtml(a.po_uid)}</strong></td>
+          <td><strong>${escapeHtml(a.po_uid)}</strong>${a.kain_ringkasan ? `<div style="font-size:10px;color:#475569;margin-top:2px;">${escapeHtml(a.kain_ringkasan)}</div>` : ""}</td>
           <td>${escapeHtml(a.tanggal_po)}</td>
           <td style="text-align:right;">${formatRp(a.tagihan_po)}</td>
           <td style="text-align:right; color:#047857; font-weight:700;">${formatRp(a.dibayar_tahap_ini)}</td>
@@ -558,7 +650,7 @@ export default function HutangPage() {
         const sisa = Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0));
         return `<tr>
           <td style="text-align:center;">${i + 1}</td>
-          <td><strong>${escapeHtml(h.po_uid)}</strong></td>
+          <td><strong>${escapeHtml(h.po_uid)}</strong>${h.kain_ringkasan ? `<div style="font-size:9.5px;color:#475569;margin-top:2px;">${escapeHtml(h.kain_ringkasan)}</div>` : ""}</td>
           <td>${escapeHtml(h.tanggal)}</td>
           <td>${escapeHtml(h.supplier_nama)}</td>
           <td style="text-align:right;">${formatRp(h.total_tagihan)}</td>
@@ -648,7 +740,10 @@ export default function HutangPage() {
     if (!payModal) return;
     const amt = parseRibuan(payModal.bayar_amount);
     if (amt <= 0) return toast.error("Nominal bayar harus lebih dari 0");
-    if (amt > payModal.sisa) return toast.error("Nominal bayar melebihi sisa hutang!");
+    if (amt > activeMaxPayable) return toast.error("Nominal bayar melebihi sisa hutang PO terpilih!");
+    if (payModal.mode === "supplier" && payModal.selectedIds.length === 0) {
+      return toast.error("Pilih minimal 1 PO yang akan dibayar");
+    }
 
     setIsSubmittingPay(true);
     try {
@@ -657,6 +752,8 @@ export default function HutangPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: payModal.mode,
+          priority: payModal.priority,
+          selected_hutang_ids: payModal.selectedIds,
           id: payModal.id,
           supplier_id: payModal.supplier_id,
           bayar_amount: amt,
@@ -875,7 +972,7 @@ export default function HutangPage() {
                         <button
                           key={pct}
                           type="button"
-                          onClick={() => setPayModal({ ...payModal, bayar_amount: String(Math.round(payModal.sisa * pct)) })}
+                          onClick={() => setPayModal({ ...payModal, bayar_amount: String(Math.round(activeMaxPayable * pct)) })}
                           style={{ border: "1px solid #CBD5E1", background: "#F8FAFC", borderRadius: 6, padding: "2px 8px", fontSize: 10.5, fontWeight: 700, cursor: "pointer", color: "#334155" }}
                         >
                           {pct === 1 ? "Lunas 100%" : `${pct * 100}%`}
@@ -904,21 +1001,57 @@ export default function HutangPage() {
                   </div>
                 </div>
 
-                {/* LIVE PREVIEW ALOKASI FIFO */}
+                {/* LIVE PREVIEW ALOKASI + PILIH PRIORITAS (FIFO / SISA TERKECIL / CENTANG PO) */}
                 {payModal.mode === "supplier" && fifoPreview.length > 0 && (
                   <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 10, padding: 12 }}>
-                    <div style={{ fontSize: 11, fontWeight: 800, color: "#334155", marginBottom: 6 }}>
-                      📋 Simulasi Alokasi Otomatis (FIFO — PO Terlama Dibayar Duluan):
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, color: "#334155" }}>
+                        📋 Alokasi PO (Centang PO yang dibayar):
+                      </div>
+                      <div style={{ display: "inline-flex", background: "#E2E8F0", padding: 2, borderRadius: 7, gap: 2 }}>
+                        <button
+                          type="button"
+                          onClick={() => setPayModal({ ...payModal, priority: "fifo" })}
+                          style={{ border: "none", borderRadius: 5, padding: "3px 8px", fontSize: 10.5, fontWeight: 800, cursor: "pointer", background: payModal.priority === "fifo" ? "#0F172A" : "transparent", color: payModal.priority === "fifo" ? "#FFF" : "#475569" }}
+                        >
+                          PO Terlama (FIFO)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPayModal({ ...payModal, priority: "smallest" })}
+                          style={{ border: "none", borderRadius: 5, padding: "3px 8px", fontSize: 10.5, fontWeight: 800, cursor: "pointer", background: payModal.priority === "smallest" ? "#0F172A" : "transparent", color: payModal.priority === "smallest" ? "#FFF" : "#475569" }}
+                        >
+                          Sisa Terkecil Dulu
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 160, overflowY: "auto" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 180, overflowY: "auto" }}>
                       {fifoPreview.map((fp) => (
-                        <div key={fp.po_uid} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, padding: "4px 8px", borderRadius: 6, background: fp.alokasiBayar > 0 ? "#ECFDF5" : "#FFF", border: "1px solid #E2E8F0" }}>
-                          <span><strong>{fp.po_uid}</strong> <span style={{ color: "#64748B" }}>({fp.tanggal})</span></span>
-                          <span>
+                        <label
+                          key={fp.po_uid}
+                          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 11.5, padding: "6px 8px", borderRadius: 6, background: fp.alokasiBayar > 0 ? "#ECFDF5" : "#FFF", border: "1px solid #E2E8F0", opacity: fp.included ? 1 : 0.5, cursor: "pointer" }}
+                        >
+                          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={fp.included}
+                              onChange={(e) => {
+                                const nextIds = e.target.checked
+                                  ? [...payModal.selectedIds, fp.id]
+                                  : payModal.selectedIds.filter((x) => x !== fp.id);
+                                setPayModal({ ...payModal, selectedIds: nextIds });
+                              }}
+                            />
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              <strong>{fp.po_uid}</strong> <span style={{ color: "#64748B" }}>({fp.tanggal})</span>
+                              {fp.kain_ringkasan ? <span style={{ color: "#475569", fontSize: 10.5 }}> · {fp.kain_ringkasan}</span> : null}
+                            </span>
+                          </span>
+                          <span style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
                             Potong: <strong style={{ color: fp.alokasiBayar > 0 ? "#059669" : "#94A3B8" }}>{formatRp(fp.alokasiBayar)}</strong>
                             {" · "}Sisa: <strong style={{ color: fp.sisaSesudah > 0 ? "#DC2626" : "#059669" }}>{fp.sisaSesudah === 0 ? "LUNAS" : formatRp(fp.sisaSesudah)}</strong>
                           </span>
-                        </div>
+                        </label>
                       ))}
                     </div>
                   </div>
@@ -1227,6 +1360,37 @@ export default function HutangPage() {
                   </select>
                 </div>
 
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    title="Filter dari tanggal"
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
+                  />
+                  <span style={{ fontSize: 11, color: "#94A3B8" }}>–</span>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    title="Filter sampai tanggal"
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
+                  />
+                  {(dateFrom || dateTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDateFrom("");
+                        setDateTo("");
+                      }}
+                      title="Reset tanggal"
+                      style={{ border: "none", background: "#E2E8F0", color: "#475569", borderRadius: 6, padding: "4px 6px", fontSize: 10.5, fontWeight: 800, cursor: "pointer" }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
                 <div style={{ display: "inline-flex", background: "#F1F5F9", padding: 3, borderRadius: 8, gap: 2 }}>
                   {(
                     [
@@ -1331,13 +1495,34 @@ export default function HutangPage() {
                           return (
                             <tr key={item.id} style={{ borderBottom: "1px solid #E2E8F0" }}>
                               <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#64748B" }}>
-                                <div style={{ fontWeight: 700, color: "#0F172A" }}>{item.po_uid}</div>
-                                <div style={{ fontSize: 12, marginTop: 2 }}>{item.tanggal}</div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                  <span style={{ fontWeight: 800, color: "#0F172A" }}>{item.po_uid}</span>
+                                  <span style={{ fontSize: 11.5, color: "#64748B" }}>· {item.tanggal}</span>
+                                  {sisa > 0 && Number(item.umur_hari) > 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 800,
+                                        padding: "1px 6px",
+                                        borderRadius: 999,
+                                        background: item.umur_hari >= 30 ? "#FEE2E2" : item.umur_hari >= 14 ? "#FEF3C7" : "#F1F5F9",
+                                        color: item.umur_hari >= 30 ? "#B91C1C" : item.umur_hari >= 14 ? "#B45309" : "#475569",
+                                      }}
+                                    >
+                                      {item.umur_hari} hari
+                                    </span>
+                                  )}
+                                </div>
+                                {item.kain_ringkasan && (
+                                  <div style={{ fontSize: 11.5, color: "#475569", marginTop: 3, fontWeight: 600 }}>
+                                    {item.kain_ringkasan}
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: "14px 16px", fontSize: 13.5, fontWeight: 700, color: "#0F172A" }}>{item.supplier_nama}</td>
-                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#0F172A", textAlign: "right" }}>{formatRp(item.total_tagihan)}</td>
-                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#10B981", fontWeight: 600, textAlign: "right" }}>{formatRp(item.jumlah_dibayar)}</td>
-                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: sisa > 0 ? "#EF4444" : "#64748B", fontWeight: 800, textAlign: "right" }}>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#0F172A", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatRp(item.total_tagihan)}</td>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#10B981", fontWeight: 600, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatRp(item.jumlah_dibayar)}</td>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: sisa > 0 ? "#EF4444" : "#64748B", fontWeight: 800, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
                                 {formatRp(sisa)}
                               </td>
                               <td style={{ padding: "14px 16px", textAlign: "center" }}>
@@ -1348,13 +1533,24 @@ export default function HutangPage() {
                                 )}
                               </td>
                               <td style={{ padding: "14px 16px", textAlign: "right" }}>
-                                {sisa > 0 ? (
-                                  <button onClick={() => openPaySinglePo(item)} style={{ background: "#2563EB", color: "white", padding: "6px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer" }}>
-                                    Bayar PO
-                                  </button>
-                                ) : (
-                                  <CheckCircle2 color="#059669" style={{ marginLeft: "auto" }} />
-                                )}
+                                <div style={{ display: "inline-flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+                                  {Number(item.jumlah_dibayar || 0) > 0 && (
+                                    <button
+                                      onClick={() => printLegacyPoReceipt(item)}
+                                      style={{ background: "#F8FAFC", color: "#334155", padding: "6px 9px", borderRadius: 6, fontSize: 11.5, fontWeight: 700, border: "1px solid #CBD5E1", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                      title="Cetak / Simpan PDF Bukti Pembayaran PO ini"
+                                    >
+                                      <Printer size={12} /> Bukti
+                                    </button>
+                                  )}
+                                  {sisa > 0 ? (
+                                    <button onClick={() => openPaySinglePo(item)} style={{ background: "#2563EB", color: "white", padding: "6px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer" }}>
+                                      Bayar PO
+                                    </button>
+                                  ) : (
+                                    <CheckCircle2 color="#059669" size={18} />
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1423,12 +1619,21 @@ export default function HutangPage() {
                             {inv.sisa_hutang_supplier_sesudah > 0 ? formatRp(inv.sisa_hutang_supplier_sesudah) : "LUNAS"}
                           </td>
                           <td style={{ padding: "14px 16px", textAlign: "right" }}>
-                            <button
-                              onClick={() => printPaymentInvoice(inv)}
-                              style={{ padding: "6px 12px", borderRadius: 7, border: "1px solid #BFDBFE", background: "#EFF6FF", color: "#1D4ED8", fontSize: 12, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}
-                            >
-                              <Printer size={13} /> Cetak / PDF
-                            </button>
+                            <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                              <button
+                                onClick={() => printPaymentInvoice(inv)}
+                                style={{ padding: "6px 12px", borderRadius: 7, border: "1px solid #BFDBFE", background: "#EFF6FF", color: "#1D4ED8", fontSize: 12, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}
+                              >
+                                <Printer size={13} /> Cetak / PDF
+                              </button>
+                              <button
+                                onClick={() => handleVoidPayment(inv)}
+                                style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid #FECACA", background: "#FEF2F2", color: "#DC2626", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
+                                title="Batalkan pembayaran ini & kembalikan saldo hutang"
+                              >
+                                Batal
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1627,6 +1832,37 @@ export default function HutangPage() {
                   <option value="washing">Washing</option>
                   <option value="finishing">Finishing</option>
                 </select>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    title="Filter dari tanggal"
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
+                  />
+                  <span style={{ fontSize: 11, color: "#94A3B8" }}>–</span>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    title="Filter sampai tanggal"
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 11.5, background: "#FFF" }}
+                  />
+                  {(dateFrom || dateTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDateFrom("");
+                        setDateTo("");
+                      }}
+                      title="Reset tanggal"
+                      style={{ border: "none", background: "#E2E8F0", color: "#475569", borderRadius: 6, padding: "4px 6px", fontSize: 10.5, fontWeight: 800, cursor: "pointer" }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
 
                 <div style={{ display: "inline-flex", background: "#F1F5F9", padding: 3, borderRadius: 8, gap: 2 }}>
                   {(

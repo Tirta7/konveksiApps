@@ -3,18 +3,52 @@ import { NextRequest, NextResponse } from "next/server";
 import { readData, writeData, nextId } from "@/lib/data-store";
 import { computeAllVendorsSalarySummary } from "@/lib/vendor-salary";
 
+function buildPoKainSummary(po: any): string {
+  if (!po || !Array.isArray(po.items) || po.items.length === 0) return "";
+  return po.items
+    .map((it: any) => {
+      const nama = String(it.nama_kain || "-").trim();
+      const warna = String(it.warna || "").trim();
+      const rollCount = Array.isArray(it.roll_details) && it.roll_details.length > 0
+        ? it.roll_details.length
+        : Number(it.roll || 0);
+      const meter = Number(it.meter || 0);
+      const harga = Number(it.harga_meter || 0);
+      const rollPart = rollCount > 0 ? `${rollCount} Roll` : "";
+      const meterPart = meter > 0 ? `${meter.toLocaleString("id-ID")}m` : "";
+      const qtyStr = [rollPart, meterPart ? `(${meterPart})` : ""].filter(Boolean).join(" ");
+      const hargaPart = harga > 0 ? ` @ Rp ${harga.toLocaleString("id-ID")}/m` : "";
+      return `${nama}${warna ? ` (${warna})` : ""}${qtyStr ? ` · ${qtyStr}` : ""}${hargaPart}`;
+    })
+    .join(" | ");
+}
+
+function calcAgingDays(tanggal?: string): number {
+  if (!tanggal) return 0;
+  const d = new Date(tanggal);
+  if (Number.isNaN(d.getTime())) return 0;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  d.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.floor((today.getTime() - d.getTime()) / (1000 * 60 * 60 * 24)));
+}
+
 export async function GET(req: NextRequest) {
   const data = readData();
   const { searchParams } = new URL(req.url);
   const includeUpah = searchParams.get("includeUpah") === "true";
 
   const suppliers = Array.isArray(data.data_supplier) ? data.data_supplier : [];
+  const purchaseOrders = Array.isArray(data.purchase_orders) ? data.purchase_orders : [];
   const rawPayments = Array.isArray((data as any).hutang_pembayaran) ? (data as any).hutang_pembayaran : [];
 
-  // Join dengan data supplier
+  // Join dengan data supplier & detail kain dari purchase_orders
   const hutangSupplier = (data.hutang || [])
     .map((h: any) => {
       const sup = suppliers.find((s: any) => Number(s.id) === Number(h.supplier_id));
+      const po = purchaseOrders.find(
+        (p: any) => Number(p.id) === Number(h.po_id) || (h.po_uid && String(p.uid) === String(h.po_uid))
+      );
       const total = Number(h.total_tagihan || 0);
       const dibayar = Number(h.jumlah_dibayar || 0);
       const sisa = Math.max(0, total - dibayar);
@@ -22,6 +56,9 @@ export async function GET(req: NextRequest) {
         ...h,
         supplier_nama: sup ? sup.nama_supplier : "Unknown",
         supplier_kontak: sup ? (sup.kontak || sup.telepon || "") : "",
+        kain_ringkasan: buildPoKainSummary(po),
+        catatan_po: po?.catatan || "",
+        umur_hari: sisa > 0 ? calcAgingDays(h.tanggal) : 0,
         sisa,
         status: sisa <= 0 && total > 0 ? "Lunas" : h.status || "Belum Lunas",
       };
@@ -116,6 +153,10 @@ export async function PUT(req: Request) {
   if (!Array.isArray((data as any).hutang_pembayaran)) (data as any).hutang_pembayaran = [];
 
   const mode = body.mode === "supplier" ? "supplier" : "po";
+  const priority = body.priority === "smallest" ? "smallest" : "fifo";
+  const selectedIds: number[] = Array.isArray(body.selected_hutang_ids)
+    ? body.selected_hutang_ids.map((x: any) => Number(x)).filter((n: number) => n > 0)
+    : [];
   const bayarAmount = Math.round(Number(body.bayar_amount) || 0);
   const tanggalBayar = String(body.tanggal || new Date().toISOString().split("T")[0]);
   const metode = String(body.metode || "Transfer Bank");
@@ -126,30 +167,47 @@ export async function PUT(req: Request) {
   }
 
   const suppliers = Array.isArray(data.data_supplier) ? data.data_supplier : [];
+  const purchaseOrders = Array.isArray(data.purchase_orders) ? data.purchase_orders : [];
 
-  // MODE A: BAYAR GABUNGAN TOTAL HUTANG SUPPLIER (PARTIAL / FULL — FIFO DARI PO TERLAMA)
+  // MODE A: BAYAR GABUNGAN TOTAL HUTANG SUPPLIER (PARTIAL / FULL — FIFO / SISA TERKECIL / PO TERPILIH)
   if (mode === "supplier") {
     const supplierId = Number(body.supplier_id);
     if (!supplierId) {
       return NextResponse.json({ error: "Supplier wajib dipilih" }, { status: 400 });
     }
 
-    const unpaidList = data.hutang
-      .filter((h: any) => Number(h.supplier_id) === supplierId && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0)
-      .sort((a: any, b: any) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id));
+    const allSupplierUnpaid = data.hutang.filter(
+      (h: any) => Number(h.supplier_id) === supplierId && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0
+    );
 
-    if (unpaidList.length === 0) {
-      return NextResponse.json({ error: "Semua tagihan supplier ini sudah lunas" }, { status: 400 });
+    const targetList = (selectedIds.length > 0
+      ? allSupplierUnpaid.filter((h: any) => selectedIds.includes(Number(h.id)))
+      : allSupplierUnpaid
+    ).sort((a: any, b: any) => {
+      if (priority === "smallest") {
+        const sa = Math.max(0, Number(a.total_tagihan || 0) - Number(a.jumlah_dibayar || 0));
+        const sb = Math.max(0, Number(b.total_tagihan || 0) - Number(b.jumlah_dibayar || 0));
+        if (sa !== sb) return sa - sb;
+      }
+      return String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id);
+    });
+
+    if (targetList.length === 0) {
+      return NextResponse.json({ error: "Tidak ada tagihan belum lunas yang dipilih untuk supplier ini" }, { status: 400 });
     }
 
-    const totalSisaSebelum = unpaidList.reduce(
+    const totalSisaSupplierSebelum = allSupplierUnpaid.reduce(
+      (sum: number, h: any) => sum + Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)),
+      0
+    );
+    const maxPayableTarget = targetList.reduce(
       (sum: number, h: any) => sum + Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)),
       0
     );
 
-    if (bayarAmount > totalSisaSebelum) {
+    if (bayarAmount > maxPayableTarget) {
       return NextResponse.json(
-        { error: `Nominal bayar (Rp ${bayarAmount.toLocaleString("id-ID")}) melebihi total sisa hutang supplier (Rp ${totalSisaSebelum.toLocaleString("id-ID")})` },
+        { error: `Nominal bayar (Rp ${bayarAmount.toLocaleString("id-ID")}) melebihi sisa tagihan PO terpilih (Rp ${maxPayableTarget.toLocaleString("id-ID")})` },
         { status: 400 }
       );
     }
@@ -157,7 +215,7 @@ export async function PUT(req: Request) {
     let remaining = bayarAmount;
     const alokasi: any[] = [];
 
-    for (const h of unpaidList) {
+    for (const h of targetList) {
       if (remaining <= 0) break;
       const total = Number(h.total_tagihan || 0);
       const dibayar = Number(h.jumlah_dibayar || 0);
@@ -168,10 +226,15 @@ export async function PUT(req: Request) {
       const sisaSesudah = Math.max(0, total - h.jumlah_dibayar);
       h.status = sisaSesudah <= 0 ? "Lunas" : "Belum Lunas";
 
+      const poObj = purchaseOrders.find(
+        (p: any) => Number(p.id) === Number(h.po_id) || (h.po_uid && String(p.uid) === String(h.po_uid))
+      );
+
       alokasi.push({
         hutang_id: h.id,
         po_uid: h.po_uid || `PO-${h.po_id || h.id}`,
         tanggal_po: h.tanggal || "-",
+        kain_ringkasan: buildPoKainSummary(poObj),
         tagihan_po: total,
         dibayar_tahap_ini: bayarPo,
         sisa_po_sesudah: sisaSesudah,
@@ -192,13 +255,14 @@ export async function PUT(req: Request) {
       supplier_kontak: sup ? (sup.kontak || sup.telepon || "") : "",
       tahap: prevStageCount + 1,
       mode: "supplier",
+      priority,
       tanggal: tanggalBayar,
       nominal: bayarAmount,
       metode,
       catatan,
       alokasi,
-      total_hutang_supplier_sebelum: totalSisaSebelum,
-      sisa_hutang_supplier_sesudah: Math.max(0, totalSisaSebelum - bayarAmount),
+      total_hutang_supplier_sebelum: totalSisaSupplierSebelum,
+      sisa_hutang_supplier_sesudah: Math.max(0, totalSisaSupplierSebelum - bayarAmount),
       createdAt: new Date().toISOString(),
     };
 
@@ -237,6 +301,9 @@ export async function PUT(req: Request) {
   }
 
   const sup = suppliers.find((s: any) => Number(s.id) === supplierId);
+  const poObj = purchaseOrders.find(
+    (p: any) => Number(p.id) === Number(h.po_id) || (h.po_uid && String(p.uid) === String(h.po_uid))
+  );
   const payId = nextId(data, "hutang_pembayaran" as any);
   const prevStageCount = (data as any).hutang_pembayaran.filter((p: any) => Number(p.supplier_id) === supplierId).length;
   const invoice = {
@@ -256,6 +323,7 @@ export async function PUT(req: Request) {
         hutang_id: h.id,
         po_uid: h.po_uid || `PO-${h.po_id || h.id}`,
         tanggal_po: h.tanggal || "-",
+        kain_ringkasan: buildPoKainSummary(poObj),
         tagihan_po: Number(h.total_tagihan || 0),
         dibayar_tahap_ini: bayarAmount,
         sisa_po_sesudah: sisaPoSesudah,
@@ -270,4 +338,34 @@ export async function PUT(req: Request) {
   (data as any).hutang_pembayaran.push(invoice);
   writeData(data);
   return NextResponse.json({ success: true, sisa: sisaPoSesudah, invoice });
+}
+
+export async function DELETE(req: NextRequest) {
+  const data = readData();
+  const { searchParams } = new URL(req.url);
+  const paymentId = Number(searchParams.get("paymentId"));
+  if (!paymentId) {
+    return NextResponse.json({ error: "ID pembayaran dibutuhkan" }, { status: 400 });
+  }
+
+  const list = Array.isArray((data as any).hutang_pembayaran) ? (data as any).hutang_pembayaran : [];
+  const idx = list.findIndex((p: any) => Number(p.id) === paymentId);
+  if (idx === -1) {
+    return NextResponse.json({ error: "Riwayat pembayaran tidak ditemukan" }, { status: 404 });
+  }
+
+  const inv = list[idx];
+  // Rollback saldo jumlah_dibayar pada setiap PO yang terkena alokasi
+  for (const a of inv.alokasi || []) {
+    const h = (data.hutang || []).find((x: any) => Number(x.id) === Number(a.hutang_id));
+    if (h) {
+      h.jumlah_dibayar = Math.max(0, Number(h.jumlah_dibayar || 0) - Number(a.dibayar_tahap_ini || 0));
+      h.status = h.jumlah_dibayar >= Number(h.total_tagihan || 0) && Number(h.total_tagihan || 0) > 0 ? "Lunas" : "Belum Lunas";
+    }
+  }
+
+  list.splice(idx, 1);
+  (data as any).hutang_pembayaran = list;
+  writeData(data);
+  return NextResponse.json({ success: true, message: `Pembayaran ${inv.no_invoice} berhasil dibatalkan & saldo hutang dikembalikan.` });
 }
