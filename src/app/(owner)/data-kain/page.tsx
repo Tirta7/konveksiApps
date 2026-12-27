@@ -517,7 +517,125 @@ export default function DataKainPage() {
   const kritisCount = itemPendukung.filter(i => (Number(i.stok) || 0) < 10).length;
 
   return (
-    <div style={{ padding: 32, background: "var(--bg-app)", minHeight: "100%" }}>
+    <div className="dk-page" style={{ padding: "clamp(16px, 2.4vw, 32px)", background: "var(--bg-app)", minHeight: "100%" }}>
+      <style>{`
+        .dk-po-card {
+          background: #FFFFFF;
+          border-radius: 20px;
+          border: 1px solid #E2E8F0;
+          box-shadow: 0 14px 36px rgba(15, 23, 42, 0.07);
+          overflow: hidden;
+          margin-bottom: 24px;
+        }
+        .dk-po-header {
+          padding: 18px 24px;
+          background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+        }
+        .dk-po-meta-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 14px;
+          margin-bottom: 20px;
+        }
+        .dk-po-item-card {
+          background: #FFFFFF;
+          border: 1px solid #E2E8F0;
+          border-radius: 16px;
+          padding: 18px;
+          margin-bottom: 14px;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+        }
+        .dk-po-item-grid {
+          display: grid;
+          grid-template-columns: minmax(180px, 2.2fr) minmax(110px, 1.1fr) minmax(76px, 0.7fr) minmax(96px, 0.9fr) minmax(145px, 1.3fr) minmax(145px, 1.3fr);
+          gap: 12px;
+          align-items: end;
+        }
+        .dk-po-input {
+          width: 100%;
+          height: 42px;
+          padding: 0 12px;
+          border-radius: 10px;
+          border: 1.5px solid #E2E8F0;
+          background: #FFFFFF;
+          font-size: 13.5px;
+          font-weight: 600;
+          color: #0F172A;
+          outline: none;
+          transition: border-color 0.15s, box-shadow 0.15s;
+          box-sizing: border-box;
+        }
+        .dk-po-input:focus {
+          border-color: #2563EB;
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+        .dk-po-label {
+          display: block;
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #475569;
+          margin-bottom: 6px;
+          letter-spacing: 0.01em;
+        }
+        .dk-po-roll-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+          gap: 8px;
+        }
+        .dk-po-impact-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 16px;
+        }
+        .dk-po-footer {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 16px;
+          flex-wrap: wrap;
+          padding: 16px 20px;
+          border-radius: 14px;
+          background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 100%);
+          border: 1px solid #DBEAFE;
+        }
+        .dk-table-wrap {
+          width: 100%;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        @media (max-width: 1100px) {
+          .dk-po-meta-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .dk-po-item-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 680px) {
+          .dk-po-header {
+            padding: 16px;
+          }
+          .dk-po-meta-grid,
+          .dk-po-item-grid,
+          .dk-po-impact-grid {
+            grid-template-columns: 1fr;
+          }
+          .dk-po-footer {
+            flex-direction: column;
+            align-items: stretch;
+          }
+          .dk-po-footer-actions {
+            width: 100%;
+            display: grid !important;
+            grid-template-columns: 1fr 1.6fr;
+          }
+        }
+      `}</style>
       {/* HEADER UTAMA */}
       <div className="page-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 16 }}>
         <div>
@@ -848,39 +966,57 @@ export default function DataKainPage() {
 
           {/* FORM PEMBELIAN KAIN MASUK */}
           {showBeli && (
-            <div className="card" style={{ marginBottom: 24, border: "2px solid var(--color-primary)" }}>
-              <div className="card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#EFF6FF" }}>
-                <div>
-                  <h2 className="card-title" style={{ color: "var(--color-primary)", margin: 0 }}>Form Pembelian Kain Baru (Barang Masuk)</h2>
-                  <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Input roll satuan atau tempel daftar panjang roll sekaligus dari nota supplier.</div>
-                </div>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowBeli(false)} style={{ padding: 8 }}><X size={18} /></button>
-              </div>
-              <form onSubmit={handleSubmitBeli} style={{ padding: 24 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 20 }}>
-                  <div>
-                    <label className="label">Tanggal PO / Masuk</label>
-                    <input type="date" required className="form-control" value={beliForm.tanggal} onChange={e => setBeliForm({...beliForm, tanggal: e.target.value})} />
-                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 4 }}>Menjadi acuan umur hutang (aging) di Buku Hutang.</div>
+            <div className="dk-po-card">
+              <div className="dk-po-header">
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div style={{ width: 42, height: 42, borderRadius: 12, background: "rgba(255,255,255,0.14)", border: "1px solid rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <ShoppingCart size={20} color="#93C5FD" />
                   </div>
                   <div>
-                    <label className="label">Supplier *</label>
-                    <select required className="form-control" value={beliForm.supplier_id} onChange={e => setBeliForm({...beliForm, supplier_id: e.target.value})}>
+                    <h2 style={{ color: "#FFFFFF", margin: 0, fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em" }}>
+                      Form Pembelian Kain Baru (Barang Masuk)
+                    </h2>
+                    <div style={{ fontSize: 12.5, color: "#BFDBFE", marginTop: 2 }}>
+                      Input roll satuan atau tempel daftar panjang roll sekaligus dari nota supplier.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBeli(false)}
+                  style={{ background: "rgba(255,255,255,0.12)", border: "1px solid rgba(255,255,255,0.2)", width: 34, height: 34, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#FFFFFF", flexShrink: 0 }}
+                  title="Tutup Form"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitBeli} style={{ padding: "clamp(16px, 2.2vw, 24px)" }}>
+                {/* SECTION 1: METADATA PO */}
+                <div className="dk-po-meta-grid">
+                  <div>
+                    <label className="dk-po-label">Tanggal PO / Masuk</label>
+                    <input type="date" required className="dk-po-input" value={beliForm.tanggal} onChange={e => setBeliForm({...beliForm, tanggal: e.target.value})} />
+                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 4 }}>Acuan umur hutang (aging) di Buku Hutang.</div>
+                  </div>
+                  <div>
+                    <label className="dk-po-label">Supplier *</label>
+                    <select required className="dk-po-input" value={beliForm.supplier_id} onChange={e => setBeliForm({...beliForm, supplier_id: e.target.value})}>
                       <option value="">-- Pilih Supplier --</option>
                       {supplierList.map(s => <option key={s.id} value={s.id}>{s.nama_supplier}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="label">Metode Pembayaran</label>
-                    <select required className="form-control" value={beliForm.metode_pembayaran} onChange={e => setBeliForm({...beliForm, metode_pembayaran: e.target.value})}>
+                    <label className="dk-po-label">Metode Pembayaran</label>
+                    <select required className="dk-po-input" value={beliForm.metode_pembayaran} onChange={e => setBeliForm({...beliForm, metode_pembayaran: e.target.value})}>
                       <option value="Tempo">Tempo (Hutang)</option>
                       <option value="Cash">Cash / Lunas</option>
                       <option value="Transfer">Transfer Bank</option>
                     </select>
                   </div>
                   <div>
-                    <label className="label">Status Penerimaan</label>
-                    <select required className="form-control" value={beliForm.status} onChange={e => setBeliForm({...beliForm, status: e.target.value})}>
+                    <label className="dk-po-label">Status Penerimaan</label>
+                    <select required className="dk-po-input" value={beliForm.status} onChange={e => setBeliForm({...beliForm, status: e.target.value})}>
                       <option value="Diterima">Diterima (Langsung Masuk Gudang)</option>
                       <option value="Dikirim">Dalam Pengiriman</option>
                       <option value="PO">PO / Pesan</option>
@@ -888,77 +1024,90 @@ export default function DataKainPage() {
                   </div>
                 </div>
 
-                <div style={{ background: "#F8FAFC", padding: 16, borderRadius: 10, border: "1px solid var(--border-color)", marginBottom: 16 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-                    <label className="label" style={{ margin: 0 }}>Detail Item Kain ({beliForm.items.length} item)</label>
-                    <span style={{ fontSize: 11.5, color: "#64748B" }}>Tips: Pilih kain dari katalog atau ketik kain baru langsung</span>
+                {/* SECTION 2: DETAIL ITEM KAIN */}
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>Detail Item Kain</span>
+                      <span style={{ fontSize: 11.5, fontWeight: 800, background: "#EFF6FF", color: "#2563EB", padding: "2px 9px", borderRadius: 999 }}>
+                        {beliForm.items.length} Item
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 11.5, color: "#64748B" }}>Pilih cepat dari katalog atau ketik kain baru langsung</span>
                   </div>
+
                   {beliForm.items.map((item, idx) => (
-                    <div key={idx} style={{ marginBottom: 16, padding: 16, background: "white", borderRadius: 10, border: "1px solid #E2E8F0", position: "relative" }}>
-                      {data.length > 0 && (
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, paddingBottom: 10, borderBottom: "1px dashed #E2E8F0", flexWrap: "wrap" }}>
-                          <span style={{ fontSize: 11.5, fontWeight: 700, color: "#2563EB" }}>Pilih Cepat dari Katalog:</span>
-                          <select
-                            className="form-control"
-                            style={{ width: "auto", minWidth: 260, padding: "5px 10px", fontSize: 12.5, background: "#F8FAFC" }}
-                            value=""
-                            onChange={(e) => handleSelectCatalogKain(idx, e.target.value)}
-                          >
-                            <option value="">-- Pilih Kain & Warna Terdaftar --</option>
-                            {data.map((k) => (
-                              <option key={k.id} value={k.id}>
-                                {k.nama_kain} — {k.warna || "Tanpa Warna"} (Stok {formatMeterID(k.stok_meter)} m · Rp {Number(k.harga_beli || 0).toLocaleString("id-ID")}/m)
-                              </option>
-                            ))}
-                          </select>
-                          {beliForm.items.length > 1 && (
-                            <button
-                              type="button"
-                              style={{ marginLeft: "auto", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "5px 9px", cursor: "pointer", color: "#DC2626", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}
-                              onClick={() => setBeliForm({ ...beliForm, items: beliForm.items.filter((_, i) => i !== idx) })}
+                    <div key={idx} className="dk-po-item-card">
+                      {/* TOP BAR ITEM CARD */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #F1F5F9", flexWrap: "wrap" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: 1 }}>
+                          <span style={{ fontSize: 11, fontWeight: 800, color: "#1E40AF", background: "#DBEAFE", padding: "4px 10px", borderRadius: 8, letterSpacing: "0.03em" }}>
+                            ITEM #{idx + 1}
+                          </span>
+                          {data.length > 0 && (
+                            <select
+                              className="dk-po-input"
+                              style={{ width: "auto", minWidth: 220, maxWidth: "100%", height: 34, fontSize: 12.5, background: "#F8FAFC", borderRadius: 8, flex: "0 1 340px" }}
+                              value=""
+                              onChange={(e) => handleSelectCatalogKain(idx, e.target.value)}
                             >
-                              <Trash2 size={14} /> Hapus Item
-                            </button>
+                              <option value="">⚡ Pilih Cepat dari Katalog Kain...</option>
+                              {data.map((k) => (
+                                <option key={k.id} value={k.id}>
+                                  {k.nama_kain} — {k.warna || "Tanpa Warna"} (Stok {formatMeterID(k.stok_meter)} m · Rp {Number(k.harga_beli || 0).toLocaleString("id-ID")}/m)
+                                </option>
+                              ))}
+                            </select>
                           )}
                         </div>
-                      )}
+                        {beliForm.items.length > 1 && (
+                          <button
+                            type="button"
+                            style={{ background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 8, padding: "5px 10px", cursor: "pointer", color: "#DC2626", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}
+                            onClick={() => setBeliForm({ ...beliForm, items: beliForm.items.filter((_, i) => i !== idx) })}
+                          >
+                            <Trash2 size={13} /> Hapus
+                          </button>
+                        )}
+                      </div>
 
-                      <div style={{ display: "grid", gridTemplateColumns: "2fr 1.1fr 85px 115px 160px 155px", gap: 12, alignItems: "flex-end" }}>
+                      {/* MAIN INPUTS GRID */}
+                      <div className="dk-po-item-grid">
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Nama Kain *</label>
-                          <input required className="form-control" placeholder="Ketik Nama Kain" value={item.nama_kain} onChange={e => handleBeliItemChange(idx, "nama_kain", e.target.value)} />
+                          <label className="dk-po-label">Nama Kain *</label>
+                          <input required className="dk-po-input" placeholder="Contoh: MK 1297 MTH" value={item.nama_kain} onChange={e => handleBeliItemChange(idx, "nama_kain", e.target.value)} />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Warna</label>
-                          <input className="form-control" placeholder="Warna" value={item.warna} onChange={e => handleBeliItemChange(idx, "warna", e.target.value)} />
+                          <label className="dk-po-label">Warna</label>
+                          <input className="dk-po-input" placeholder="Contoh: GREY" value={item.warna} onChange={e => handleBeliItemChange(idx, "warna", e.target.value)} />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Jml Roll</label>
-                          <input type="number" min="0" max="200" className="form-control" placeholder="0" value={item.roll} onChange={e => handleBeliItemChange(idx, "roll", e.target.value)} />
+                          <label className="dk-po-label">Jml Roll</label>
+                          <input type="number" min="0" max="200" className="dk-po-input" style={{ textAlign: "center" }} placeholder="0" value={item.roll} onChange={e => handleBeliItemChange(idx, "roll", e.target.value)} />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Total (m) *</label>
+                          <label className="dk-po-label">Total (m) *</label>
                           <input
                             type="text"
                             inputMode="decimal"
                             readOnly={item.roll_details.length > 0}
-                            className="form-control"
-                            style={{ background: item.roll_details.length > 0 ? "#F1F5F9" : "white", fontWeight: 700, color: "#0F172A" }}
+                            className="dk-po-input"
+                            style={{ background: item.roll_details.length > 0 ? "#F1F5F9" : "#FFFFFF", fontWeight: 800, color: "#1D4ED8", textAlign: "right" }}
                             placeholder="0"
                             value={item.meter}
                             onChange={e => handleBeliItemChange(idx, "meter", e.target.value)}
                           />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Harga/m (Rp) *</label>
+                          <label className="dk-po-label">Harga/m (Rp) *</label>
                           <div style={{ position: "relative" }}>
-                            <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", fontSize: 12, fontWeight: 700, color: "#64748B", pointerEvents: "none" }}>Rp</span>
+                            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 12, fontWeight: 700, color: "#64748B", pointerEvents: "none" }}>Rp</span>
                             <input
                               type="text"
                               inputMode="numeric"
                               required
-                              className="form-control"
-                              style={{ paddingLeft: 32, fontWeight: 700 }}
+                              className="dk-po-input"
+                              style={{ paddingLeft: 34, fontWeight: 800 }}
                               placeholder="17.500"
                               value={formatRupiahInput(item.harga_meter)}
                               onChange={e => handleBeliItemChange(idx, "harga_meter", e.target.value)}
@@ -966,27 +1115,29 @@ export default function DataKainPage() {
                           </div>
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Subtotal (Rp)</label>
-                          <div style={{ padding: "10px 12px", background: "#F1F5F9", borderRadius: 8, fontWeight: 800, textAlign: "right", border: "1px solid #CBD5E1", color: "#0F172A" }}>
+                          <label className="dk-po-label">Subtotal</label>
+                          <div style={{ height: 42, padding: "0 12px", background: "#F8FAFC", borderRadius: 10, fontWeight: 900, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "flex-end", border: "1.5px solid #E2E8F0", color: "#0F172A", whiteSpace: "nowrap" }}>
                             Rp {Math.round(Number(item.subtotal) || 0).toLocaleString("id-ID")}
                           </div>
                         </div>
                       </div>
 
                       {/* INPUT PINTAR BATCH ROLL */}
-                      <div style={{ marginTop: 14, padding: "12px 14px", background: "#F0F9FF", borderRadius: 8, border: "1px solid #BAE6FD" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 6 }}>
-                          <label className="label" style={{ fontSize: 11.5, margin: 0, color: "#0369A1", display: "flex", alignItems: "center", gap: 5 }}>
-                            <Sparkles size={13} /> Input Cepat Roll Sekaligus (Ketik / Tempel dari Nota Supplier)
-                          </label>
-                          <span style={{ fontSize: 11, color: "#0284C7" }}>Otomatis pisah koma desimal (<code>130,8</code>) vs pemisah roll (<code>, </code>)</span>
+                      <div style={{ marginTop: 14, padding: "12px 14px", background: "linear-gradient(135deg, #F0F9FF 0%, #EFF6FF 100%)", borderRadius: 12, border: "1px solid #BAE6FD" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: "#0369A1", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                            <Sparkles size={14} /> Input Cepat Roll Sekaligus
+                          </span>
+                          <span style={{ fontSize: 11, color: "#0284C7", fontWeight: 600 }}>
+                            Otomatis pisah desimal (<code>130,8</code>) vs pemisah roll (<code>, </code>)
+                          </span>
                         </div>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                           <input
                             type="text"
-                            className="form-control"
-                            style={{ flex: 1, minWidth: 240, background: "white", fontSize: 13 }}
-                            placeholder="Contoh: 120, 130,8, 110,2, 95,5 (tekan Enter untuk terapkan)"
+                            className="dk-po-input"
+                            style={{ flex: "1 1 240px", height: 38, fontSize: 13, borderColor: "#93C5FD" }}
+                            placeholder="Contoh: 120, 130,8, 110,2, 95,5 (tekan Enter)"
                             value={item.roll_batch_text || ""}
                             onChange={(e) => handleBeliItemChange(idx, "roll_batch_text", e.target.value)}
                             onKeyDown={(e) => {
@@ -999,7 +1150,7 @@ export default function DataKainPage() {
                           <button
                             type="button"
                             className="btn btn-primary"
-                            style={{ padding: "8px 14px", fontSize: 12.5, whiteSpace: "nowrap" }}
+                            style={{ height: 38, padding: "0 16px", fontSize: 12.5, borderRadius: 10, fontWeight: 700, whiteSpace: "nowrap" }}
                             onClick={() => handleApplyBatchRolls(idx, "replace")}
                           >
                             Terapkan Roll
@@ -1008,7 +1159,7 @@ export default function DataKainPage() {
                             <button
                               type="button"
                               className="btn btn-secondary"
-                              style={{ padding: "8px 12px", fontSize: 12.5, background: "white", whiteSpace: "nowrap" }}
+                              style={{ height: 38, padding: "0 14px", fontSize: 12.5, borderRadius: 10, fontWeight: 700, background: "white", whiteSpace: "nowrap" }}
                               onClick={() => handleApplyBatchRolls(idx, "append")}
                             >
                               + Tambah ke Daftar
@@ -1017,30 +1168,31 @@ export default function DataKainPage() {
                         </div>
                       </div>
 
+                      {/* CHIPS RINCIAN ROLL */}
                       {item.roll_details.length > 0 && (
-                        <div style={{ marginTop: 12, padding: "12px", background: "#F8FAFC", borderRadius: 8, border: "1px dashed #CBD5E1" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
-                            <label className="label" style={{ fontSize: 11.5, margin: 0 }}>
-                              Rincian Panjang Meter per Roll ({item.roll_details.length} Roll · Total {formatMeterID(item.meter)} m):
-                            </label>
+                        <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px dashed #E2E8F0" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                              Rincian Roll: <strong style={{ color: "#0F172A" }}>{item.roll_details.length} Roll</strong> · Total <strong style={{ color: "#2563EB" }}>{formatMeterID(item.meter)} m</strong>
+                            </span>
                             <div style={{ display: "flex", gap: 6 }}>
                               <button
                                 type="button"
                                 onClick={() => handleAddSingleRoll(idx)}
-                                style={{ background: "white", border: "1px solid #CBD5E1", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#2563EB" }}
+                                style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 8, padding: "4px 10px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#2563EB" }}
                               >
                                 +1 Roll
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleBeliItemChange(idx, "roll", "0")}
-                                style={{ background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#DC2626" }}
+                                style={{ background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 8, padding: "4px 10px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#DC2626" }}
                               >
-                                Kosongkan Roll
+                                Kosongkan
                               </button>
                             </div>
                           </div>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          <div className="dk-po-roll-grid">
                             {item.roll_details.map((rd, rIdx) => {
                               const parsedVal = Number(String(rd ?? "").trim().replace(",", "."));
                               const isInvalid = !Number.isFinite(parsedVal) || parsedVal <= 0;
@@ -1050,28 +1202,30 @@ export default function DataKainPage() {
                                   style={{
                                     display: "flex",
                                     alignItems: "center",
-                                    background: isInvalid ? "#FEF2F2" : "white",
+                                    background: isInvalid ? "#FEF2F2" : "#F8FAFC",
                                     border: isInvalid ? "1.5px solid #FCA5A5" : "1px solid #E2E8F0",
-                                    borderRadius: 6,
-                                    padding: "4px 8px",
-                                    width: 142
+                                    borderRadius: 10,
+                                    padding: "5px 8px",
+                                    gap: 4,
                                   }}
                                 >
-                                  <span style={{ fontSize: 11, color: isInvalid ? "#DC2626" : "#64748B", marginRight: 6, fontWeight: 700 }}>#{rIdx + 1}</span>
+                                  <span style={{ fontSize: 10.5, fontWeight: 800, color: isInvalid ? "#DC2626" : "#64748B", background: isInvalid ? "#FEE2E2" : "#E2E8F0", borderRadius: 6, padding: "2px 5px", flexShrink: 0 }}>
+                                    #{rIdx + 1}
+                                  </span>
                                   <input
                                     type="text"
                                     inputMode="decimal"
                                     placeholder="0"
                                     value={rd}
                                     onChange={(e) => handleRollDetailChange(idx, rIdx, e.target.value)}
-                                    style={{ border: "none", outline: "none", width: "100%", fontSize: 13.5, fontWeight: 700, background: "transparent" }}
+                                    style={{ border: "none", outline: "none", width: "100%", minWidth: 0, fontSize: 13.5, fontWeight: 800, color: "#0F172A", background: "transparent", textAlign: "right" }}
                                     required
                                   />
-                                  <span style={{ fontSize: 11, color: "#94A3B8", marginRight: 2 }}>m</span>
+                                  <span style={{ fontSize: 11, color: "#94A3B8", fontWeight: 600 }}>m</span>
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveRollDetail(idx, rIdx)}
-                                    style={{ background: "none", border: "none", cursor: "pointer", color: "#EF4444", padding: 3 }}
+                                    style={{ background: "none", border: "none", cursor: "pointer", color: "#94A3B8", padding: 2, display: "flex", alignItems: "center" }}
                                     title="Hapus roll ini"
                                   >
                                     <X size={13} />
@@ -1084,36 +1238,37 @@ export default function DataKainPage() {
                       )}
                     </div>
                   ))}
+
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    style={{ background: "white" }}
+                    style={{ background: "#FFFFFF", border: "1.5px dashed #94A3B8", borderRadius: 12, padding: "9px 16px", fontWeight: 700, fontSize: 13, color: "#334155", display: "inline-flex", alignItems: "center", gap: 6 }}
                     onClick={() => setBeliForm({ ...beliForm, items: [...beliForm.items, { nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [], roll_batch_text: "" }] })}
                   >
-                    + Tambah Item Kain
+                    <Plus size={15} /> Tambah Item Kain
                   </button>
                 </div>
 
-                {/* RINGKASAN DAMPAK OTOMATIS */}
+                {/* SECTION 3: RINGKASAN DAMPAK OTOMATIS */}
                 {(() => {
                   const supName = supplierList.find((s) => String(s.id) === String(beliForm.supplier_id))?.nama_supplier || "Supplier terpilih";
                   const isReceived = beliForm.status === "Diterima";
                   const isTempo = beliForm.metode_pembayaran === "Tempo";
                   return (
-                    <div style={{ marginBottom: 16, padding: "12px 16px", borderRadius: 10, background: "#F8FAFC", border: "1px solid #E2E8F0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, fontSize: 12.5 }}>
-                      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, color: isReceived ? "#047857" : "#B45309" }}>
-                        <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div className="dk-po-impact-grid">
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 14px", borderRadius: 12, background: isReceived ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${isReceived ? "#A7F3D0" : "#FDE68A"}`, color: isReceived ? "#065F46" : "#92400E", fontSize: 12.5 }}>
+                        <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 1 }} />
                         <div>
-                          <strong>Dampak Gudang Kain:</strong>{" "}
+                          <div style={{ fontWeight: 800, marginBottom: 2 }}>Dampak Gudang Kain</div>
                           {isReceived
-                            ? `+${totalRollBeli} Roll (${formatMeterID(totalMeterBeli)} m) akan langsung ditambahkan ke Katalog Kain.`
-                            : `Status "${beliForm.status}" — stok belum masuk gudang sampai diubah ke Diterima di Riwayat PO.`}
+                            ? `+${totalRollBeli} Roll (${formatMeterID(totalMeterBeli)} m) akan langsung masuk ke Katalog Kain.`
+                            : `Status "${beliForm.status}" — stok masuk gudang saat diubah ke Diterima di Riwayat PO.`}
                         </div>
                       </div>
-                      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, color: isTempo ? "#1D4ED8" : "#047857" }}>
-                        <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 14px", borderRadius: 12, background: isTempo ? "#EFF6FF" : "#ECFDF5", border: `1px solid ${isTempo ? "#BFDBFE" : "#A7F3D0"}`, color: isTempo ? "#1E40AF" : "#065F46", fontSize: 12.5 }}>
+                        <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
                         <div>
-                          <strong>Dampak Buku Hutang:</strong>{" "}
+                          <div style={{ fontWeight: 800, marginBottom: 2 }}>Dampak Buku Hutang</div>
                           {isTempo
                             ? `Tagihan Rp ${totalBeli.toLocaleString("id-ID")} otomatis dicatat ke Hutang ${supName}.`
                             : `Pembayaran ${beliForm.metode_pembayaran} (Lunas) — tidak menambah saldo Buku Hutang.`}
@@ -1123,32 +1278,46 @@ export default function DataKainPage() {
                   );
                 })()}
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
-                  <div style={{ flex: 1, minWidth: 260 }}>
-                    <input className="form-control" placeholder="Catatan Tambahan (mis. No Surat Jalan / Jatuh Tempo 30 Hari)..." value={beliForm.catatan} onChange={e => setBeliForm({...beliForm, catatan: e.target.value})} />
+                {/* SECTION 4: FOOTER CHECKOUT BAR */}
+                <div className="dk-po-footer">
+                  <div style={{ flex: "1 1 280px" }}>
+                    <label className="dk-po-label" style={{ marginBottom: 4 }}>Catatan Tambahan (Opsional)</label>
+                    <input
+                      className="dk-po-input"
+                      placeholder="Contoh: No Surat Jalan SJ-012 / Jatuh Tempo 30 Hari..."
+                      value={beliForm.catatan}
+                      onChange={e => setBeliForm({...beliForm, catatan: e.target.value})}
+                    />
                   </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 11.5, color: "#64748B", fontWeight: 700 }}>
-                      {totalRollBeli} Roll · {formatMeterID(totalMeterBeli)} Meter
+                  <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontSize: 11.5, color: "#475569", fontWeight: 700 }}>
+                        {totalRollBeli} Roll · {formatMeterID(totalMeterBeli)} Meter
+                      </div>
+                      <div style={{ fontSize: 23, fontWeight: 900, color: "#0F172A", lineHeight: 1.15 }}>
+                        Rp {totalBeli.toLocaleString("id-ID")}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 22, fontWeight: 900, color: "#0F172A" }}>
-                      Total Tagihan: <span style={{ color: "var(--color-primary)" }}>Rp {totalBeli.toLocaleString("id-ID")}</span>
+                    <div className="dk-po-footer-actions" style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ height: 44, padding: "0 18px", borderRadius: 12, fontWeight: 700, background: "#FFFFFF" }}
+                        onClick={() => setShowBeli(false)}
+                        disabled={isSubmittingBeli}
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={isSubmittingBeli}
+                        style={{ height: 44, padding: "0 22px", borderRadius: 12, fontSize: 14.5, fontWeight: 800, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 6px 16px rgba(37, 99, 235, 0.28)", opacity: isSubmittingBeli ? 0.7 : 1, cursor: isSubmittingBeli ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8 }}
+                      >
+                        <Save size={17} /> {isSubmittingBeli ? "Menyimpan..." : "Simpan Pembelian"}
+                      </button>
                     </div>
                   </div>
-                </div>
-
-                <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end", gap: 10 }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setShowBeli(false)} disabled={isSubmittingBeli}>
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={isSubmittingBeli}
-                    style={{ padding: "12px 24px", fontSize: 15, opacity: isSubmittingBeli ? 0.7 : 1, cursor: isSubmittingBeli ? "not-allowed" : "pointer" }}
-                  >
-                    <Save size={18} /> {isSubmittingBeli ? "Menyimpan..." : "Simpan Pembelian"}
-                  </button>
                 </div>
               </form>
             </div>
@@ -1223,7 +1392,8 @@ export default function DataKainPage() {
           </div>
 
           {/* TABEL MASTER KAIN */}
-          <div className="card">
+          <div className="card" style={{ borderRadius: 16, overflow: "hidden" }}>
+            <div className="dk-table-wrap">
             <table className="table">
               <thead>
                 <tr>
@@ -1302,6 +1472,7 @@ export default function DataKainPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       )}
@@ -1716,7 +1887,8 @@ export default function DataKainPage() {
           )}
 
           {/* TABEL ITEM PENDUKUNG */}
-          <div className="card">
+          <div className="card" style={{ borderRadius: 16, overflow: "hidden" }}>
+            <div className="dk-table-wrap">
             <table className="table">
               <thead>
                 <tr>
@@ -1856,6 +2028,7 @@ export default function DataKainPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       )}
