@@ -190,6 +190,27 @@ export default function CetakPOPage() {
       if (data.printerStatus) setPrinterStatus(data.printerStatus);
       if (ok) {
         setPrintFeedback({ type: "ok", text: data.message || "Berhasil mencetak ke Epson LQ-310!" });
+        fetch("/api/print-log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ docType: "po_jahit", id: po.id, method: "lq310" }),
+        })
+          .then((r) => r.json())
+          .then((log) => {
+            if (log?.ok) {
+              setPo((prev: any) =>
+                prev
+                  ? {
+                      ...prev,
+                      print_count: log.print_count,
+                      last_printed_at: log.last_printed_at,
+                      last_print_method: log.last_print_method,
+                    }
+                  : prev
+              );
+            }
+          })
+          .catch(() => {});
       } else {
         setPrintFeedback({ type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" });
         if (data.code === "NO_LQ310_PRINTER") setShowSetupHelp(true);
@@ -878,7 +899,30 @@ export default function CetakPOPage() {
               <Zap size={16} /> {isPrintingRaw ? "Mengirim ke LQ-310..." : "Cetak Langsung LQ-310 (RAW)"}
             </button>
             <button
-              onClick={() => window.print()}
+              onClick={() => {
+                window.print();
+                fetch("/api/print-log", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ docType: "po_jahit", id: po.id, method: "browser" }),
+                })
+                  .then((r) => r.json())
+                  .then((log) => {
+                    if (log?.ok) {
+                      setPo((prev: any) =>
+                        prev
+                          ? {
+                              ...prev,
+                              print_count: log.print_count,
+                              last_printed_at: log.last_printed_at,
+                              last_print_method: log.last_print_method,
+                            }
+                          : prev
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }}
               className="btn"
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", fontWeight: 700, fontSize: 12.5, background: "#1E293B", color: "#FFFFFF" }}
             >

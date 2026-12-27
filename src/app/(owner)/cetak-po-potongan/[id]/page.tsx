@@ -169,6 +169,11 @@ export default function CetakPOPotonganPage() {
       }
       if (ok) {
         setPrintFeedback({ type: "ok", text: data.message || "Berhasil mencetak ke Epson LQ-310!" });
+        fetch("/api/print-log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ docType: "po_potongan", id: pemotongan.id, method: "lq310" }),
+        }).catch(() => {});
       } else {
         setPrintFeedback({ type: "err", text: data.error || "Gagal mencetak ke Epson LQ-310" });
         if (data.code === "NO_LQ310_PRINTER") {
@@ -845,7 +850,14 @@ export default function CetakPOPotonganPage() {
               <Zap size={16} /> {isPrintingRaw ? "Mengirim ke LQ-310..." : "Cetak Langsung LQ-310 (RAW)"}
             </button>
             <button 
-              onClick={() => window.print()}
+              onClick={() => {
+                window.print();
+                fetch("/api/print-log", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ docType: "po_potongan", id: pemotongan.id, method: "browser" }),
+                }).catch(() => {});
+              }}
               className="btn"
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", fontWeight: 700, fontSize: 12.5, background: "#1E293B", color: "#FFFFFF" }}
             >

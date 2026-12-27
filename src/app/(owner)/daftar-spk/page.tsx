@@ -121,6 +121,17 @@ export default function DaftarSPKPage() {
     return po.status !== "Closed" && pct === 0 && !(po.totalDilaporkan > 0);
   }).length;
   const selesaiCount = list.filter(po => po.status === "Closed" || po.status === "Selesai").length;
+  const belumCetakCount = list.filter(po => !(Number(po.print_count) > 0)).length;
+  const sudahCetakCount = list.filter(po => Number(po.print_count) > 0).length;
+
+  const formatPrintedTime = (iso?: string) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const tgl = d.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
+    const jam = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    return `${tgl} ${jam}`;
+  };
 
   // Filter & Sort
   const filtered = useMemo(() => {
@@ -146,6 +157,8 @@ export default function DaftarSPKPage() {
       if (statusFilter === "Proses" && !isProses) return false;
       if (statusFilter === "Pending" && !isPending) return false;
       if (statusFilter === "Selesai" && !isClosed) return false;
+      if (statusFilter === "BelumCetak" && Number(po.print_count) > 0) return false;
+      if (statusFilter === "SudahCetak" && !(Number(po.print_count) > 0)) return false;
 
       // Vendor
       if (vendorFilter !== "Semua" && String(po.vendorId) !== String(vendorFilter)) return false;
@@ -300,6 +313,8 @@ export default function DaftarSPKPage() {
               { key: "Proses", label: "Proses", count: prosesCount },
               { key: "Pending", label: "Pending", count: pendingCount },
               { key: "Selesai", label: "Selesai", count: selesaiCount },
+              { key: "BelumCetak", label: "Belum Cetak", count: belumCetakCount },
+              { key: "SudahCetak", label: "Sudah Cetak", count: sudahCetakCount },
             ].map(tab => (
               <button
                 key={tab.key}
@@ -547,38 +562,87 @@ export default function DaftarSPKPage() {
                       </td>
 
                       {/* AKSI TERHUBUNG */}
-                      <td style={{ padding: "16px 20px", textAlign: "center" }}>
-                        <div style={{ display: "flex", gap: 6, justifyContent: "center", alignItems: "center" }}>
-                          
-                          {/* DETAIL BUTTON */}
-                          <button
-                            onClick={() => openDetail(po.id)}
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: "6px 10px", fontSize: 11, background: "white", display: "inline-flex", alignItems: "center", gap: 4 }}
-                            title="Buka rincian lengkap & riwayat perjalanan PO"
-                          >
-                            <Eye size={13} color="#2563EB" /> Detail
-                          </button>
+                      <td style={{ padding: "14px 20px", textAlign: "center" }}>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+                          <div style={{ display: "flex", gap: 6, justifyContent: "center", alignItems: "center" }}>
+                            {/* DETAIL BUTTON */}
+                            <button
+                              onClick={() => openDetail(po.id)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "6px 10px", fontSize: 11, background: "white", display: "inline-flex", alignItems: "center", gap: 4 }}
+                              title="Buka rincian lengkap & riwayat perjalanan PO"
+                            >
+                              <Eye size={13} color="#2563EB" /> Detail
+                            </button>
 
-                          {/* BARCODE BUTTON */}
-                          <Link
-                            href={`/barcode-produksi?po=${encodeURIComponent(po.noPo)}`}
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: "6px 10px", fontSize: 11, background: "white", display: "inline-flex", alignItems: "center", gap: 4 }}
-                            title="Cetak & pantau barcode bundle produksi"
-                          >
-                            <QrCode size={13} color="#7C3AED" /> Barcode
-                          </Link>
+                            {/* BARCODE BUTTON */}
+                            <Link
+                              href={`/barcode-produksi?po=${encodeURIComponent(po.noPo)}`}
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: "6px 10px", fontSize: 11, background: "white", display: "inline-flex", alignItems: "center", gap: 4 }}
+                              title="Cetak & pantau barcode bundle produksi"
+                            >
+                              <QrCode size={13} color="#7C3AED" /> Barcode
+                            </Link>
 
-                          {/* CETAK PO BUTTON */}
-                          <Link
-                            href={`/cetak-po/${po.id}`}
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: "6px 10px", fontSize: 11, background: "white", display: "inline-flex", alignItems: "center", gap: 4 }}
-                            title="Cetak Surat Jalan PO (Dot Matrix & PDF)"
-                          >
-                            <Printer size={13} color="#059669" /> Cetak
-                          </Link>
+                            {/* CETAK PO BUTTON */}
+                            <Link
+                              href={`/cetak-po/${po.id}`}
+                              className="btn btn-secondary btn-sm"
+                              style={{
+                                padding: "6px 10px",
+                                fontSize: 11,
+                                background: Number(po.print_count) > 0 ? "#ECFDF5" : "#FFFBEB",
+                                borderColor: Number(po.print_count) > 0 ? "#A7F3D0" : "#FDE68A",
+                                color: Number(po.print_count) > 0 ? "#047857" : "#B45309",
+                                fontWeight: 700,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                              title={
+                                Number(po.print_count) > 0
+                                  ? `Sudah dicetak ${po.print_count}x (Terakhir: ${formatPrintedTime(po.last_printed_at)} via ${po.last_print_method || "Printer"})`
+                                  : "Belum pernah dicetak — klik untuk cetak SPK Jahit"
+                              }
+                            >
+                              <Printer size={13} color={Number(po.print_count) > 0 ? "#059669" : "#D97706"} />
+                              {Number(po.print_count) > 0 ? "Cetak Ulang" : "Cetak"}
+                            </Link>
+                          </div>
+
+                          {/* STATUS RIWAYAT CETAK */}
+                          {Number(po.print_count) > 0 ? (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: "#047857",
+                                background: "#ECFDF5",
+                                border: "1px solid #A7F3D0",
+                                padding: "1px 8px",
+                                borderRadius: 999,
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              ✓ Sudah Cetak ({po.print_count}×){po.last_printed_at ? ` · ${formatPrintedTime(po.last_printed_at)}` : ""}{po.last_print_method ? ` · ${po.last_print_method}` : ""}
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: "#B45309",
+                                background: "#FFFBEB",
+                                border: "1px solid #FDE68A",
+                                padding: "1px 8px",
+                                borderRadius: 999,
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              ● Belum Dicetak
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>
