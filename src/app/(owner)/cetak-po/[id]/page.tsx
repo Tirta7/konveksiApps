@@ -874,13 +874,28 @@ export default function CetakPOPage() {
       {/* TOP CONTROL BAR (NO PRINT) */}
       <div className="no-print" style={{ width: "100%", maxWidth: 820, marginBottom: 12, background: "white", padding: "12px 16px", borderRadius: 10, boxShadow: "0 4px 10px rgba(0,0,0,0.06)", display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <button
-            onClick={() => router.back()}
-            className="btn"
-            style={{ background: "#F1F5F9", color: "#334155", display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 13 }}
-          >
-            <ArrowLeft size={16} /> Kembali
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              onClick={() => router.back()}
+              className="btn"
+              style={{ background: "#F1F5F9", color: "#334155", display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 13 }}
+            >
+              <ArrowLeft size={16} /> Kembali
+            </button>
+            {Number(po?.print_count) > 0 ? (
+              <span style={{ fontSize: 11, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: "#ECFDF5", color: "#047857", border: "1px solid #A7F3D0" }}>
+                ✓ Sudah Dicetak {po.print_count}×
+                {po.last_printed_at
+                  ? ` · Terakhir ${new Date(po.last_printed_at).toLocaleDateString("id-ID", { day: "2-digit", month: "short" })} ${String(new Date(po.last_printed_at).getHours()).padStart(2, "0")}:${String(new Date(po.last_printed_at).getMinutes()).padStart(2, "0")}`
+                  : ""}
+                {po.last_print_method ? ` (${po.last_print_method})` : ""}
+              </span>
+            ) : (
+              <span style={{ fontSize: 11, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: "#FFFBEB", color: "#B45309", border: "1px solid #FDE68A" }}>
+                ● Belum Pernah Dicetak
+              </span>
+            )}
+          </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <button

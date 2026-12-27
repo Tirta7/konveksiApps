@@ -1047,9 +1047,9 @@ export default function PemotonganKainPage() {
                             style={{
                               padding: "6px 10px",
                               fontSize: 12,
-                              background: "#EFF6FF",
-                              color: "#2563EB",
-                              border: "1px solid #BFDBFE",
+                              background: Number(item.print_count) > 0 ? "#ECFDF5" : "#EFF6FF",
+                              color: Number(item.print_count) > 0 ? "#047857" : "#2563EB",
+                              border: Number(item.print_count) > 0 ? "1px solid #A7F3D0" : "1px solid #BFDBFE",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: 4,
@@ -1057,9 +1057,13 @@ export default function PemotonganKainPage() {
                               fontWeight: 700,
                               borderRadius: 6
                             }}
-                            title="Cetak SPK Potong Dot Matrix 3-Ply"
+                            title={
+                              Number(item.print_count) > 0
+                                ? `Sudah dicetak ${item.print_count}x${item.last_printed_at ? ` · Terakhir ${new Date(item.last_printed_at).toLocaleString("id-ID")}` : ""}`
+                                : "Belum pernah dicetak — klik untuk cetak SPK Potong 3-Ply"
+                            }
                           >
-                            <Printer size={14} /> Cetak (3-Ply)
+                            <Printer size={14} /> {Number(item.print_count) > 0 ? `Dicetak (${item.print_count}×)` : "Cetak (3-Ply)"}
                           </Link>
 
                           {/* SHORTCUT BUAT PO JAHIT DARI SISA POTONGAN */}
