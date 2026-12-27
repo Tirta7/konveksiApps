@@ -19,8 +19,11 @@ export async function GET() {
 
     const isMarketplace = kat.sumber === "marketplace" || kat.sumber === "shopee" || kat.sumber === "tiktok" || linkedBarang.some((b: any) => (b.marketplace_mappings || []).length > 0);
 
-    // Kumpulkan variasi warna yang ada pada kategori ini
-    const warnaSet = new Set<string>();
+    // Kumpulkan variasi warna yang ada pada kategori ini (utamakan template_warna yang disimpan user)
+    const templateWarna: string[] = Array.isArray(kat.template_warna)
+      ? kat.template_warna.map((w: any) => String(w || "").trim()).filter(Boolean)
+      : [];
+    const warnaSet = new Set<string>(templateWarna);
     linkedBarang.forEach((b: any) => {
       if (b.warna) warnaSet.add(b.warna);
     });
@@ -76,6 +79,7 @@ export async function GET() {
         stok: b.stok,
         marketplace_mappings: b.marketplace_mappings || [],
       })),
+      template_warna: templateWarna,
       warna_options: Array.from(warnaSet),
       size_options: Array.from(sizeSet),
       total_pemotongan: linkedPotong.length,
@@ -89,7 +93,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { nama, deskripsi } = await req.json();
+  const { nama, deskripsi, template_warna } = await req.json();
   const data = readData();
   if (!nama || !nama.trim()) {
     return NextResponse.json({ error: "Nama kategori wajib diisi" }, { status: 400 });
@@ -97,11 +101,15 @@ export async function POST(req: NextRequest) {
 
   const id = nextId(data, "kategori_produk");
   const randomStr = Math.random().toString(36).substring(2, 8).toUpperCase();
+  const cleanTemplateWarna = Array.isArray(template_warna)
+    ? template_warna.map((w: any) => String(w || "").trim()).filter(Boolean)
+    : [];
   const newKategori = { 
     id, 
     uid: `KTG-${randomStr}`, 
     nama: nama.trim().toUpperCase(), 
-    deskripsi: (deskripsi || "").trim(), 
+    deskripsi: (deskripsi || "").trim(),
+    template_warna: cleanTemplateWarna,
     createdAt: new Date().toISOString() 
   };
   
@@ -114,7 +122,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { id, nama, deskripsi } = await req.json();
+  const { id, nama, deskripsi, template_warna } = await req.json();
   const data = readData();
   if (!id) return NextResponse.json({ error: "ID dibutuhkan" }, { status: 400 });
   
@@ -123,11 +131,21 @@ export async function PUT(req: NextRequest) {
   
   const oldNama = data.kategori_produk[idx].nama;
   const updatedNama = nama ? nama.trim().toUpperCase() : oldNama;
+  const updatedTemplateWarna =
+    template_warna !== undefined
+      ? (Array.isArray(template_warna)
+          ? template_warna.map((w: any) => String(w || "").trim()).filter(Boolean)
+          : String(template_warna || "")
+              .split(",")
+              .map((w) => w.trim())
+              .filter(Boolean))
+      : data.kategori_produk[idx].template_warna || [];
   
   data.kategori_produk[idx] = { 
     ...data.kategori_produk[idx], 
     nama: updatedNama, 
-    deskripsi: deskripsi !== undefined ? deskripsi.trim() : data.kategori_produk[idx].deskripsi 
+    deskripsi: deskripsi !== undefined ? deskripsi.trim() : data.kategori_produk[idx].deskripsi,
+    template_warna: updatedTemplateWarna,
   };
 
   // If name changed, optionally update vendor tarifPotongan keys

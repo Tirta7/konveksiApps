@@ -99,6 +99,9 @@ export default function PemotonganKainPage() {
     });
   };
   const [rollSearch, setRollSearch] = useState("");
+  const [faktorKonsumsi, setFaktorKonsumsi] = useState<string>("90");
+  const [manualKonsumsiOverride, setManualKonsumsiOverride] = useState<boolean>(false);
+  const [isSavingWarnaTemplate, setIsSavingWarnaTemplate] = useState<boolean>(false);
   const [form, setForm] = useState<{
     id?: number;
     custom_po_number?: string;
@@ -176,6 +179,75 @@ export default function PemotonganKainPage() {
   }, []);
 
   const totalPcs = form.sizeBreakdown.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0);
+
+  // Load faktor konsumsi terakhir dari localStorage (default 90, dinamis bisa 80/90/100)
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("konveksi_faktor_konsumsi");
+      if (saved && Number(saved) > 0) setFaktorKonsumsi(saved);
+    } catch { }
+  }, []);
+
+  // Hitung otomatis Estimasi Konsumsi = (Total Panjang Kain × Faktor) ÷ Jumlah PCS
+  const activeFaktorKonsumsi = Number(String(faktorKonsumsi).replace(",", ".")) > 0
+    ? Number(String(faktorKonsumsi).replace(",", "."))
+    : 90;
+
+  useEffect(() => {
+    if (manualKonsumsiOverride) return;
+    const meterVal = Number(form.meter_kain) || 0;
+    if (meterVal > 0 && totalPcs > 0 && activeFaktorKonsumsi > 0) {
+      const computed = Math.round(((meterVal * activeFaktorKonsumsi) / totalPcs) * 10) / 10;
+      const computedStr = String(computed);
+      if (String(form.pemakaian_cm) !== computedStr) {
+        setForm((prev) => ({ ...prev, pemakaian_cm: computedStr }));
+      }
+    }
+  }, [form.meter_kain, totalPcs, activeFaktorKonsumsi, manualKonsumsiOverride]);
+
+  const handleSaveWarnaTemplate = async () => {
+    const matchedKat = kategoriList.find((k) => k.nama === form.model);
+    if (!matchedKat) {
+      toast.error("Pilih Model Pola terlebih dahulu untuk menyimpan template warna.");
+      return;
+    }
+    const colors = (form.target_warna || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (colors.length === 0) {
+      toast.error("Isi minimal 1 varian warna terlebih dahulu.");
+      return;
+    }
+    setIsSavingWarnaTemplate(true);
+    try {
+      const res = await fetch("/api/kategori", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: matchedKat.id, template_warna: colors }),
+      });
+      if (res.ok) {
+        setKategoriList((prev) =>
+          prev.map((k) =>
+            k.id === matchedKat.id
+              ? {
+                  ...k,
+                  template_warna: colors,
+                  warna_options: Array.from(new Set([...colors, ...(k.warna_options || [])])),
+                }
+              : k
+          )
+        );
+        toast.success(`Template warna untuk model ${matchedKat.nama} berhasil disimpan! Lain kali otomatis terisi.`);
+      } else {
+        toast.error("Gagal menyimpan template warna");
+      }
+    } catch {
+      toast.error("Gagal menghubungi server saat menyimpan template warna");
+    } finally {
+      setIsSavingWarnaTemplate(false);
+    }
+  };
 
   // Derive available rolls based on selected kain — HANYA tampilkan roll yang BELUM terpakai (atau roll milik PO ini saat Edit)
   const normKainName = (s: any) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
@@ -1184,8 +1256,8 @@ export default function PemotonganKainPage() {
       {showForm && (() => {
         const modalMeterKain = Number(form.meter_kain) || 0;
         const modalEstimasiCm = Number(form.pemakaian_cm) || 0;
-        const modalKonsumsiAktualCm = totalPcs > 0 ? (modalMeterKain * 100) / totalPcs : 0;
-        const modalPotensiPcsTeoritis = modalEstimasiCm > 0 ? Math.floor((modalMeterKain * 100) / modalEstimasiCm) : 0;
+        const modalKonsumsiAktualCm = totalPcs > 0 ? (modalMeterKain * activeFaktorKonsumsi) / totalPcs : 0;
+        const modalPotensiPcsTeoritis = modalEstimasiCm > 0 ? Math.floor((modalMeterKain * activeFaktorKonsumsi) / modalEstimasiCm) : 0;
         const modalSelisihOutput = totalPcs - modalPotensiPcsTeoritis;
 
         const modalRasioEfisiensi = modalEstimasiCm > 0 && modalKonsumsiAktualCm > 0
@@ -1668,10 +1740,11 @@ export default function PemotonganKainPage() {
                             onChange={e => {
                               const chosenModel = e.target.value;
                               const matchedKat = kategoriList.find(k => k.nama === chosenModel);
-                              let newTargetWarna = form.target_warna;
-                              if (matchedKat && matchedKat.warna_options?.length > 0 && !form.target_warna) {
-                                newTargetWarna = matchedKat.warna_options.join(", ");
-                              }
+                              const templateColors: string[] =
+                                matchedKat?.template_warna?.length > 0
+                                  ? matchedKat.template_warna
+                                  : matchedKat?.warna_options || [];
+                              const newTargetWarna = templateColors.length > 0 ? templateColors.join(", ") : form.target_warna;
                               setForm({ ...form, model: chosenModel, target_warna: newTargetWarna });
                             }}
                           >
@@ -1707,11 +1780,33 @@ export default function PemotonganKainPage() {
                         </div>
 
                         <div style={{ marginTop: 12 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 5 }}>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
                               Rencana Varian Warna / Washing Target
                             </label>
-                            <span style={{ fontSize: 9.5, color: "#0284C7", fontWeight: 700 }}>1 Bahan Kain bisa dipecah ke 3 model warna atau lebih</span>
+                            {form.model ? (
+                              <button
+                                type="button"
+                                onClick={handleSaveWarnaTemplate}
+                                disabled={isSavingWarnaTemplate || !String(form.target_warna || "").trim()}
+                                style={{
+                                  border: "1px solid #93C5FD",
+                                  background: "#EFF6FF",
+                                  color: "#1D4ED8",
+                                  borderRadius: 6,
+                                  padding: "2px 8px",
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  cursor: isSavingWarnaTemplate || !String(form.target_warna || "").trim() ? "not-allowed" : "pointer",
+                                  opacity: isSavingWarnaTemplate || !String(form.target_warna || "").trim() ? 0.5 : 1,
+                                }}
+                                title={`Simpan daftar warna saat ini sebagai template otomatis saat memilih model ${form.model}`}
+                              >
+                                {isSavingWarnaTemplate ? "Menyimpan..." : `💾 Simpan Template ${form.model}`}
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: 9.5, color: "#0284C7", fontWeight: 700 }}>Pilih Model untuk simpan template warna</span>
+                            )}
                           </div>
 
                           {/* Quick Preset Buttons (Multi-Select Toggle) */}
@@ -2273,34 +2368,83 @@ export default function PemotonganKainPage() {
                           </div>
                         )}
 
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 0.75fr 1.15fr", gap: 8 }}>
                           <div>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 4, color: "#475569" }}>
-                              Panjang Kain Terpakai (m)
+                              Panjang Kain (m)
                             </label>
                             <input
                               required
                               type="number"
                               step="0.01"
                               className="form-control"
-                              style={{ padding: "8px 12px", fontSize: 13, borderRadius: 8, fontWeight: 900, color: "#2563EB", border: "1px solid #CBD5E1" }}
+                              style={{ padding: "8px 10px", fontSize: 13, borderRadius: 8, fontWeight: 900, color: "#2563EB", border: "1px solid #CBD5E1" }}
                               value={form.meter_kain || ""}
                               onChange={e => setForm({ ...form, meter_kain: Number(e.target.value) })}
                             />
                           </div>
                           <div>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 4, color: "#475569" }}>
-                              Estimasi Konsumsi (cm/pcs)
+                              Faktor (×)
                             </label>
                             <input
                               type="number"
+                              step="0.1"
+                              min="1"
                               className="form-control"
-                              style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, border: "1px solid #CBD5E1" }}
-                              value={form.pemakaian_cm}
-                              onChange={e => setForm({ ...form, pemakaian_cm: e.target.value })}
-                              placeholder="Contoh: 120"
+                              style={{ padding: "8px 8px", fontSize: 12.5, borderRadius: 8, fontWeight: 800, color: "#7C3AED", border: "1px solid #C4B5FD", background: "#F5F3FF", textAlign: "center" }}
+                              value={faktorKonsumsi}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setFaktorKonsumsi(val);
+                                setManualKonsumsiOverride(false);
+                                try {
+                                  if (Number(val) > 0) localStorage.setItem("konveksi_faktor_konsumsi", val);
+                                } catch { }
+                              }}
+                              placeholder="90"
+                              title="Faktor pengali dinamis (misal 90 atau 80): Total Panjang Kain × Faktor ÷ Jumlah PCS"
                             />
                           </div>
+                          <div>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
+                                Estimasi (cm/pcs)
+                              </label>
+                              {manualKonsumsiOverride && (
+                                <button
+                                  type="button"
+                                  onClick={() => setManualKonsumsiOverride(false)}
+                                  style={{ border: "none", background: "transparent", color: "#2563EB", fontSize: 9.5, fontWeight: 800, cursor: "pointer", padding: 0 }}
+                                  title="Hitung ulang otomatis dari rumus"
+                                >
+                                  ↻ Auto
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="number"
+                              step="0.1"
+                              className="form-control"
+                              style={{ padding: "8px 10px", fontSize: 12.5, borderRadius: 8, fontWeight: 800, border: "1px solid #CBD5E1" }}
+                              value={form.pemakaian_cm}
+                              onChange={e => {
+                                setManualKonsumsiOverride(true);
+                                setForm({ ...form, pemakaian_cm: e.target.value });
+                              }}
+                              placeholder="Otomatis"
+                            />
+                          </div>
+                        </div>
+                        <div style={{ marginTop: 6, fontSize: 10.5, color: "#64748B", background: "#F8FAFC", border: "1px dashed #CBD5E1", borderRadius: 7, padding: "5px 9px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
+                          <span>
+                            Rumus: <strong>{Number(form.meter_kain || 0)}m × {activeFaktorKonsumsi} ÷ {totalPcs || "PCS"}</strong>
+                          </span>
+                          <strong style={{ color: "#2563EB" }}>
+                            {Number(form.meter_kain || 0) > 0 && totalPcs > 0
+                              ? `= ${(Math.round(((Number(form.meter_kain) * activeFaktorKonsumsi) / totalPcs) * 10) / 10)} cm/pcs`
+                              : "Isi PCS di Langkah 5"}
+                          </strong>
                         </div>
                       </div>
                     </div>
@@ -3239,7 +3383,7 @@ export default function PemotonganKainPage() {
                               <span style={{ fontSize: 10, fontWeight: 500, color: "#64748B", marginLeft: 4 }}>/ pcs</span>
                             </div>
                             <div style={{ fontSize: 9, color: "#94A3B8", marginTop: 2 }}>
-                              Kain {modalMeterKain}m ÷ {totalPcs} pcs
+                              Kain {modalMeterKain}m × {activeFaktorKonsumsi} ÷ {totalPcs} pcs
                             </div>
                           </div>
 
