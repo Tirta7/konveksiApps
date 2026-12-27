@@ -31,6 +31,50 @@ import {
 import { toast } from "sonner";
 import Link from "next/link";
 
+function parseSmartRollInputPo(raw: string): number[] {
+  const cleaned = String(raw || "")
+    .replace(/[\r\n;|]+/g, " ")
+    .replace(/,\s+/g, " ")
+    .replace(/(^,+|,+$)/g, "")
+    .trim();
+  if (!cleaned) return [];
+  const results: number[] = [];
+  for (const token of cleaned.split(/\s+/)) {
+    const commas = (token.match(/,/g) || []).length;
+    if (commas > 1) {
+      for (const part of token.split(",")) {
+        const n = Number(part.trim().replace(",", "."));
+        if (Number.isFinite(n) && n > 0) results.push(Math.round(n * 1000) / 1000);
+      }
+    } else if (commas === 1) {
+      const [left, right] = token.split(",");
+      if (right.length <= 2 && /^\d+$/.test(left) && /^\d+$/.test(right)) {
+        const n = Number(`${left}.${right}`);
+        if (Number.isFinite(n) && n > 0) results.push(Math.round(n * 1000) / 1000);
+      } else {
+        for (const part of [left, right]) {
+          const n = Number(part.trim());
+          if (Number.isFinite(n) && n > 0) results.push(Math.round(n * 1000) / 1000);
+        }
+      }
+    } else {
+      const n = Number(token.trim());
+      if (Number.isFinite(n) && n > 0) results.push(Math.round(n * 1000) / 1000);
+    }
+  }
+  return results;
+}
+
+const parseRupiahDigits = (val: string | number) => {
+  const d = String(val ?? "").replace(/[^\d]/g, "");
+  return d ? Number(d) : 0;
+};
+
+const formatRupiahDigits = (val: string | number) => {
+  const n = typeof val === "number" ? Math.round(val) : parseRupiahDigits(val);
+  return n > 0 ? n.toLocaleString("id-ID") : "";
+};
+
 export default function PembelianPage() {
   const [data, setData] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -285,21 +329,37 @@ export default function PembelianPage() {
       const updated = [...prev.items];
       const cur = { ...updated[index], [field]: value };
 
+      if (field === "harga_meter") {
+        const digits = parseRupiahDigits(value);
+        cur.harga_meter = digits > 0 ? digits : "";
+      }
+
+      if (field === "roll_details_text") {
+        const parsedRolls = parseSmartRollInputPo(String(value || ""));
+        if (parsedRolls.length > 0) {
+          const totalM = Math.round(parsedRolls.reduce((s, n) => s + n, 0) * 1000) / 1000;
+          cur.roll = parsedRolls.length;
+          cur.meter = totalM;
+          cur.subtotal = Math.round(totalM * (Number(cur.harga_meter) || 0));
+        }
+      }
+
       if (field === "meter" || field === "harga_meter") {
-        const m = field === "meter" ? Number(value) || 0 : Number(cur.meter) || 0;
-        const h = field === "harga_meter" ? Number(value) || 0 : Number(cur.harga_meter) || 0;
-        cur.subtotal = m * h;
+        const m = field === "meter" ? (Number(String(value).replace(",", ".")) || 0) : (Number(String(cur.meter).replace(",", ".")) || 0);
+        const h = field === "harga_meter" ? parseRupiahDigits(value) : (Number(cur.harga_meter) || 0);
+        cur.subtotal = Math.round(m * h);
       }
 
       // Auto-fill warna & harga beli if choosing from existing kain
       if (field === "nama_kain") {
-        const found = dataKainList.find(k => k.nama_kain === value);
+        const matches = dataKainList.filter(k => k.nama_kain.toLowerCase() === String(value || "").trim().toLowerCase());
+        const found = matches.length === 1 ? matches[0] : dataKainList.find(k => k.nama_kain === value);
         if (found) {
           if (found.warna && !cur.warna) cur.warna = found.warna;
           if (found.harga_beli && !cur.harga_meter) {
-            cur.harga_meter = found.harga_beli;
-            const m = Number(cur.meter) || 0;
-            cur.subtotal = m * Number(found.harga_beli);
+            cur.harga_meter = Math.round(Number(found.harga_beli));
+            const m = Number(String(cur.meter).replace(",", ".")) || 0;
+            cur.subtotal = Math.round(m * Number(found.harga_beli));
           }
         }
       }
@@ -331,25 +391,21 @@ export default function PembelianPage() {
       const processedItems = form.items.map(it => {
         let details: number[] = [];
         if (it.roll_details_text && it.roll_details_text.trim()) {
-          details = it.roll_details_text
-            .split(/[;\n]+|\s+/)
-            .flatMap(token => token.includes(",") && !/^\d+,\d+$/.test(token.trim()) ? token.split(",") : [token])
-            .map(s => Number(s.trim().replace(",", ".")))
-            .filter(n => !isNaN(n) && n > 0);
+          details = parseSmartRollInputPo(it.roll_details_text);
         } else if (it.roll && Number(it.roll) > 0 && it.meter) {
           // Auto split equally if not manually typed
           const count = Number(it.roll);
-          const perRoll = Math.round((Number(it.meter) / count) * 10) / 10;
+          const perRoll = Math.round((Number(String(it.meter).replace(",", ".")) / count) * 10) / 10;
           for (let r = 0; r < count; r++) details.push(perRoll);
         }
 
         return {
           nama_kain: it.nama_kain,
           warna: it.warna || "Standard",
-          roll: it.roll ? Number(it.roll) : (details.length || 1),
-          meter: Number(it.meter),
+          roll: details.length > 0 ? details.length : (it.roll ? Number(it.roll) : 1),
+          meter: Number(String(it.meter).replace(",", ".")),
           harga_meter: Number(it.harga_meter),
-          subtotal: Number(it.subtotal),
+          subtotal: Math.round(Number(it.subtotal)),
           roll_details: details.map(String)
         };
       });
@@ -1672,14 +1728,18 @@ export default function PembelianPage() {
                           {/* HARGA PER METER */}
                           <div>
                             <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 3 }}>Harga / Meter (Rp)</label>
-                            <input 
-                              required
-                              type="number"
-                              placeholder="e.g. 17500"
-                              style={{ width: "100%", padding: "8px 10px", fontSize: 12.5, borderRadius: 8, border: "1px solid #CBD5E1", outline: "none", boxSizing: "border-box" }}
-                              value={it.harga_meter}
-                              onChange={e => handleItemChange(idx, "harga_meter", e.target.value)}
-                            />
+                            <div style={{ position: "relative" }}>
+                              <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", fontSize: 11.5, fontWeight: 700, color: "#64748B", pointerEvents: "none" }}>Rp</span>
+                              <input 
+                                required
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="17.500"
+                                style={{ width: "100%", padding: "8px 10px 8px 28px", fontSize: 12.5, borderRadius: 8, border: "1px solid #CBD5E1", outline: "none", fontWeight: 700, boxSizing: "border-box" }}
+                                value={formatRupiahDigits(it.harga_meter)}
+                                onChange={e => handleItemChange(idx, "harga_meter", e.target.value)}
+                              />
+                            </div>
                           </div>
 
                           {/* SUBTOTAL */}
@@ -1705,12 +1765,12 @@ export default function PembelianPage() {
                           </div>
                         </div>
 
-                        {/* RINCIAN METER PER ROLL (OPTIONAL) */}
+                        {/* RINCIAN METER PER ROLL (INPUT PINTAR) */}
                         <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px dashed #E2E8F0" }}>
                           <input 
                             type="text"
-                            placeholder="Rincian meter per roll opsional (pisahkan koma, misal: 144, 144, 140, 146...)"
-                            style={{ width: "100%", padding: "7px 12px", fontSize: 11.5, borderRadius: 6, border: "1px solid #E2E8F0", outline: "none", color: "#475569", boxSizing: "border-box", background: "#F8FAFC" }}
+                            placeholder="Input Cepat Roll (contoh: 120, 130,8, 110,2 — otomatis hitung jumlah roll & total meter)"
+                            style={{ width: "100%", padding: "7px 12px", fontSize: 11.5, borderRadius: 6, border: "1px solid #BAE6FD", outline: "none", color: "#0F172A", boxSizing: "border-box", background: "#F0F9FF" }}
                             value={it.roll_details_text}
                             onChange={e => handleItemChange(idx, "roll_details_text", e.target.value)}
                           />

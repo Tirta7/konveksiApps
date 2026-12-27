@@ -4,6 +4,55 @@ import { Plus, Edit2, Trash2, Save, X, ShoppingCart, Eye, Package, Scissors, Spa
 import Link from "next/link";
 import { toast } from "sonner";
 
+function parseSmartRollInput(raw: string): string[] {
+  const cleaned = String(raw || "")
+    .replace(/[\r\n;|]+/g, " ")
+    .replace(/,\s+/g, " ")
+    .replace(/(^,+|,+$)/g, "")
+    .trim();
+  if (!cleaned) return [];
+  const results: string[] = [];
+  for (const token of cleaned.split(/\s+/)) {
+    const commas = (token.match(/,/g) || []).length;
+    if (commas > 1) {
+      for (const part of token.split(",")) {
+        const n = Number(part.trim().replace(",", "."));
+        if (Number.isFinite(n) && n > 0) results.push(String(Math.round(n * 1000) / 1000));
+      }
+    } else if (commas === 1) {
+      const [left, right] = token.split(",");
+      if (right.length <= 2 && /^\d+$/.test(left) && /^\d+$/.test(right)) {
+        const n = Number(`${left}.${right}`);
+        if (Number.isFinite(n) && n > 0) results.push(String(Math.round(n * 1000) / 1000));
+      } else {
+        for (const part of [left, right]) {
+          const n = Number(part.trim());
+          if (Number.isFinite(n) && n > 0) results.push(String(Math.round(n * 1000) / 1000));
+        }
+      }
+    } else {
+      const n = Number(token.trim());
+      if (Number.isFinite(n) && n > 0) results.push(String(Math.round(n * 1000) / 1000));
+    }
+  }
+  return results;
+}
+
+const parseRupiahInput = (val: string | number) => {
+  const digits = String(val ?? "").replace(/[^\d]/g, "");
+  return digits ? Number(digits) : 0;
+};
+
+const formatRupiahInput = (val: string | number) => {
+  const num = typeof val === "number" ? Math.round(val) : parseRupiahInput(val);
+  return num > 0 ? num.toLocaleString("id-ID") : "";
+};
+
+const formatMeterID = (val: number | string) => {
+  const n = Number(val) || 0;
+  return n.toLocaleString("id-ID", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+};
+
 export default function DataKainPage() {
   const [activeTab, setActiveTab] = useState<"kain" | "pendukung">("kain");
   const [data, setData] = useState<any[]>([]);
@@ -12,7 +61,8 @@ export default function DataKainPage() {
   const [supplierList, setSupplierList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
-  // Filter & Search untuk Item Pendukung
+  // Filter & Search untuk Kain & Item Pendukung
+  const [searchKain, setSearchKain] = useState("");
   const [kategoriFilter, setKategoriFilter] = useState("Semua");
   const [searchPendukung, setSearchPendukung] = useState("");
 
@@ -22,13 +72,15 @@ export default function DataKainPage() {
 
   // Form Pembelian Kain Masuk
   const [showBeli, setShowBeli] = useState(false);
+  const [isSubmittingBeli, setIsSubmittingBeli] = useState(false);
+  const [lastSavedPo, setLastSavedPo] = useState<{ uid: string; total: number } | null>(null);
   const [beliForm, setBeliForm] = useState({
     tanggal: new Date().toISOString().split("T")[0],
     supplier_id: "",
     metode_pembayaran: "Tempo",
     status: "Diterima",
     catatan: "",
-    items: [{ nama_kain: "", warna: "", roll: "", meter: 0, harga_meter: "", subtotal: 0, roll_details: [] as string[] }]
+    items: [{ nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [] as string[], roll_batch_text: "" }]
   });
 
   // Modal Detail Roll Kain
@@ -132,18 +184,49 @@ export default function DataKainPage() {
   };
 
   // PEMBELIAN KAIN
-  const totalBeli = beliForm.items.reduce((sum, item) => sum + Number(item.subtotal), 0);
+  const totalBeli = Math.round(beliForm.items.reduce((sum, item) => sum + (Number(item.subtotal) || 0), 0));
+  const totalRollBeli = beliForm.items.reduce((sum, item) => sum + (item.roll_details.length > 0 ? item.roll_details.length : (parseInt(String(item.roll)) || 0)), 0);
+  const totalMeterBeli = Math.round(beliForm.items.reduce((sum, item) => sum + (Number(String(item.meter).replace(",", ".")) || 0), 0) * 100) / 100;
+
+  const recalcBeliItem = (it: any) => {
+    const meterNum = Number(String(it.meter ?? "").replace(",", ".")) || 0;
+    const hargaNum = parseRupiahInput(it.harga_meter);
+    it.subtotal = Math.round(meterNum * hargaNum);
+    return it;
+  };
+
+  const handleSelectCatalogKain = (idx: number, kainIdStr: string) => {
+    if (!kainIdStr) return;
+    const found = data.find((d) => String(d.id) === kainIdStr);
+    if (!found) return;
+    const newItems = [...beliForm.items];
+    newItems[idx] = recalcBeliItem({
+      ...newItems[idx],
+      nama_kain: found.nama_kain || "",
+      warna: found.warna || "",
+      harga_meter: found.harga_beli ? String(Math.round(Number(found.harga_beli))) : newItems[idx].harga_meter,
+    });
+    setBeliForm({ ...beliForm, items: newItems });
+  };
 
   const handleBeliItemChange = (idx: number, field: string, value: string) => {
     const newItems = [...beliForm.items];
-    (newItems as any)[idx][field] = value;
-    
+    const target: any = { ...newItems[idx] };
+
+    if (field === "harga_meter") {
+      const digits = parseRupiahInput(value);
+      target.harga_meter = digits > 0 ? String(digits) : "";
+    } else {
+      target[field] = value;
+    }
+
     if (field === "nama_kain") {
-      const existing = data.find(d => d.nama_kain === value);
-      if (existing) {
-        newItems[idx].warna = existing.warna || "";
-        if (existing.harga_beli > 0 && !newItems[idx].harga_meter) {
-           newItems[idx].harga_meter = existing.harga_beli.toString();
+      const matches = data.filter(d => d.nama_kain.toLowerCase() === value.trim().toLowerCase());
+      if (matches.length === 1) {
+        const existing = matches[0];
+        target.warna = existing.warna || "";
+        if (existing.harga_beli > 0 && !target.harga_meter) {
+          target.harga_meter = String(Math.round(Number(existing.harga_beli)));
         }
       }
     }
@@ -151,72 +234,135 @@ export default function DataKainPage() {
     if (field === "roll") {
       const numRolls = parseInt(value) || 0;
       if (numRolls > 0 && numRolls <= 100) {
-        const currentDetails = newItems[idx].roll_details;
+        const currentDetails = target.roll_details || [];
         const newDetails = Array(numRolls).fill("").map((_, i) => currentDetails[i] || "");
-        newItems[idx].roll_details = newDetails;
+        target.roll_details = newDetails;
       } else {
-        newItems[idx].roll_details = [];
+        target.roll_details = [];
       }
-      const total = newItems[idx].roll_details.reduce((sum, val) => {
-        const n = Number(String(val).replace(',', '.'));
+      const total = target.roll_details.reduce((sum: number, val: string) => {
+        const n = Number(String(val).replace(",", "."));
         return sum + (isNaN(n) ? 0 : n);
       }, 0);
-      newItems[idx].meter = Math.round(total * 1000) / 1000;
-    }
-    
-    if (field === "meter") {
-      newItems[idx].meter = Number(value.replace(',', '.')) || 0;
+      target.meter = total > 0 ? String(Math.round(total * 1000) / 1000) : "";
     }
 
-    if (field === "meter" || field === "harga_meter" || field === "roll") {
-      newItems[idx].subtotal = Number(newItems[idx].meter) * Number(newItems[idx].harga_meter) || 0;
+    newItems[idx] = recalcBeliItem(target);
+    setBeliForm({ ...beliForm, items: newItems });
+  };
+
+  const handleApplyBatchRolls = (idx: number, mode: "replace" | "append" = "replace") => {
+    const newItems = [...beliForm.items];
+    const target = { ...newItems[idx] };
+    const parsed = parseSmartRollInput(target.roll_batch_text || "");
+    if (parsed.length === 0) {
+      toast.error("Tidak ada angka panjang roll yang valid. Contoh: 120, 130,8, 110,2");
+      return;
     }
-    
-    setBeliForm({...beliForm, items: newItems});
+    const merged = mode === "append" ? [...(target.roll_details || []), ...parsed] : parsed;
+    if (merged.length > 200) {
+      toast.error("Maksimal 200 roll per item kain.");
+      return;
+    }
+    target.roll_details = merged;
+    target.roll = String(merged.length);
+    const total = merged.reduce((sum, val) => {
+      const n = Number(String(val).replace(",", "."));
+      return sum + (isNaN(n) ? 0 : n);
+    }, 0);
+    target.meter = String(Math.round(total * 1000) / 1000);
+    target.roll_batch_text = "";
+    newItems[idx] = recalcBeliItem(target);
+    setBeliForm({ ...beliForm, items: newItems });
+    toast.success(`${parsed.length} roll (${formatMeterID(total)} m total) berhasil diterapkan!`);
+  };
+
+  const handleAddSingleRoll = (idx: number) => {
+    const newItems = [...beliForm.items];
+    const target = { ...newItems[idx] };
+    target.roll_details = [...(target.roll_details || []), ""];
+    target.roll = String(target.roll_details.length);
+    newItems[idx] = recalcBeliItem(target);
+    setBeliForm({ ...beliForm, items: newItems });
   };
 
   const handleRollDetailChange = (itemIdx: number, rollIdx: number, value: string) => {
     const newItems = [...beliForm.items];
-    newItems[itemIdx].roll_details[rollIdx] = value;
-    
-    const totalMeter = newItems[itemIdx].roll_details.reduce((sum, val) => {
-      const n = Number(String(val).replace(',', '.'));
+    const target = { ...newItems[itemIdx], roll_details: [...newItems[itemIdx].roll_details] };
+    target.roll_details[rollIdx] = value;
+
+    const totalMeter = target.roll_details.reduce((sum, val) => {
+      const n = Number(String(val).replace(",", "."));
       return sum + (isNaN(n) ? 0 : n);
     }, 0);
-    newItems[itemIdx].meter = Math.round(totalMeter * 1000) / 1000;
-    newItems[itemIdx].subtotal = newItems[itemIdx].meter * Number(newItems[itemIdx].harga_meter) || 0;
-    
-    setBeliForm({...beliForm, items: newItems});
+    target.meter = totalMeter > 0 ? String(Math.round(totalMeter * 1000) / 1000) : "";
+    newItems[itemIdx] = recalcBeliItem(target);
+    setBeliForm({ ...beliForm, items: newItems });
   };
 
   const handleRemoveRollDetail = (itemIdx: number, rollIdx: number) => {
     const newItems = [...beliForm.items];
-    newItems[itemIdx].roll_details = newItems[itemIdx].roll_details.filter((_, i) => i !== rollIdx);
-    newItems[itemIdx].roll = newItems[itemIdx].roll_details.length.toString();
-    
-    const totalMeter = newItems[itemIdx].roll_details.reduce((sum, val) => {
-      const n = Number(String(val).replace(',', '.'));
+    const target = { ...newItems[itemIdx] };
+    target.roll_details = target.roll_details.filter((_, i) => i !== rollIdx);
+    target.roll = target.roll_details.length > 0 ? String(target.roll_details.length) : "";
+
+    const totalMeter = target.roll_details.reduce((sum, val) => {
+      const n = Number(String(val).replace(",", "."));
       return sum + (isNaN(n) ? 0 : n);
     }, 0);
-    newItems[itemIdx].meter = Math.round(totalMeter * 1000) / 1000;
-    newItems[itemIdx].subtotal = newItems[itemIdx].meter * Number(newItems[itemIdx].harga_meter) || 0;
-    
-    setBeliForm({...beliForm, items: newItems});
+    target.meter = totalMeter > 0 ? String(Math.round(totalMeter * 1000) / 1000) : "";
+    newItems[itemIdx] = recalcBeliItem(target);
+    setBeliForm({ ...beliForm, items: newItems });
   };
 
   const handleSubmitBeli = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!beliForm.supplier_id || beliForm.items.some(i => !i.nama_kain || i.meter === 0 || !i.harga_meter)) {
-      return toast.error("Harap lengkapi Supplier, item barang, dan pastikan total meter > 0.");
+    if (isSubmittingBeli) return;
+    if (!beliForm.supplier_id) {
+      return toast.error("Harap pilih Supplier terlebih dahulu.");
     }
 
+    for (let i = 0; i < beliForm.items.length; i++) {
+      const it = beliForm.items[i];
+      const meterNum = Number(String(it.meter ?? "").replace(",", ".")) || 0;
+      const hargaNum = parseRupiahInput(it.harga_meter);
+      if (!it.nama_kain.trim()) {
+        return toast.error(`Item #${i + 1}: Nama kain wajib diisi.`);
+      }
+      if (it.roll_details.length > 0) {
+        const emptyIdx = it.roll_details.findIndex((rd) => {
+          const v = Number(String(rd ?? "").trim().replace(",", "."));
+          return !Number.isFinite(v) || v <= 0;
+        });
+        if (emptyIdx !== -1) {
+          return toast.error(`Item #${i + 1} (${it.nama_kain}): Roll #${emptyIdx + 1} masih kosong atau 0 m. Harap isi atau hapus roll tersebut.`);
+        }
+      }
+      if (meterNum <= 0) {
+        return toast.error(`Item #${i + 1} (${it.nama_kain}): Total meter harus lebih dari 0.`);
+      }
+      if (hargaNum <= 0) {
+        return toast.error(`Item #${i + 1} (${it.nama_kain}): Harga per meter harus lebih dari Rp 0.`);
+      }
+    }
+
+    setIsSubmittingBeli(true);
     try {
       const normalizedPayload = {
         ...beliForm,
-        items: beliForm.items.map((it) => ({
-          ...it,
-          roll_details: (it.roll_details || []).map((rd) => String(rd ?? "").trim().replace(",", ".")),
-        })),
+        items: beliForm.items.map((it) => {
+          const meterNum = Number(String(it.meter ?? "").replace(",", ".")) || 0;
+          const hargaNum = parseRupiahInput(it.harga_meter);
+          return {
+            nama_kain: it.nama_kain.trim(),
+            warna: it.warna.trim(),
+            roll: it.roll_details.length > 0 ? it.roll_details.length : (parseInt(String(it.roll)) || 0),
+            meter: Math.round(meterNum * 1000) / 1000,
+            harga_meter: hargaNum,
+            subtotal: Math.round(meterNum * hargaNum),
+            roll_details: (it.roll_details || []).map((rd) => String(rd ?? "").trim().replace(",", ".")),
+          };
+        }),
       };
       const res = await fetch("/api/pembelian", {
         method: "POST",
@@ -224,16 +370,28 @@ export default function DataKainPage() {
         body: JSON.stringify(normalizedPayload),
       });
       if (res.ok) {
-        toast.success("Pembelian berhasil disimpan!");
+        const resJson = await res.json().catch(() => ({}));
+        const poUid = resJson?.uid || `POK-${String(resJson?.id || "").padStart(4, "0")}`;
+        toast.success(`Pembelian ${poUid} berhasil disimpan! Stok kain & Buku Hutang otomatis disinkronkan.`);
+        setLastSavedPo({ uid: poUid, total: Number(resJson?.total || totalBeli) });
         setShowBeli(false);
+        setBeliForm({
+          tanggal: new Date().toISOString().split("T")[0],
+          supplier_id: "",
+          metode_pembayaran: "Tempo",
+          status: "Diterima",
+          catatan: "",
+          items: [{ nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [], roll_batch_text: "" }],
+        });
         fetchData();
-        window.location.href = "/pembelian";
       } else {
-        const err = await res.json();
+        const err = await res.json().catch(() => ({}));
         toast.error(err.error || "Gagal memproses pembelian");
       }
     } catch (e) {
       toast.error("Terjadi kesalahan sistem");
+    } finally {
+      setIsSubmittingBeli(false);
     }
   };
 
@@ -307,6 +465,16 @@ export default function DataKainPage() {
       toast.error("Terjadi kesalahan");
     }
   };
+
+  // Filter list kain mentah
+  const filteredKain = data.filter(k => {
+    if (!searchKain.trim()) return true;
+    const q = searchKain.trim().toLowerCase();
+    return (
+      String(k.nama_kain || "").toLowerCase().includes(q) ||
+      String(k.warna || "").toLowerCase().includes(q)
+    );
+  });
 
   // Filter list item pendukung
   const filteredPendukung = itemPendukung.filter(it => {
@@ -382,7 +550,7 @@ export default function DataKainPage() {
                 onClick={() => { 
                   setBeliForm({
                     tanggal: new Date().toISOString().split("T")[0], supplier_id: "", metode_pembayaran: "Tempo", status: "Diterima", catatan: "",
-                    items: [{ nama_kain: "", warna: "", roll: "", meter: 0, harga_meter: "", subtotal: 0, roll_details: [] }]
+                    items: [{ nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [], roll_batch_text: "" }]
                   });
                   setShowBeli(true); 
                   setShowForm(false);
@@ -428,7 +596,7 @@ export default function DataKainPage() {
         <div style={{ background: "white", padding: "18px 20px", borderRadius: 16, border: "1px solid #E2E8F0", boxShadow: "0 2px 4px rgba(0,0,0,0.02)" }}>
           <div style={{ fontSize: 12, color: "#64748B", fontWeight: 700, textTransform: "uppercase" }}>Total Stok Kain Mentah</div>
           <div style={{ fontSize: 24, fontWeight: 900, color: "#0F172A", marginTop: 4 }}>
-            {totalKainMeter.toFixed(1)} <span style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>Meter</span>
+            {formatMeterID(totalKainMeter)} <span style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>Meter</span>
           </div>
           <div style={{ fontSize: 12, color: "#059669", fontWeight: 700, marginTop: 4 }}>
             {totalKainRoll} Roll Tersedia{totalUsedRoll > 0 ? ` · ${totalUsedRoll} Roll Terpakai` : " di Gudang"}
@@ -658,21 +826,45 @@ export default function DataKainPage() {
             </div>
           )}
 
+          {/* BANNER NOTIFIKASI PO BARU TERSIMPAN */}
+          {lastSavedPo && !showBeli && (
+            <div style={{ marginBottom: 18, padding: "12px 18px", borderRadius: 12, background: "#ECFDF5", border: "1px solid #A7F3D0", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#065F46", fontSize: 13.5, fontWeight: 700 }}>
+                <CheckCircle2 size={18} color="#059669" />
+                <span>
+                  PO <strong>{lastSavedPo.uid}</strong> (Rp {lastSavedPo.total.toLocaleString("id-ID")}) berhasil disimpan & disinkronkan ke stok gudang!
+                </span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Link href="/pembelian" className="btn btn-secondary" style={{ padding: "6px 12px", fontSize: 12, fontWeight: 700, background: "white", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  Lihat Riwayat PO <ArrowUpRight size={14} />
+                </Link>
+                <button type="button" onClick={() => setLastSavedPo(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "#047857", padding: 4 }}>
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* FORM PEMBELIAN KAIN MASUK */}
           {showBeli && (
             <div className="card" style={{ marginBottom: 24, border: "2px solid var(--color-primary)" }}>
-              <div className="card-header" style={{ display: "flex", justifyContent: "space-between", background: "#EFF6FF" }}>
-                <h2 className="card-title" style={{ color: "var(--color-primary)" }}>Form Pembelian Kain Baru (Barang Masuk)</h2>
-                <button className="btn btn-secondary" onClick={() => setShowBeli(false)} style={{ padding: 8 }}><X size={18} /></button>
+              <div className="card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#EFF6FF" }}>
+                <div>
+                  <h2 className="card-title" style={{ color: "var(--color-primary)", margin: 0 }}>Form Pembelian Kain Baru (Barang Masuk)</h2>
+                  <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Input roll satuan atau tempel daftar panjang roll sekaligus dari nota supplier.</div>
+                </div>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowBeli(false)} style={{ padding: 8 }}><X size={18} /></button>
               </div>
               <form onSubmit={handleSubmitBeli} style={{ padding: 24 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 16, marginBottom: 24 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 20 }}>
                   <div>
-                    <label className="label">Tanggal</label>
+                    <label className="label">Tanggal PO / Masuk</label>
                     <input type="date" required className="form-control" value={beliForm.tanggal} onChange={e => setBeliForm({...beliForm, tanggal: e.target.value})} />
+                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 4 }}>Menjadi acuan umur hutang (aging) di Buku Hutang.</div>
                   </div>
                   <div>
-                    <label className="label">Supplier</label>
+                    <label className="label">Supplier *</label>
                     <select required className="form-control" value={beliForm.supplier_id} onChange={e => setBeliForm({...beliForm, supplier_id: e.target.value})}>
                       <option value="">-- Pilih Supplier --</option>
                       {supplierList.map(s => <option key={s.id} value={s.id}>{s.nama_supplier}</option>)}
@@ -696,17 +888,45 @@ export default function DataKainPage() {
                   </div>
                 </div>
 
-                <div style={{ background: "#F8FAFC", padding: 16, borderRadius: 8, border: "1px solid var(--border-color)", marginBottom: 16 }}>
-                  <label className="label">Detail Item Kain</label>
+                <div style={{ background: "#F8FAFC", padding: 16, borderRadius: 10, border: "1px solid var(--border-color)", marginBottom: 16 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                    <label className="label" style={{ margin: 0 }}>Detail Item Kain ({beliForm.items.length} item)</label>
+                    <span style={{ fontSize: 11.5, color: "#64748B" }}>Tips: Pilih kain dari katalog atau ketik kain baru langsung</span>
+                  </div>
                   {beliForm.items.map((item, idx) => (
-                    <div key={idx} style={{ marginBottom: 16, padding: 16, background: "white", borderRadius: 8, border: "1px solid #E2E8F0", position: "relative" }}>
-                      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 80px 100px 150px 150px", gap: 12, alignItems: "flex-end" }}>
+                    <div key={idx} style={{ marginBottom: 16, padding: 16, background: "white", borderRadius: 10, border: "1px solid #E2E8F0", position: "relative" }}>
+                      {data.length > 0 && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, paddingBottom: 10, borderBottom: "1px dashed #E2E8F0", flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: "#2563EB" }}>Pilih Cepat dari Katalog:</span>
+                          <select
+                            className="form-control"
+                            style={{ width: "auto", minWidth: 260, padding: "5px 10px", fontSize: 12.5, background: "#F8FAFC" }}
+                            value=""
+                            onChange={(e) => handleSelectCatalogKain(idx, e.target.value)}
+                          >
+                            <option value="">-- Pilih Kain & Warna Terdaftar --</option>
+                            {data.map((k) => (
+                              <option key={k.id} value={k.id}>
+                                {k.nama_kain} — {k.warna || "Tanpa Warna"} (Stok {formatMeterID(k.stok_meter)} m · Rp {Number(k.harga_beli || 0).toLocaleString("id-ID")}/m)
+                              </option>
+                            ))}
+                          </select>
+                          {beliForm.items.length > 1 && (
+                            <button
+                              type="button"
+                              style={{ marginLeft: "auto", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "5px 9px", cursor: "pointer", color: "#DC2626", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}
+                              onClick={() => setBeliForm({ ...beliForm, items: beliForm.items.filter((_, i) => i !== idx) })}
+                            >
+                              <Trash2 size={14} /> Hapus Item
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div style={{ display: "grid", gridTemplateColumns: "2fr 1.1fr 85px 115px 160px 155px", gap: 12, alignItems: "flex-end" }}>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Nama Kain</label>
-                          <datalist id="kain-options">
-                            {data.map(k => <option key={k.id} value={k.nama_kain} />)}
-                          </datalist>
-                          <input required className="form-control" list="kain-options" placeholder="Pilih / Ketik Baru" value={item.nama_kain} onChange={e => handleBeliItemChange(idx, "nama_kain", e.target.value)} />
+                          <label className="label" style={{ fontSize: 11 }}>Nama Kain *</label>
+                          <input required className="form-control" placeholder="Ketik Nama Kain" value={item.nama_kain} onChange={e => handleBeliItemChange(idx, "nama_kain", e.target.value)} />
                         </div>
                         <div>
                           <label className="label" style={{ fontSize: 11 }}>Warna</label>
@@ -714,74 +934,221 @@ export default function DataKainPage() {
                         </div>
                         <div>
                           <label className="label" style={{ fontSize: 11 }}>Jml Roll</label>
-                          <input type="number" min="0" max="100" className="form-control" placeholder="0" value={item.roll} onChange={e => handleBeliItemChange(idx, "roll", e.target.value)} />
+                          <input type="number" min="0" max="200" className="form-control" placeholder="0" value={item.roll} onChange={e => handleBeliItemChange(idx, "roll", e.target.value)} />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Total (m)</label>
-                          <input type="number" step="0.01" readOnly={item.roll_details.length > 0} className="form-control" style={{ background: item.roll_details.length > 0 ? "#F1F5F9" : "white" }} placeholder="Meter" value={item.meter} onChange={e => handleBeliItemChange(idx, "meter", e.target.value)} />
+                          <label className="label" style={{ fontSize: 11 }}>Total (m) *</label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            readOnly={item.roll_details.length > 0}
+                            className="form-control"
+                            style={{ background: item.roll_details.length > 0 ? "#F1F5F9" : "white", fontWeight: 700, color: "#0F172A" }}
+                            placeholder="0"
+                            value={item.meter}
+                            onChange={e => handleBeliItemChange(idx, "meter", e.target.value)}
+                          />
                         </div>
                         <div>
-                          <label className="label" style={{ fontSize: 11 }}>Harga/m (Rp)</label>
-                          <input type="number" required className="form-control" placeholder="Harga" value={item.harga_meter} onChange={e => handleBeliItemChange(idx, "harga_meter", e.target.value)} />
+                          <label className="label" style={{ fontSize: 11 }}>Harga/m (Rp) *</label>
+                          <div style={{ position: "relative" }}>
+                            <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", fontSize: 12, fontWeight: 700, color: "#64748B", pointerEvents: "none" }}>Rp</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              required
+                              className="form-control"
+                              style={{ paddingLeft: 32, fontWeight: 700 }}
+                              placeholder="17.500"
+                              value={formatRupiahInput(item.harga_meter)}
+                              onChange={e => handleBeliItemChange(idx, "harga_meter", e.target.value)}
+                            />
+                          </div>
                         </div>
                         <div>
                           <label className="label" style={{ fontSize: 11 }}>Subtotal (Rp)</label>
-                          <div style={{ padding: "10px 12px", background: "#F1F5F9", borderRadius: 8, fontWeight: 700, textAlign: "right", border: "1px solid #CBD5E1" }}>
-                            {item.subtotal.toLocaleString("id-ID")}
+                          <div style={{ padding: "10px 12px", background: "#F1F5F9", borderRadius: 8, fontWeight: 800, textAlign: "right", border: "1px solid #CBD5E1", color: "#0F172A" }}>
+                            Rp {Math.round(Number(item.subtotal) || 0).toLocaleString("id-ID")}
                           </div>
                         </div>
-                        {beliForm.items.length > 1 && (
-                          <button type="button" style={{ position: "absolute", top: 12, right: 12, background: "none", border: "none", cursor: "pointer", color: "#EF4444" }} onClick={() => setBeliForm({...beliForm, items: beliForm.items.filter((_, i) => i !== idx)})}>
-                            <Trash2 size={16} />
+                      </div>
+
+                      {/* INPUT PINTAR BATCH ROLL */}
+                      <div style={{ marginTop: 14, padding: "12px 14px", background: "#F0F9FF", borderRadius: 8, border: "1px solid #BAE6FD" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 6 }}>
+                          <label className="label" style={{ fontSize: 11.5, margin: 0, color: "#0369A1", display: "flex", alignItems: "center", gap: 5 }}>
+                            <Sparkles size={13} /> Input Cepat Roll Sekaligus (Ketik / Tempel dari Nota Supplier)
+                          </label>
+                          <span style={{ fontSize: 11, color: "#0284C7" }}>Otomatis pisah koma desimal (<code>130,8</code>) vs pemisah roll (<code>, </code>)</span>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <input
+                            type="text"
+                            className="form-control"
+                            style={{ flex: 1, minWidth: 240, background: "white", fontSize: 13 }}
+                            placeholder="Contoh: 120, 130,8, 110,2, 95,5 (tekan Enter untuk terapkan)"
+                            value={item.roll_batch_text || ""}
+                            onChange={(e) => handleBeliItemChange(idx, "roll_batch_text", e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleApplyBatchRolls(idx, item.roll_details.length > 0 ? "append" : "replace");
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: "8px 14px", fontSize: 12.5, whiteSpace: "nowrap" }}
+                            onClick={() => handleApplyBatchRolls(idx, "replace")}
+                          >
+                            Terapkan Roll
                           </button>
-                        )}
+                          {item.roll_details.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: "8px 12px", fontSize: 12.5, background: "white", whiteSpace: "nowrap" }}
+                              onClick={() => handleApplyBatchRolls(idx, "append")}
+                            >
+                              + Tambah ke Daftar
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {item.roll_details.length > 0 && (
-                        <div style={{ marginTop: 16, padding: "12px", background: "#F8FAFC", borderRadius: 8, border: "1px dashed #CBD5E1" }}>
-                          <label className="label" style={{ fontSize: 11, marginBottom: 8 }}>Masukkan Panjang Meter per Roll:</label>
+                        <div style={{ marginTop: 12, padding: "12px", background: "#F8FAFC", borderRadius: 8, border: "1px dashed #CBD5E1" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
+                            <label className="label" style={{ fontSize: 11.5, margin: 0 }}>
+                              Rincian Panjang Meter per Roll ({item.roll_details.length} Roll · Total {formatMeterID(item.meter)} m):
+                            </label>
+                            <div style={{ display: "flex", gap: 6 }}>
+                              <button
+                                type="button"
+                                onClick={() => handleAddSingleRoll(idx)}
+                                style={{ background: "white", border: "1px solid #CBD5E1", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#2563EB" }}
+                              >
+                                +1 Roll
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleBeliItemChange(idx, "roll", "0")}
+                                style={{ background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", color: "#DC2626" }}
+                              >
+                                Kosongkan Roll
+                              </button>
+                            </div>
+                          </div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                            {item.roll_details.map((rd, rIdx) => (
-                              <div key={rIdx} style={{ display: "flex", alignItems: "center", background: "white", border: "1px solid #E2E8F0", borderRadius: 6, padding: "4px 8px", width: 140 }}>
-                                <span style={{ fontSize: 11, color: "#64748B", marginRight: 8, fontWeight: 700 }}>#{rIdx+1}</span>
-                                <input 
-                                  type="text" 
-                                  inputMode="decimal"
-                                  placeholder="0" 
-                                  value={rd} 
-                                  onChange={(e) => handleRollDetailChange(idx, rIdx, e.target.value)}
-                                  style={{ border: "none", outline: "none", width: "100%", fontSize: 14, fontWeight: 600 }}
-                                  required
-                                />
-                                <button 
-                                  type="button" 
-                                  onClick={() => handleRemoveRollDetail(idx, rIdx)}
-                                  style={{ background: "none", border: "none", cursor: "pointer", color: "#EF4444", padding: 4 }}
-                                  title="Hapus roll ini"
+                            {item.roll_details.map((rd, rIdx) => {
+                              const parsedVal = Number(String(rd ?? "").trim().replace(",", "."));
+                              const isInvalid = !Number.isFinite(parsedVal) || parsedVal <= 0;
+                              return (
+                                <div
+                                  key={rIdx}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    background: isInvalid ? "#FEF2F2" : "white",
+                                    border: isInvalid ? "1.5px solid #FCA5A5" : "1px solid #E2E8F0",
+                                    borderRadius: 6,
+                                    padding: "4px 8px",
+                                    width: 142
+                                  }}
                                 >
-                                  <X size={14} />
-                                </button>
-                              </div>
-                            ))}
+                                  <span style={{ fontSize: 11, color: isInvalid ? "#DC2626" : "#64748B", marginRight: 6, fontWeight: 700 }}>#{rIdx + 1}</span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    placeholder="0"
+                                    value={rd}
+                                    onChange={(e) => handleRollDetailChange(idx, rIdx, e.target.value)}
+                                    style={{ border: "none", outline: "none", width: "100%", fontSize: 13.5, fontWeight: 700, background: "transparent" }}
+                                    required
+                                  />
+                                  <span style={{ fontSize: 11, color: "#94A3B8", marginRight: 2 }}>m</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveRollDetail(idx, rIdx)}
+                                    style={{ background: "none", border: "none", cursor: "pointer", color: "#EF4444", padding: 3 }}
+                                    title="Hapus roll ini"
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
                     </div>
                   ))}
-                  <button type="button" className="btn btn-secondary" onClick={() => setBeliForm({...beliForm, items: [...beliForm.items, { nama_kain: "", warna: "", roll: "", meter: 0, harga_meter: "", subtotal: 0, roll_details: [] }]})}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ background: "white" }}
+                    onClick={() => setBeliForm({ ...beliForm, items: [...beliForm.items, { nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [], roll_batch_text: "" }] })}
+                  >
                     + Tambah Item Kain
                   </button>
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div style={{ flex: 1, marginRight: 24 }}>
-                    <input className="form-control" placeholder="Catatan Tambahan..." value={beliForm.catatan} onChange={e => setBeliForm({...beliForm, catatan: e.target.value})} />
+                {/* RINGKASAN DAMPAK OTOMATIS */}
+                {(() => {
+                  const supName = supplierList.find((s) => String(s.id) === String(beliForm.supplier_id))?.nama_supplier || "Supplier terpilih";
+                  const isReceived = beliForm.status === "Diterima";
+                  const isTempo = beliForm.metode_pembayaran === "Tempo";
+                  return (
+                    <div style={{ marginBottom: 16, padding: "12px 16px", borderRadius: 10, background: "#F8FAFC", border: "1px solid #E2E8F0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, fontSize: 12.5 }}>
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, color: isReceived ? "#047857" : "#B45309" }}>
+                        <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <div>
+                          <strong>Dampak Gudang Kain:</strong>{" "}
+                          {isReceived
+                            ? `+${totalRollBeli} Roll (${formatMeterID(totalMeterBeli)} m) akan langsung ditambahkan ke Katalog Kain.`
+                            : `Status "${beliForm.status}" — stok belum masuk gudang sampai diubah ke Diterima di Riwayat PO.`}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, color: isTempo ? "#1D4ED8" : "#047857" }}>
+                        <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <div>
+                          <strong>Dampak Buku Hutang:</strong>{" "}
+                          {isTempo
+                            ? `Tagihan Rp ${totalBeli.toLocaleString("id-ID")} otomatis dicatat ke Hutang ${supName}.`
+                            : `Pembayaran ${beliForm.metode_pembayaran} (Lunas) — tidak menambah saldo Buku Hutang.`}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
+                  <div style={{ flex: 1, minWidth: 260 }}>
+                    <input className="form-control" placeholder="Catatan Tambahan (mis. No Surat Jalan / Jatuh Tempo 30 Hari)..." value={beliForm.catatan} onChange={e => setBeliForm({...beliForm, catatan: e.target.value})} />
                   </div>
-                  <div style={{ fontSize: 20, fontWeight: 800 }}>Total Tagihan: <span style={{ color: "var(--color-primary)" }}>Rp {totalBeli.toLocaleString("id-ID")}</span></div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 11.5, color: "#64748B", fontWeight: 700 }}>
+                      {totalRollBeli} Roll · {formatMeterID(totalMeterBeli)} Meter
+                    </div>
+                    <div style={{ fontSize: 22, fontWeight: 900, color: "#0F172A" }}>
+                      Total Tagihan: <span style={{ color: "var(--color-primary)" }}>Rp {totalBeli.toLocaleString("id-ID")}</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div style={{ marginTop: 24, display: "flex", justifyContent: "flex-end" }}>
-                  <button type="submit" className="btn btn-primary" style={{ padding: "12px 24px", fontSize: 16 }}><Save size={18} /> Simpan Pembelian</button>
+                <div style={{ marginTop: 20, display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setShowBeli(false)} disabled={isSubmittingBeli}>
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isSubmittingBeli}
+                    style={{ padding: "12px 24px", fontSize: 15, opacity: isSubmittingBeli ? 0.7 : 1, cursor: isSubmittingBeli ? "not-allowed" : "pointer" }}
+                  >
+                    <Save size={18} /> {isSubmittingBeli ? "Menyimpan..." : "Simpan Pembelian"}
+                  </button>
                 </div>
               </form>
             </div>
@@ -806,7 +1173,21 @@ export default function DataKainPage() {
                   </div>
                   <div>
                     <label className="label">Harga Beli Standar (Rp/Meter)</label>
-                    <input type="number" className="form-control" value={form.harga_beli || ""} onChange={e => setForm({...form, harga_beli: e.target.value})} placeholder="Sebagai referensi saat form PO" />
+                    <div style={{ position: "relative" }}>
+                      <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", fontSize: 12, fontWeight: 700, color: "#64748B", pointerEvents: "none" }}>Rp</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="form-control"
+                        style={{ paddingLeft: 32, fontWeight: 700 }}
+                        value={formatRupiahInput(form.harga_beli)}
+                        onChange={e => {
+                          const d = parseRupiahInput(e.target.value);
+                          setForm({ ...form, harga_beli: d > 0 ? String(d) : "" });
+                        }}
+                        placeholder="Sebagai referensi saat form PO"
+                      />
+                    </div>
                   </div>
                 </div>
                 <div style={{ marginTop: 24, display: "flex", justifyContent: "flex-end" }}>
@@ -815,6 +1196,31 @@ export default function DataKainPage() {
               </form>
             </div>
           )}
+
+          {/* SEARCH & TOOLBAR KATALOG KAIN */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", background: "white", padding: "7px 12px", borderRadius: 10, border: "1px solid #CBD5E1", width: 320, maxWidth: "100%" }}>
+              <Search size={16} color="#94A3B8" style={{ marginRight: 8 }} />
+              <input
+                type="text"
+                placeholder="Cari nama kain atau warna..."
+                value={searchKain}
+                onChange={e => setSearchKain(e.target.value)}
+                style={{ border: "none", outline: "none", width: "100%", fontSize: 13 }}
+              />
+              {searchKain && (
+                <button type="button" onClick={() => setSearchKain("")} style={{ background: "none", border: "none", cursor: "pointer", color: "#94A3B8" }}>
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <Link
+              href="/pembelian"
+              style={{ fontSize: 12.5, fontWeight: 700, color: "#2563EB", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+            >
+              Lihat Riwayat PO Pembelian <ArrowUpRight size={14} />
+            </Link>
+          </div>
 
           {/* TABEL MASTER KAIN */}
           <div className="card">
@@ -829,7 +1235,7 @@ export default function DataKainPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.map(item => (
+                {filteredKain.map(item => (
                   <tr key={item.id}>
                     <td style={{ fontWeight: 600, color: "#0F172A" }}>{item.nama_kain}</td>
                     <td>{item.warna || "-"}</td>
@@ -841,7 +1247,7 @@ export default function DataKainPage() {
                         return (
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <div className={`badge ${item.stok_meter > 0 ? "success" : "danger"}`} style={{ fontSize: 14 }}>
-                              {Number(item.stok_meter).toFixed(2)} m
+                              {formatMeterID(item.stok_meter)} m
                             </div>
                             {allR.length > 0 && (
                               <span style={{ fontSize: 12, color: "#334155", fontWeight: 700 }}>
@@ -887,10 +1293,10 @@ export default function DataKainPage() {
                     </td>
                   </tr>
                 ))}
-                {data.length === 0 && (
+                {filteredKain.length === 0 && (
                   <tr>
                     <td colSpan={5} style={{ textAlign: "center", padding: 32, color: "var(--text-secondary)" }}>
-                      Belum ada data Kain di Gudang.
+                      {searchKain ? `Tidak ada kain yang cocok dengan "${searchKain}".` : "Belum ada data Kain di Gudang."}
                     </td>
                   </tr>
                 )}

@@ -101,7 +101,7 @@ export async function POST(req: Request) {
   }
 
   writeData(data);
-  return NextResponse.json({ success: true, id: newId });
+  return NextResponse.json({ success: true, id: newId, uid: newPO.uid, total: totalBelanja });
 }
 
 export async function PUT(req: Request) {
