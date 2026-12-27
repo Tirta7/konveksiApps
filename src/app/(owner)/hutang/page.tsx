@@ -24,6 +24,17 @@ function formatRp(n: number) {
   }).format(n || 0);
 }
 
+function formatRibuan(val: string | number) {
+  const digits = String(val ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  return Number(digits).toLocaleString("id-ID");
+}
+
+function parseRibuan(val: string | number): number {
+  const digits = String(val ?? "").replace(/\D/g, "");
+  return digits ? Number(digits) : 0;
+}
+
 function escapeHtml(s: any) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -54,11 +65,18 @@ export default function HutangPage() {
   const _bgRefresh = useRef(false);
   const [loading, setLoading] = useState(true);
 
-  // Filters
+  // Filters (Supplier)
   const [supplierFilter, setSupplierFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "belum" | "lunas">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [subView, setSubView] = useState<"tagihan" | "riwayat">("tagihan");
+
+  // Filters (Mitra / CMT)
+  const [upahVendorFilter, setUpahVendorFilter] = useState<string>("all");
+  const [upahTipeFilter, setUpahTipeFilter] = useState<string>("all");
+  const [upahStatusFilter, setUpahStatusFilter] = useState<"all" | "belum" | "lunas">("all");
+  const [upahSearch, setUpahSearch] = useState("");
+  const [upahSubView, setUpahSubView] = useState<"mitra" | "slip">("mitra");
 
   // Modal Bayar (Bisa per-PO maupun Gabungan Total Supplier FIFO)
   const [payModal, setPayModal] = useState<{
@@ -174,10 +192,169 @@ export default function HutangPage() {
     );
   }, [filteredTagihan]);
 
+  // Filtered Upah Mitra
+  const filteredUpah = useMemo(() => {
+    const q = upahSearch.trim().toLowerCase();
+    return dataUpah.filter((u) => {
+      if (upahVendorFilter !== "all" && String(u.vendorId) !== upahVendorFilter) return false;
+      if (upahTipeFilter !== "all" && String(u.tipeVendor || "").toLowerCase() !== upahTipeFilter) return false;
+      const sisa = Math.max(0, Number(u.sisaHutang || 0));
+      if (upahStatusFilter === "belum" && sisa <= 0) return false;
+      if (upahStatusFilter === "lunas" && sisa > 0) return false;
+      if (q) {
+        const hay = `${u.namaVendor || ""} ${u.kodeVendor || ""} ${u.tipeVendor || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [dataUpah, upahVendorFilter, upahTipeFilter, upahStatusFilter, upahSearch]);
+
+  const allUpahSlips = useMemo(() => {
+    const list: any[] = [];
+    for (const u of dataUpah) {
+      if (upahVendorFilter !== "all" && String(u.vendorId) !== upahVendorFilter) continue;
+      if (upahTipeFilter !== "all" && String(u.tipeVendor || "").toLowerCase() !== upahTipeFilter) continue;
+      const slips = Array.isArray(u.officialSlips) ? u.officialSlips : [];
+      slips.forEach((sl: any, idx: number) => {
+        list.push({
+          ...sl,
+          vendorId: u.vendorId,
+          namaVendor: u.namaVendor,
+          kodeVendor: u.kodeVendor,
+          tipeVendor: u.tipeVendor,
+          tahap: idx + 1,
+          sisaVendorSaatIni: u.sisaHutang,
+          totalHakVendor: u.totalTagihan,
+        });
+      });
+    }
+    const q = upahSearch.trim().toLowerCase();
+    return list
+      .filter((s) => !q || `${s.namaVendor || ""} ${s.kodeVendor || ""} ${s.catatan || ""} ${s.tanggal || ""}`.toLowerCase().includes(q))
+      .sort((a, b) => String(b.tanggal || b.createdAt || "").localeCompare(String(a.tanggal || a.createdAt || "")));
+  }, [dataUpah, upahVendorFilter, upahTipeFilter, upahSearch]);
+
+  const filteredUpahTotals = useMemo(() => {
+    return filteredUpah.reduce(
+      (acc, u) => {
+        acc.tagihan += Number(u.totalTagihan || 0);
+        acc.dibayar += Number(u.jumlahDibayar || 0);
+        acc.sisa += Math.max(0, Number(u.sisaHutang || 0));
+        return acc;
+      },
+      { tagihan: 0, dibayar: 0, sisa: 0 }
+    );
+  }, [filteredUpah]);
+
+  // CETAK / SIMPAN PDF REKAP UPAH MITRA / CMT
+  const printUpahStatement = (targetVendorId: string) => {
+    const w = window.open("", "_blank", "width=920,height=800");
+    if (!w) {
+      toast.error("Pop-up diblokir browser. Izinkan pop-up untuk mencetak / simpan PDF.");
+      return;
+    }
+    const isSingle = targetVendorId !== "all";
+    const list = dataUpah.filter((u) => !isSingle || String(u.vendorId) === targetVendorId);
+    const singleInfo = isSingle ? list[0] : null;
+    const totTag = list.reduce((s, u) => s + Number(u.totalTagihan || 0), 0);
+    const totByr = list.reduce((s, u) => s + Number(u.jumlahDibayar || 0), 0);
+    const totSisa = list.reduce((s, u) => s + Math.max(0, Number(u.sisaHutang || 0)), 0);
+
+    const rowsHtml = list
+      .map(
+        (u, i) => `<tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td><strong>${escapeHtml(u.namaVendor)}</strong><div style="font-size:10px;color:#64748B;">${escapeHtml(u.kodeVendor)} · ${escapeHtml(String(u.tipeVendor || "").toUpperCase())}</div></td>
+          <td style="text-align:right;">${Number(u.totalPcsSelesai || 0).toLocaleString("id-ID")} pcs</td>
+          <td style="text-align:right;">${formatRp(u.totalTagihan)}</td>
+          <td style="text-align:right; color:#047857;">${formatRp(u.jumlahDibayar)}</td>
+          <td style="text-align:right; font-weight:700; color:${u.sisaHutang > 0 ? "#DC2626" : "#059669"};">${formatRp(u.sisaHutang)}</td>
+          <td style="text-align:center; font-weight:700;">${escapeHtml(u.status)}</td>
+        </tr>`
+      )
+      .join("");
+
+    const slips: any[] = [];
+    list.forEach((u) => {
+      (u.officialSlips || []).forEach((sl: any, idx: number) => {
+        slips.push({ ...sl, namaVendor: u.namaVendor, tahap: idx + 1 });
+      });
+    });
+    const slipRowsHtml = slips.length
+      ? slips
+          .map(
+            (sl) => `<tr>
+            <td><strong>SLIP-${String(sl.id || sl.tahap).padStart(4, "0")}</strong></td>
+            <td style="text-align:center;">Tahap ${sl.tahap}</td>
+            <td>${escapeHtml(sl.tanggal || "-")}</td>
+            <td>${escapeHtml(sl.namaVendor)}</td>
+            <td>${escapeHtml(sl.metode || "Transfer Bank")}</td>
+            <td>${escapeHtml(sl.catatan || "-")}</td>
+            <td style="text-align:right; font-weight:700; color:#059669;">${formatRp(sl.totalGaji || sl.nominal || 0)}</td>
+          </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="7" style="text-align:center; color:#64748B;">Belum ada riwayat pencairan upah tercatat.</td></tr>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="id"><head><meta charset="UTF-8"><title>Rekap Upah Mitra ${escapeHtml(singleInfo ? singleInfo.namaVendor : "Semua Mitra")}</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color:#0F172A; font-size:11.5px; margin:0; padding:20px; }
+  .toolbar { display:flex; justify-content:flex-end; gap:8px; margin-bottom:14px; }
+  .btn { padding:8px 16px; border-radius:8px; border:none; font-weight:800; cursor:pointer; font-size:12px; }
+  .btn-primary { background:#1E40AF; color:#FFF; }
+  .btn-close { background:#E2E8F0; color:#334155; }
+  .sheet { max-width:820px; margin:0 auto; border:1px solid #CBD5E1; border-radius:10px; padding:22px 26px; background:#FFF; }
+  .head { display:flex; justify-content:space-between; border-bottom:2px solid #0F172A; padding-bottom:10px; margin-bottom:14px; }
+  .summary { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-bottom:16px; }
+  .card { border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; }
+  table { width:100%; border-collapse:collapse; margin-bottom:16px; font-size:11px; }
+  th, td { border:1px solid #CBD5E1; padding:6px 8px; }
+  th { background:#F1F5F9; font-weight:800; }
+  @media print { .toolbar { display:none !important; } body { padding:0; } .sheet { border:none; padding:0; } }
+</style></head><body>
+  <div class="toolbar">
+    <button class="btn btn-primary" onclick="window.print()">🖨️ Cetak / Simpan PDF</button>
+    <button class="btn btn-close" onclick="window.close()">Tutup</button>
+  </div>
+  <div class="sheet">
+    <div class="head">
+      <div>
+        <div style="font-size:17px; font-weight:900; text-transform:uppercase;">${escapeHtml(pengaturan.nama_usaha || "KONVEKSI APPS")}</div>
+        <div style="font-size:11px; color:#475569;">${escapeHtml(pengaturan.alamat || "")} ${pengaturan.telepon ? `· Telp: ${escapeHtml(pengaturan.telepon)}` : ""}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:14px; font-weight:900; color:#1E3A8A;">REKAP HUTANG UPAH MITRA / CMT</div>
+        <div style="font-size:11.5px; font-weight:800; margin-top:2px;">${escapeHtml(singleInfo ? singleInfo.namaVendor : "SEMUA MITRA")} · Per ${new Date().toLocaleDateString("id-ID")}</div>
+      </div>
+    </div>
+    <div class="summary">
+      <div class="card"><div style="font-size:10px; color:#64748B; font-weight:700;">TOTAL HAK UPAH</div><div style="font-size:16px; font-weight:900; margin-top:2px;">${formatRp(totTag)}</div></div>
+      <div class="card" style="background:#ECFDF5; border-color:#A7F3D0;"><div style="font-size:10px; color:#047857; font-weight:700;">SUDAH DICAIRKAN</div><div style="font-size:16px; font-weight:900; color:#059669; margin-top:2px;">${formatRp(totByr)}</div></div>
+      <div class="card" style="background:#FEF2F2; border-color:#FECACA;"><div style="font-size:10px; color:#B91C1C; font-weight:700;">SISA TAGIHAN UPAH</div><div style="font-size:16px; font-weight:900; color:#DC2626; margin-top:2px;">${formatRp(totSisa)}</div></div>
+    </div>
+    <div style="font-weight:800; margin-bottom:5px;">1. Ringkasan Hak Upah Mitra</div>
+    <table>
+      <thead><tr><th style="width:5%;">No</th><th>Mitra / Vendor</th><th style="text-align:right;">Output ACC</th><th style="text-align:right;">Total Hak Upah</th><th style="text-align:right;">Sudah Dicairkan</th><th style="text-align:right;">Sisa Upah</th><th style="text-align:center;">Status</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <div style="font-weight:800; margin-bottom:5px;">2. Riwayat Slip Pencairan Upah Bertahap</div>
+    <table>
+      <thead><tr><th>No Slip</th><th style="text-align:center;">Tahap</th><th>Tanggal</th><th>Mitra</th><th>Metode</th><th>Catatan</th><th style="text-align:right;">Nominal Cair</th></tr></thead>
+      <tbody>${slipRowsHtml}</tbody>
+    </table>
+  </div>
+</body></html>`;
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  };
+
   // Live preview alokasi FIFO saat bayar gabungan per supplier
   const fifoPreview = useMemo(() => {
     if (!payModal || payModal.mode !== "supplier") return [];
-    const amt = Math.max(0, Number(payModal.bayar_amount) || 0);
+    const amt = parseRibuan(payModal.bayar_amount);
     const unpaid = dataSupplier
       .filter((h) => Number(h.supplier_id) === payModal.supplier_id && Math.max(0, Number(h.total_tagihan || 0) - Number(h.jumlah_dibayar || 0)) > 0)
       .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id));
@@ -469,7 +646,7 @@ export default function HutangPage() {
   const handleSubmitPaySupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payModal) return;
-    const amt = Math.round(Number(payModal.bayar_amount) || 0);
+    const amt = parseRibuan(payModal.bayar_amount);
     if (amt <= 0) return toast.error("Nominal bayar harus lebih dari 0");
     if (amt > payModal.sisa) return toast.error("Nominal bayar melebihi sisa hutang!");
 
@@ -530,8 +707,9 @@ export default function HutangPage() {
 
   const handlePayUpah = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payUpahForm.cmtId || !payUpahForm.totalGaji) {
-      return toast.error("Harap isi nominal pembayaran upah.");
+    const nominalUpah = parseRibuan(payUpahForm.totalGaji);
+    if (!payUpahForm.cmtId || nominalUpah <= 0) {
+      return toast.error("Harap isi nominal pembayaran upah yang valid.");
     }
 
     setIsSubmittingUpah(true);
@@ -541,7 +719,7 @@ export default function HutangPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cmtId: payUpahForm.cmtId,
-          totalGaji: payUpahForm.totalGaji,
+          totalGaji: nominalUpah,
           metode: payUpahForm.metode,
           catatan: payUpahForm.catatan,
           tanggal: payUpahForm.tanggal,
@@ -553,7 +731,7 @@ export default function HutangPage() {
         throw new Error(err.error || "Gagal mencatat pembayaran upah");
       }
       toast.success(
-        `Pembayaran upah ${payUpahForm.nama} sebesar ${formatRp(Number(payUpahForm.totalGaji))} berhasil dicairkan!`
+        `Pembayaran upah ${payUpahForm.nama} sebesar ${formatRp(nominalUpah)} berhasil dicairkan!`
       );
       setShowPayUpah(false);
       fetchData();
@@ -675,15 +853,23 @@ export default function HutangPage() {
                     <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#334155", marginBottom: 4 }}>
                       Nominal Bayar Tahap Ini (Rp) *
                     </label>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      max={payModal.sisa}
-                      value={payModal.bayar_amount}
-                      onChange={(e) => setPayModal({ ...payModal, bayar_amount: e.target.value })}
-                      style={{ width: "100%", padding: "9px 12px", borderRadius: 8, border: "2px solid #2563EB", fontSize: 17, fontWeight: 900, color: "#0F172A" }}
-                    />
+                    <div style={{ position: "relative" }}>
+                      <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 15, fontWeight: 800, color: "#64748B", pointerEvents: "none" }}>
+                        Rp
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={formatRibuan(payModal.bayar_amount)}
+                        onChange={(e) => {
+                          const rawDigits = e.target.value.replace(/\D/g, "");
+                          setPayModal({ ...payModal, bayar_amount: rawDigits });
+                        }}
+                        placeholder="0"
+                        style={{ width: "100%", padding: "9px 12px 9px 40px", borderRadius: 8, border: "2px solid #2563EB", fontSize: 17, fontWeight: 900, color: "#0F172A", fontVariantNumeric: "tabular-nums" }}
+                      />
+                    </div>
                     <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                       {[0.25, 0.5, 1].map((pct) => (
                         <button
@@ -751,45 +937,96 @@ export default function HutangPage() {
           </div>
         )}
 
-        {/* MODAL BAYAR UPAH VENDOR */}
+        {/* MODAL BAYAR UPAH VENDOR (GAYA PROFESIONAL SAMA SEPERTI SUPPLIER) */}
         {showPayUpah && (
-          <div className="card" style={{ marginBottom: 24, border: "2px solid #10B981" }}>
-            <div className="card-header" style={{ display: "flex", justifyContent: "space-between", background: "#ECFDF5" }}>
-              <h2 className="card-title" style={{ color: "#065F46" }}>Bayar Upah Mitra: {payUpahForm.nama}</h2>
-            </div>
-            <form onSubmit={handlePayUpah} style={{ padding: 24 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.6)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1050, padding: 16 }}>
+            <div style={{ background: "white", width: "100%", maxWidth: 620, borderRadius: 16, overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.3)" }}>
+              <div style={{ padding: "16px 22px", background: "#ECFDF5", borderBottom: "1px solid #A7F3D0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <label className="label">Sisa Hak Upah Mitra</label>
-                  <div style={{ fontSize: 20, fontWeight: 800, padding: "8px 0", color: payUpahForm.sisaHutang > 0 ? "#DC2626" : "#059669" }}>
-                    {formatRp(payUpahForm.sisaHutang)}
+                  <div style={{ fontSize: 11, fontWeight: 800, color: "#047857", textTransform: "uppercase" }}>
+                    Pencairan Upah Mitra / CMT (Partial / Pelunasan)
                   </div>
+                  <h3 style={{ margin: "2px 0 0", fontSize: 17, fontWeight: 900, color: "#0F172A" }}>{payUpahForm.nama}</h3>
                 </div>
-                <div>
-                  <label className="label">Nominal Pembayaran (Rp)</label>
-                  <input type="number" required className="form-control" style={{ fontSize: 18, fontWeight: 700 }} value={payUpahForm.totalGaji} onChange={e => setPayUpahForm({ ...payUpahForm, totalGaji: e.target.value })} placeholder="0" />
-                </div>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 14 }}>
-                <div>
-                  <label className="label">Metode Transfer</label>
-                  <select className="form-control" value={payUpahForm.metode} onChange={e => setPayUpahForm({ ...payUpahForm, metode: e.target.value })}>
-                    <option value="Transfer Bank">Transfer Bank (BCA/Mandiri)</option>
-                    <option value="Tunai / Kas">Tunai / Kas Kantor</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="label">Catatan / Bukti Ref</label>
-                  <input className="form-control" value={payUpahForm.catatan} onChange={e => setPayUpahForm({ ...payUpahForm, catatan: e.target.value })} placeholder="Catatan transfer..." />
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 12, marginTop: 24 }}>
-                <button type="button" onClick={() => setShowPayUpah(false)} className="btn btn-secondary" style={{ flex: 1 }}>Batal</button>
-                <button type="submit" disabled={isSubmittingUpah} className="btn btn-primary" style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "#10B981" }}>
-                  <CreditCard size={18} /> {isSubmittingUpah ? "Memproses..." : "Cairkan Pembayaran Upah"}
+                <button type="button" onClick={() => setShowPayUpah(false)} style={{ border: "none", background: "#D1FAE5", borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#065F46" }}>
+                  <X size={16} />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handlePayUpah} style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 14 }}>
+                  <div style={{ background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 10, padding: "10px 14px" }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: "#991B1B" }}>Sisa Hak Upah Mitra</div>
+                    <div style={{ fontSize: 20, fontWeight: 900, color: payUpahForm.sisaHutang > 0 ? "#DC2626" : "#059669", marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
+                      {formatRp(payUpahForm.sisaHutang)}
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: "#334155", marginBottom: 4 }}>
+                      Nominal Pembayaran (Rp) *
+                    </label>
+                    <div style={{ position: "relative" }}>
+                      <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 15, fontWeight: 800, color: "#64748B", pointerEvents: "none" }}>
+                        Rp
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={formatRibuan(payUpahForm.totalGaji)}
+                        onChange={(e) => {
+                          const rawDigits = e.target.value.replace(/\D/g, "");
+                          setPayUpahForm({ ...payUpahForm, totalGaji: rawDigits });
+                        }}
+                        placeholder="0"
+                        style={{ width: "100%", padding: "9px 12px 9px 40px", borderRadius: 8, border: "2px solid #10B981", fontSize: 17, fontWeight: 900, color: "#0F172A", fontVariantNumeric: "tabular-nums" }}
+                      />
+                    </div>
+                    {payUpahForm.sisaHutang > 0 && (
+                      <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                        {[0.25, 0.5, 1].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setPayUpahForm({ ...payUpahForm, totalGaji: String(Math.round(payUpahForm.sisaHutang * pct)) })}
+                            style={{ border: "1px solid #CBD5E1", background: "#F8FAFC", borderRadius: 6, padding: "2px 8px", fontSize: 10.5, fontWeight: 700, cursor: "pointer", color: "#334155" }}
+                          >
+                            {pct === 1 ? "Lunas 100%" : `${pct * 100}%`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.2fr", gap: 10 }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 4 }}>Tanggal Cair</label>
+                    <input type="date" value={payUpahForm.tanggal} onChange={(e) => setPayUpahForm({ ...payUpahForm, tanggal: e.target.value })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5 }} />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 4 }}>Metode Transfer</label>
+                    <select value={payUpahForm.metode} onChange={(e) => setPayUpahForm({ ...payUpahForm, metode: e.target.value })} style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, background: "#FFF" }}>
+                      <option value="Transfer Bank">Transfer Bank (BCA/Mandiri)</option>
+                      <option value="Tunai / Kas">Tunai / Kas Kantor</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 4 }}>Catatan / Bukti Ref</label>
+                    <input value={payUpahForm.catatan} onChange={(e) => setPayUpahForm({ ...payUpahForm, catatan: e.target.value })} placeholder="Catatan transfer..." style={{ width: "100%", padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5 }} />
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 4 }}>
+                  <button type="button" onClick={() => setShowPayUpah(false)} style={{ padding: "9px 18px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFF", fontWeight: 700, color: "#475569", cursor: "pointer" }}>
+                    Batal
+                  </button>
+                  <button type="submit" disabled={isSubmittingUpah} style={{ padding: "9px 20px", borderRadius: 8, border: "none", background: "#10B981", color: "#FFF", fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <CreditCard size={16} /> {isSubmittingUpah ? "Memproses..." : "Cairkan Pembayaran Upah"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 
@@ -1203,93 +1440,423 @@ export default function HutangPage() {
           </div>
         )}
 
-        {/* ─── TAB 2: UPAH MITRA (CMT & WASHING) ───────────────────── */}
+        {/* ─── TAB 2: UPAH MITRA (CMT & WASHING) — SERAGAM DENGAN HUTANG SUPPLIER ─── */}
         {activeTab === "upah" && (
-          <div style={{ background: "white", borderRadius: 12, border: "1px solid #E2E8F0", overflow: "hidden" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" }}>
-                  <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 13, color: "#64748B", fontWeight: 600 }}>MITRA / VENDOR</th>
-                  <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 13, color: "#64748B", fontWeight: 600 }}>TIPE &amp; OUTPUT ACC</th>
-                  <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 13, color: "#64748B", fontWeight: 600 }}>TOTAL HAK UPAH</th>
-                  <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 13, color: "#64748B", fontWeight: 600 }}>SUDAH DICAIRKAN</th>
-                  <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 13, color: "#64748B", fontWeight: 600 }}>SISA TAGIHAN UPAH</th>
-                  <th style={{ padding: "12px 16px", textAlign: "center", fontSize: 13, color: "#64748B", fontWeight: 600 }}>STATUS</th>
-                  <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 13, color: "#64748B", fontWeight: 600 }}>AKSI</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr><td colSpan={7} style={{ padding: 20, textAlign: "center", color: "#64748B" }}>Memuat data upah mitra...</td></tr>
-                ) : dataUpah.length === 0 ? (
-                  <tr><td colSpan={7} style={{ padding: 20, textAlign: "center", color: "#64748B" }}>Belum ada data kewajiban upah mitra</td></tr>
-                ) : (
-                  dataUpah.map((item, idx) => {
-                    const isLunas = item.sisaHutang === 0 && item.totalTagihan > 0;
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* KARTU REKAP PER MITRA / CMT */}
+            {dataUpah.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: "#475569", letterSpacing: "0.03em", marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>REKAP TOTAL HUTANG UPAH PER MITRA / CMT <span style={{ fontWeight: 500, color: "#94A3B8" }}>· Klik kartu untuk filter</span></span>
+                  {upahVendorFilter !== "all" && (
+                    <button onClick={() => setUpahVendorFilter("all")} style={{ border: "1px solid #A7F3D0", background: "#ECFDF5", color: "#047857", fontSize: 11.5, fontWeight: 700, padding: "4px 10px", borderRadius: 999, cursor: "pointer" }}>
+                      Tampilkan Semua Mitra ✕
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))", gap: 14 }}>
+                  {dataUpah.map((u) => {
+                    const isSelected = upahVendorFilter === String(u.vendorId);
+                    const isLunas = u.sisaHutang <= 0 && u.totalTagihan > 0;
+                    const paidPct = u.totalTagihan > 0 ? Math.min(100, Math.round((u.jumlahDibayar / u.totalTagihan) * 100)) : 100;
+                    const initials = String(u.namaVendor || "M").trim().slice(0, 2).toUpperCase();
+                    const slipCount = (u.officialSlips || []).length;
                     return (
-                      <tr key={item.vendorId} style={{ borderBottom: idx === dataUpah.length - 1 ? "none" : "1px solid #E2E8F0" }}>
-                        <td style={{ padding: "16px", fontSize: 14 }}>
-                          <div style={{ fontWeight: 800, color: "#0F172A" }}>{item.namaVendor}</div>
-                          <div style={{ fontSize: 11, color: "#64748B", fontFamily: "monospace" }}>{item.kodeVendor || `ID-${item.vendorId}`}</div>
-                        </td>
-                        <td style={{ padding: "16px", fontSize: 13 }}>
-                          <span style={{ textTransform: "uppercase", background: "#F1F5F9", padding: "2px 6px", borderRadius: 4, fontWeight: 700, fontSize: 11 }}>
-                            {item.tipeVendor}
-                          </span>
-                          <div style={{ fontSize: 12, color: "#2563EB", fontWeight: 700, marginTop: 4 }}>
-                            {item.totalPcsSelesai.toLocaleString("id-ID")} pcs selesai
+                      <div
+                        key={u.vendorId}
+                        onClick={() => setUpahVendorFilter(isSelected ? "all" : String(u.vendorId))}
+                        style={{
+                          background: "#FFFFFF",
+                          border: isSelected ? "2px solid #10B981" : "1px solid #E2E8F0",
+                          borderRadius: 14,
+                          padding: "16px 18px",
+                          cursor: "pointer",
+                          boxShadow: isSelected ? "0 8px 20px rgba(16,185,129,0.14)" : "0 1px 3px rgba(15,23,42,0.05)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 12,
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                            <div
+                              style={{
+                                width: 38,
+                                height: 38,
+                                borderRadius: 10,
+                                background: isSelected ? "#10B981" : "#F1F5F9",
+                                color: isSelected ? "#FFFFFF" : "#1E293B",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 13,
+                                fontWeight: 900,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {initials}
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 15, fontWeight: 900, color: "#0F172A", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {u.namaVendor}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 1 }}>
+                                {String(u.tipeVendor || "CMT").toUpperCase()} · {Number(u.totalPcsSelesai || 0).toLocaleString("id-ID")} pcs · {slipCount} slip cair
+                              </div>
+                            </div>
                           </div>
-                        </td>
-                        <td style={{ padding: "16px", fontSize: 14, color: "#0F172A", textAlign: "right", fontWeight: 700 }}>
-                          {formatRp(item.totalTagihan)}
-                        </td>
-                        <td style={{ padding: "16px", fontSize: 14, color: "#10B981", textAlign: "right", fontWeight: 700 }}>
-                          {formatRp(item.jumlahDibayar)}
-                        </td>
-                        <td style={{ padding: "16px", fontSize: 14, color: item.sisaHutang > 0 ? "#DC2626" : "#10B981", fontWeight: 900, textAlign: "right" }}>
-                          {formatRp(item.sisaHutang)}
-                        </td>
-                        <td style={{ padding: "16px", textAlign: "center" }}>
                           <span
                             style={{
-                              background: isLunas ? "#DCFCE7" : item.sisaHutang > 0 ? "#FEE2E2" : "#F1F5F9",
-                              color: isLunas ? "#166534" : item.sisaHutang > 0 ? "#991B1B" : "#64748B",
-                              padding: "4px 8px",
-                              borderRadius: 20,
-                              fontSize: 11,
+                              fontSize: 10.5,
                               fontWeight: 800,
-                              display: "inline-block",
+                              padding: "3px 9px",
+                              borderRadius: 999,
+                              flexShrink: 0,
+                              background: isLunas ? "#DCFCE7" : "#FEF2F2",
+                              color: isLunas ? "#15803D" : "#DC2626",
+                              border: `1px solid ${isLunas ? "#BBF7D0" : "#FECACA"}`,
                             }}
                           >
-                            {item.status}
+                            {isLunas ? "LUNAS" : "AKTIF"}
                           </span>
-                        </td>
-                        <td style={{ padding: "16px", textAlign: "right" }}>
-                          <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                            {item.sisaHutang > 0 ? (
-                              <button
-                                onClick={() => openPayUpah(item)}
-                                style={{ background: "#10B981", color: "white", padding: "6px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer" }}
-                              >
-                                Bayar Upah
-                              </button>
-                            ) : (
-                              <CheckCircle2 color="#059669" size={20} />
-                            )}
-                            <Link
-                              href={`/laporan-spk?search=${encodeURIComponent(item.namaVendor)}`}
-                              style={{ color: "#2563EB", fontSize: 12, fontWeight: 700, textDecoration: "underline" }}
-                            >
-                              Rincian
-                            </Link>
+                        </div>
+
+                        <div style={{ background: isLunas ? "#F0FDF4" : "#F8FAFC", border: `1px solid ${isLunas ? "#BBF7D0" : "#E2E8F0"}`, borderRadius: 10, padding: "11px 13px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                              Sisa Tagihan Upah
+                            </span>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: paidPct === 100 ? "#059669" : "#475569" }}>
+                              {paidPct}% tercairkan
+                            </span>
                           </div>
-                        </td>
-                      </tr>
+                          <div style={{ fontSize: 20, fontWeight: 900, color: isLunas ? "#059669" : "#DC2626", marginTop: 2, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                            {formatRp(u.sisaHutang)}
+                          </div>
+                          <div style={{ height: 5, background: "#E2E8F0", borderRadius: 999, overflow: "hidden", marginTop: 8, marginBottom: 9 }}>
+                            <div style={{ width: `${paidPct}%`, height: "100%", background: "#10B981", borderRadius: 999, transition: "width 0.3s ease" }} />
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 11.5, borderTop: "1px dashed #CBD5E1", paddingTop: 8 }}>
+                            <div>
+                              <div style={{ fontSize: 10.5, color: "#64748B" }}>Total Hak Upah</div>
+                              <div style={{ fontWeight: 800, color: "#0F172A", fontVariantNumeric: "tabular-nums" }}>{formatRp(u.totalTagihan)}</div>
+                            </div>
+                            <div style={{ textAlign: "right" }}>
+                              <div style={{ fontSize: 10.5, color: "#64748B" }}>Sudah Dicairkan</div>
+                              <div style={{ fontWeight: 800, color: "#059669", fontVariantNumeric: "tabular-nums" }}>{formatRp(u.jumlahDibayar)}</div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "grid", gridTemplateColumns: isLunas ? "1fr" : "1fr 1.35fr", gap: 8 }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => printUpahStatement(String(u.vendorId))}
+                            style={{
+                              padding: "8px 12px",
+                              borderRadius: 8,
+                              border: "1px solid #CBD5E1",
+                              background: "#FFFFFF",
+                              color: "#334155",
+                              fontSize: 12,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: 6,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            <Printer size={14} /> Rekap PDF
+                          </button>
+                          {!isLunas && (
+                            <button
+                              type="button"
+                              onClick={() => openPayUpah(u)}
+                              style={{
+                                padding: "8px 12px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: "linear-gradient(135deg, #10B981 0%, #059669 100%)",
+                                color: "#FFFFFF",
+                                fontSize: 12,
+                                fontWeight: 800,
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: 6,
+                                whiteSpace: "nowrap",
+                                boxShadow: "0 2px 6px rgba(16,185,129,0.25)",
+                              }}
+                            >
+                              <CreditCard size={14} /> Bayar Upah
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* TOOLBAR FILTER MITRA / CMT */}
+            <div style={{ background: "white", borderRadius: 12, border: "1px solid #E2E8F0", padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1 }}>
+                <div style={{ position: "relative", minWidth: 200, flex: "1 1 200px", maxWidth: 280 }}>
+                  <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "#94A3B8" }} />
+                  <input
+                    type="text"
+                    value={upahSearch}
+                    onChange={(e) => setUpahSearch(e.target.value)}
+                    placeholder="Cari nama mitra, kode, catatan..."
+                    style={{ width: "100%", padding: "7px 10px 7px 30px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, outline: "none" }}
+                  />
+                </div>
+
+                <select
+                  value={upahTipeFilter}
+                  onChange={(e) => setUpahTipeFilter(e.target.value)}
+                  style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 700, background: "#FFF", color: "#0F172A" }}
+                >
+                  <option value="all">Semua Tipe</option>
+                  <option value="cmt">CMT / Jahit</option>
+                  <option value="washing">Washing</option>
+                  <option value="finishing">Finishing</option>
+                </select>
+
+                <div style={{ display: "inline-flex", background: "#F1F5F9", padding: 3, borderRadius: 8, gap: 2 }}>
+                  {(
+                    [
+                      ["all", "Semua"],
+                      ["belum", "Belum Lunas"],
+                      ["lunas", "Lunas"],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      onClick={() => setUpahStatusFilter(k)}
+                      style={{
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "5px 10px",
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        background: upahStatusFilter === k ? "#0F172A" : "transparent",
+                        color: upahStatusFilter === k ? "#FFF" : "#475569",
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "inline-flex", background: "#ECFDF5", padding: 3, borderRadius: 8, border: "1px solid #A7F3D0", gap: 2 }}>
+                  <button
+                    onClick={() => setUpahSubView("mitra")}
+                    style={{
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "5px 11px",
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      background: upahSubView === "mitra" ? "#059669" : "transparent",
+                      color: upahSubView === "mitra" ? "#FFF" : "#065F46",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <Users size={13} /> Daftar Mitra ({filteredUpah.length})
+                  </button>
+                  <button
+                    onClick={() => setUpahSubView("slip")}
+                    style={{
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "5px 11px",
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      background: upahSubView === "slip" ? "#059669" : "transparent",
+                      color: upahSubView === "slip" ? "#FFF" : "#065F46",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <Receipt size={13} /> Riwayat Slip ({allUpahSlips.length})
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => printUpahStatement(upahVendorFilter)}
+                  style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid #0F172A", background: "#0F172A", color: "#FFF", fontSize: 12, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}
+                >
+                  <Printer size={14} /> Cetak Rekap / PDF
+                </button>
+              </div>
+            </div>
+
+            {/* SUB-VIEW 1: DAFTAR MITRA */}
+            {upahSubView === "mitra" && (
+              <div style={{ background: "white", borderRadius: 12, border: "1px solid #E2E8F0", overflow: "hidden" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" }}>
+                      <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>MITRA / VENDOR</th>
+                      <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>TIPE &amp; OUTPUT ACC</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>TOTAL HAK UPAH</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>SUDAH DICAIRKAN</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>SISA TAGIHAN UPAH</th>
+                      <th style={{ padding: "12px 16px", textAlign: "center", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>STATUS</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>AKSI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading ? (
+                      <tr><td colSpan={7} style={{ padding: 24, textAlign: "center", color: "#64748B" }}>Memuat data upah mitra...</td></tr>
+                    ) : filteredUpah.length === 0 ? (
+                      <tr><td colSpan={7} style={{ padding: 24, textAlign: "center", color: "#64748B" }}>Tidak ada data upah mitra sesuai filter</td></tr>
+                    ) : (
+                      <>
+                        {filteredUpah.map((item) => {
+                          const isLunas = item.sisaHutang === 0 && item.totalTagihan > 0;
+                          return (
+                            <tr key={item.vendorId} style={{ borderBottom: "1px solid #E2E8F0" }}>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5 }}>
+                                <div style={{ fontWeight: 800, color: "#0F172A" }}>{item.namaVendor}</div>
+                                <div style={{ fontSize: 11, color: "#64748B", fontFamily: "monospace" }}>{item.kodeVendor || `ID-${item.vendorId}`}</div>
+                              </td>
+                              <td style={{ padding: "14px 16px", fontSize: 13 }}>
+                                <span style={{ textTransform: "uppercase", background: "#F1F5F9", padding: "2px 6px", borderRadius: 4, fontWeight: 700, fontSize: 11 }}>
+                                  {item.tipeVendor}
+                                </span>
+                                <div style={{ fontSize: 12, color: "#2563EB", fontWeight: 700, marginTop: 3 }}>
+                                  {item.totalPcsSelesai.toLocaleString("id-ID")} pcs selesai
+                                </div>
+                              </td>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#0F172A", textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+                                {formatRp(item.totalTagihan)}
+                              </td>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: "#10B981", textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
+                                {formatRp(item.jumlahDibayar)}
+                              </td>
+                              <td style={{ padding: "14px 16px", fontSize: 13.5, color: item.sisaHutang > 0 ? "#DC2626" : "#10B981", fontWeight: 900, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                                {formatRp(item.sisaHutang)}
+                              </td>
+                              <td style={{ padding: "14px 16px", textAlign: "center" }}>
+                                <span
+                                  style={{
+                                    background: isLunas ? "#DCFCE7" : item.sisaHutang > 0 ? "#FEE2E2" : "#F1F5F9",
+                                    color: isLunas ? "#166534" : item.sisaHutang > 0 ? "#991B1B" : "#64748B",
+                                    padding: "4px 9px",
+                                    borderRadius: 20,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    display: "inline-block",
+                                  }}
+                                >
+                                  {item.status}
+                                </span>
+                              </td>
+                              <td style={{ padding: "14px 16px", textAlign: "right" }}>
+                                <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+                                  {item.sisaHutang > 0 ? (
+                                    <button
+                                      onClick={() => openPayUpah(item)}
+                                      style={{ background: "#10B981", color: "white", padding: "6px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, border: "none", cursor: "pointer" }}
+                                    >
+                                      Bayar Upah
+                                    </button>
+                                  ) : (
+                                    <CheckCircle2 color="#059669" size={20} />
+                                  )}
+                                  <Link
+                                    href={`/laporan-spk?search=${encodeURIComponent(item.namaVendor)}`}
+                                    style={{ color: "#2563EB", fontSize: 12, fontWeight: 700, textDecoration: "underline" }}
+                                  >
+                                    Rincian
+                                  </Link>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        <tr style={{ background: "#F8FAFC", fontWeight: 900 }}>
+                          <td colSpan={2} style={{ padding: "13px 16px", fontSize: 13, color: "#0F172A" }}>
+                            TOTAL FILTER ({filteredUpah.length} Mitra)
+                          </td>
+                          <td style={{ padding: "13px 16px", textAlign: "right", fontSize: 13.5, fontVariantNumeric: "tabular-nums" }}>{formatRp(filteredUpahTotals.tagihan)}</td>
+                          <td style={{ padding: "13px 16px", textAlign: "right", fontSize: 13.5, color: "#059669", fontVariantNumeric: "tabular-nums" }}>{formatRp(filteredUpahTotals.dibayar)}</td>
+                          <td style={{ padding: "13px 16px", textAlign: "right", fontSize: 14, color: "#DC2626", fontVariantNumeric: "tabular-nums" }}>{formatRp(filteredUpahTotals.sisa)}</td>
+                          <td colSpan={2}></td>
+                        </tr>
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* SUB-VIEW 2: RIWAYAT SLIP PENCAIRAN UPAH */}
+            {upahSubView === "slip" && (
+              <div style={{ background: "white", borderRadius: 12, border: "1px solid #E2E8F0", overflow: "hidden" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" }}>
+                      <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>TAHAP / TANGGAL</th>
+                      <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>MITRA / VENDOR</th>
+                      <th style={{ padding: "12px 16px", textAlign: "left", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>METODE &amp; CATATAN</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>NOMINAL CAIR</th>
+                      <th style={{ padding: "12px 16px", textAlign: "right", fontSize: 12.5, color: "#64748B", fontWeight: 700 }}>AKSI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allUpahSlips.length === 0 ? (
+                      <tr><td colSpan={5} style={{ padding: 28, textAlign: "center", color: "#64748B" }}>Belum ada riwayat slip pencairan upah.</td></tr>
+                    ) : (
+                      allUpahSlips.map((sl, i) => (
+                        <tr key={`${sl.vendorId}-${sl.id || i}`} style={{ borderBottom: "1px solid #E2E8F0" }}>
+                          <td style={{ padding: "14px 16px" }}>
+                            <div style={{ fontWeight: 800, color: "#0F172A", fontSize: 13 }}>{sl.tanggal || "-"}</div>
+                            <span style={{ display: "inline-block", marginTop: 2, fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#DCFCE7", color: "#15803D" }}>
+                              Tahap ke-{sl.tahap}
+                            </span>
+                          </td>
+                          <td style={{ padding: "14px 16px" }}>
+                            <div style={{ fontWeight: 800, color: "#0F172A" }}>{sl.namaVendor}</div>
+                            <div style={{ fontSize: 11, color: "#64748B" }}>{String(sl.tipeVendor || "CMT").toUpperCase()} · {sl.kodeVendor}</div>
+                          </td>
+                          <td style={{ padding: "14px 16px", fontSize: 12.5 }}>
+                            <div style={{ fontWeight: 700, color: "#334155" }}>{sl.metode || "Transfer Bank"}</div>
+                            {sl.catatan && <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>{sl.catatan}</div>}
+                          </td>
+                          <td style={{ padding: "14px 16px", textAlign: "right", fontSize: 14, fontWeight: 900, color: "#059669", fontVariantNumeric: "tabular-nums" }}>
+                            {formatRp(sl.totalGaji || sl.nominal || 0)}
+                          </td>
+                          <td style={{ padding: "14px 16px", textAlign: "right" }}>
+                            <button
+                              onClick={() => printUpahStatement(String(sl.vendorId))}
+                              style={{ padding: "6px 12px", borderRadius: 7, border: "1px solid #A7F3D0", background: "#ECFDF5", color: "#047857", fontSize: 12, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5 }}
+                            >
+                              <Printer size={13} /> Rekap PDF
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>
