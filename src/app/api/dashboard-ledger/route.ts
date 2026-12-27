@@ -78,6 +78,17 @@ export async function GET() {
       const totalDisetujui = approvedRecords.reduce((s: number, r: any) => s + sumItems(r), 0);
       const totalPending = pendingRecords.reduce((s: number, r: any) => s + sumItems(r), 0);
       const totalDilaporkan = totalDisetujui + totalPending;
+
+      // Hitung jumlah yang sudah pernah ditarik keluar dari vendor ini untuk PO ini
+      const ditarikViaTransfer = (data.produksi_transfers || [])
+        .filter((t: any) => String(t.po_id) === String(po.id) && String(t.dari_vendor_id) === String(vendorId) && t.status !== "Ditolak")
+        .reduce((s: number, t: any) => s + Number(t.jumlah_kirim || 0), 0);
+      const ditarikKeGudang = (data.po_ledgers || [])
+        .filter((l: any) => String(l.poId) === String(po.id) && String(l.dari_vendor_id) === String(vendorId) && String(l.ke_vendor_id) === "GUDANG")
+        .reduce((s: number, l: any) => s + Number(l.jumlah || 0), 0);
+      const sudahDitarik = ditarikViaTransfer + ditarikKeGudang;
+      const siapTarik = Math.max(0, totalDisetujui - sudahDitarik);
+
       // Jatah vendor: CMT = jumlah PO; vendor lanjutan = total yang dikirim ke vendor tsb (dikurangi reject)
       const isCmt = String(po.vendorId) === String(vendorId);
       const jatah = isCmt
@@ -97,11 +108,14 @@ export async function GET() {
         ...po,
         saldo_di_vendor: saldo,
         jatah_vendor: jatah,
+        is_cmt_owner: isCmt,
         sizeProgress,
         sizePending,
         totalDisetujui,
         totalPending,
         totalDilaporkan,
+        sudahDitarik,
+        siapTarik,
         pctDisetujui,
         pctDilaporkan,
         laporanCicilan,

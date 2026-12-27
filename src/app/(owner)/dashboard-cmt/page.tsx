@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import {
   Users,
   Package,
@@ -89,6 +90,21 @@ const CATEGORY_THEME: Record<string, {
   }
 };
 
+function getWorkNoun(tipe?: string) {
+  switch (tipe) {
+    case "cmt":
+      return "Jahitan";
+    case "washing":
+      return "Washing";
+    case "benang":
+      return "Bersih Benang";
+    case "finishing":
+      return "QC / Finishing";
+    default:
+      return "Pengerjaan";
+  }
+}
+
 export default function DashboardCMTPage() {
   const [vendorLedgers, setVendorLedgers] = useState<any[]>([]);
   const [allVendors, setAllVendors] = useState<any[]>([]);
@@ -96,6 +112,7 @@ export default function DashboardCMTPage() {
   const [pulse, setPulse] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [onlyActiveVendors, setOnlyActiveVendors] = useState(false);
   const [activePo, setActivePo] = useState<any>(null);
   const [tarikForm, setTarikForm] = useState({ ke_vendor_id: "", catatan: "" });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -130,9 +147,9 @@ export default function DashboardCMTPage() {
   const handleTarikBarang = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePo || !tarikForm.ke_vendor_id) return;
-    const jumlahTarik = activePo.po.totalDisetujui || 0;
-    if (jumlahTarik === 0) {
-      alert("Belum ada laporan jahitan yang di-ACC mandor.");
+    const jumlahTarik = activePo.po.siapTarik ?? activePo.po.totalDisetujui ?? 0;
+    if (jumlahTarik <= 0) {
+      toast.error("Belum ada laporan yang siap ditarik.");
       return;
     }
     setIsSubmitting(true);
@@ -151,12 +168,12 @@ export default function DashboardCMTPage() {
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
-      alert(`Berhasil menarik ${jumlahTarik} pcs dari PO ${activePo.po.noPo}`);
+      toast.success(`Berhasil menarik ${jumlahTarik.toLocaleString("id-ID")} pcs dari PO ${activePo.po.noPo}`);
       setActivePo(null);
       setTarikForm({ ke_vendor_id: "", catatan: "" });
       loadData();
     } catch (err: any) {
-      alert(err.message || "Gagal melakukan penarikan barang.");
+      toast.error(err.message || "Gagal melakukan penarikan barang.");
     } finally {
       setIsSubmitting(false);
     }
@@ -165,6 +182,7 @@ export default function DashboardCMTPage() {
   // Grouping and filtering
   const filteredVendors = useMemo(() => {
     return vendorLedgers.filter((v) => {
+      if (onlyActiveVendors && (v.poList || []).length === 0) return false;
       // Category filter
       if (selectedCategory !== "all") {
         const tipe = v.tipe || "lainnya";
@@ -186,7 +204,7 @@ export default function DashboardCMTPage() {
 
       return matchName || matchCode || matchPo;
     });
-  }, [vendorLedgers, selectedCategory, searchQuery]);
+  }, [vendorLedgers, selectedCategory, searchQuery, onlyActiveVendors]);
 
   // Global KPIs
   const globalStats = useMemo(() => {
@@ -199,7 +217,7 @@ export default function DashboardCMTPage() {
       totalFisik += v.totalSisa || 0;
       (v.poList || []).forEach((p: any) => {
         totalPoAktif += 1;
-        totalSiapTarik += p.totalDisetujui || 0;
+        totalSiapTarik += p.siapTarik ?? p.totalDisetujui ?? 0;
         totalPending += p.totalPending || 0;
       });
     });
@@ -226,7 +244,7 @@ export default function DashboardCMTPage() {
   }, [filteredVendors]);
 
   return (
-    <div style={{ padding: "26px 32px 48px 32px", background: "#F1F5F9", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+    <div style={{ padding: "clamp(16px, 2.4vw, 32px)", paddingBottom: 48, background: "#F1F5F9", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
       <style>{`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         @keyframes pulse2 { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.6; transform: scale(0.92); } }
@@ -411,8 +429,27 @@ export default function DashboardCMTPage() {
           ))}
         </div>
 
-        {/* Search Input */}
-        <div style={{ position: "relative", minWidth: 260, flex: "0 1 300px" }}>
+        {/* Search & Active Toggle */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: "1 1 320px", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            onClick={() => setOnlyActiveVendors((prev) => !prev)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 8,
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+              border: onlyActiveVendors ? "1.5px solid #2563EB" : "1.5px solid #CBD5E1",
+              background: onlyActiveVendors ? "#EFF6FF" : "#FFFFFF",
+              color: onlyActiveVendors ? "#1D4ED8" : "#475569",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {onlyActiveVendors ? "✓ Hanya Vendor Ada PO" : "Hanya Vendor Ada PO"}
+          </button>
+
+          <div style={{ position: "relative", minWidth: 220, flex: "0 1 280px" }}>
           <Search size={14} color="#94A3B8" style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)" }} />
           <input
             type="text"
@@ -449,6 +486,7 @@ export default function DashboardCMTPage() {
               ✕
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -502,7 +540,7 @@ export default function DashboardCMTPage() {
                     fontSize: 11,
                     fontWeight: 800
                   }}>
-                    {vendorsInGroup.length} Vendor • {totalPcsCat} pcs di tangan
+                    {vendorsInGroup.length} Vendor • {totalPcsCat.toLocaleString("id-ID")} pcs di tangan
                   </span>
                 </div>
                 <div style={{ flex: 1, height: 1, background: "#CBD5E1" }} />
@@ -511,15 +549,20 @@ export default function DashboardCMTPage() {
               {/* Grid of Cards */}
               <div style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 340px), 1fr))",
                 gap: 20
               }}>
                 {vendorsInGroup.map((v: any) => {
                   const totalPO = v.poList.length;
                   const totalDisetujuiAll = v.poList.reduce((s: number, p: any) => s + (p.totalDisetujui || 0), 0);
                   const totalPendingAll = v.poList.reduce((s: number, p: any) => s + (p.totalPending || 0), 0);
-                  const gajiInfo = v.hargaPerPcs > 0 ? formatRp(v.hargaPerPcs) + "/pcs" : null;
                   const tarifKhusus = v.tarifPotongan ? Object.keys(v.tarifPotongan).length : 0;
+                  const gajiInfo = v.hargaPerPcs > 0
+                    ? formatRp(v.hargaPerPcs) + "/pcs"
+                    : tarifKhusus > 0
+                      ? `${tarifKhusus} Tarif Model`
+                      : null;
+                  const workNoun = getWorkNoun(v.tipe);
                   const portalHref = v.tipe === "cmt" ? `/cmt/${v.id}` : v.tipe === "washing" ? `/washing/${v.id}` : v.tipe === "benang" ? `/bersih-benang/${v.id}` : v.tipe === "finishing" ? `/finishing/${v.id}` : null;
 
                   return (
@@ -558,7 +601,7 @@ export default function DashboardCMTPage() {
                               Fisik di Tangan
                             </div>
                             <div style={{ fontSize: 26, fontWeight: 900, color: "#FFFFFF", lineHeight: 1 }}>
-                              {v.totalSisa} <span style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.7)" }}>pcs</span>
+                              {Number(v.totalSisa || 0).toLocaleString("id-ID")} <span style={{ fontSize: 12, fontWeight: 600, color: "rgba(255,255,255,0.7)" }}>pcs</span>
                             </div>
                           </div>
                         </div>
@@ -693,8 +736,11 @@ export default function DashboardCMTPage() {
                           v.poList.map((po: any) => {
                             const pctOk = po.pctDisetujui || 0;
                             const pctPend = Math.max(0, Math.min((po.pctDilaporkan || 0) - pctOk, 100 - pctOk));
-                            const sisaJahit = Math.max(0, po.jumlahTerbit - (po.totalDisetujui || 0));
-                            const readyToPull = (po.totalDisetujui || 0) > 0;
+                            const jatahVendor = Number(po.jatah_vendor || po.jumlahTerbit || 0);
+                            const sisaKerja = Math.max(0, jatahVendor - (po.totalDisetujui || 0));
+                            const siapTarikQty = Number(po.siapTarik ?? po.totalDisetujui ?? 0);
+                            const readyToPull = siapTarikQty > 0;
+                            const alreadyPulledAllAcc = (po.totalDisetujui || 0) > 0 && siapTarikQty === 0;
 
                             return (
                               <div
@@ -708,8 +754,8 @@ export default function DashboardCMTPage() {
                                 }}
                               >
                                 {/* PO Header */}
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
-                                  <div>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 6 }}>
+                                  <div style={{ minWidth: 0, flex: 1 }}>
                                     <div style={{
                                       display: "inline-flex",
                                       alignItems: "center",
@@ -724,25 +770,29 @@ export default function DashboardCMTPage() {
                                     }}>
                                       {po.noPo}
                                     </div>
-                                    <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", marginTop: 2 }}>
+                                    <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", marginTop: 3, lineHeight: 1.3, wordBreak: "break-word" }}>
                                       {po.model}
                                     </div>
-                                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 1 }}>
-                                      Target {po.jumlahTerbit} pcs • Sisa {sisaJahit} pcs
+                                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 2 }}>
+                                      {po.is_cmt_owner !== false
+                                        ? `Target ${Number(po.jumlahTerbit || 0).toLocaleString("id-ID")} pcs • Sisa ${sisaKerja.toLocaleString("id-ID")} pcs`
+                                        : `Di Vendor ${jatahVendor.toLocaleString("id-ID")} pcs (PO ${Number(po.jumlahTerbit || 0).toLocaleString("id-ID")} pcs) • Sisa ${sisaKerja.toLocaleString("id-ID")} pcs`}
                                     </div>
                                   </div>
 
-                                  <div style={{ textAlign: "right" }}>
+                                  <div style={{ flexShrink: 0, textAlign: "right" }}>
                                     <span style={{
+                                      display: "inline-block",
+                                      whiteSpace: "nowrap",
                                       background: po.saldo_di_vendor > 0 ? "#2563EB" : "#ECFDF5",
                                       color: po.saldo_di_vendor > 0 ? "#FFFFFF" : "#059669",
                                       fontSize: 11,
                                       fontWeight: 800,
-                                      padding: "3px 9px",
+                                      padding: "4px 10px",
                                       borderRadius: 8,
                                       border: po.saldo_di_vendor > 0 ? "none" : "1px solid #A7F3D0"
                                     }}>
-                                      {po.saldo_di_vendor > 0 ? `Fisik: ${po.saldo_di_vendor} pcs` : "Nol Saldo"}
+                                      {po.saldo_di_vendor > 0 ? `Fisik: ${Number(po.saldo_di_vendor).toLocaleString("id-ID")} pcs` : "Nol Saldo"}
                                     </span>
                                   </div>
                                 </div>
@@ -811,9 +861,9 @@ export default function DashboardCMTPage() {
                                           boxShadow: "0 2px 6px rgba(37,99,235,0.2)"
                                         }}
                                       >
-                                        <ArrowRight size={14} /> Tarik {po.totalDisetujui} pcs (Siap Pindah)
+                                        <ArrowRight size={14} /> Tarik {siapTarikQty.toLocaleString("id-ID")} pcs (Siap Pindah)
                                       </button>
-                                    ) : (
+                                    ) : alreadyPulledAllAcc ? (
                                       <div style={{
                                         display: "flex",
                                         alignItems: "center",
@@ -821,14 +871,41 @@ export default function DashboardCMTPage() {
                                         gap: 6,
                                         padding: "7px 12px",
                                         borderRadius: 8,
-                                        background: "#F1F5F9",
-                                        color: "#64748B",
+                                        background: "#ECFDF5",
+                                        color: "#047857",
+                                        fontSize: 11,
+                                        fontWeight: 800,
+                                        border: "1px solid #A7F3D0"
+                                      }}>
+                                        <CheckCircle2 size={13} color="#059669" />
+                                        <span>{Number(po.totalDisetujui).toLocaleString("id-ID")} pcs sudah ditarik • Sisa {Number(po.saldo_di_vendor).toLocaleString("id-ID")} pcs proses</span>
+                                      </div>
+                                    ) : (
+                                      <div style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: po.totalPending > 0 ? "space-between" : "center",
+                                        gap: 8,
+                                        padding: "7px 12px",
+                                        borderRadius: 8,
+                                        background: po.totalPending > 0 ? "#FFFBEB" : "#F1F5F9",
+                                        color: po.totalPending > 0 ? "#B45309" : "#64748B",
                                         fontSize: 11,
                                         fontWeight: 700,
-                                        border: "1px dashed #CBD5E1"
+                                        border: po.totalPending > 0 ? "1px solid #FDE68A" : "1px dashed #CBD5E1"
                                       }}>
-                                        <Clock size={12} color="#94A3B8" />
-                                        <span>Menunggu Laporan Jahitan Di-ACC ({po.totalPending > 0 ? `${po.totalPending} pending ACC` : "0 pcs"})</span>
+                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                          <Clock size={12} color={po.totalPending > 0 ? "#D97706" : "#94A3B8"} />
+                                          <span>Menunggu Laporan {workNoun} Di-ACC ({po.totalPending > 0 ? `${po.totalPending} pending ACC` : "0 pcs"})</span>
+                                        </span>
+                                        {po.totalPending > 0 && (
+                                          <Link
+                                            href="/alur-produksi"
+                                            style={{ fontSize: 11, fontWeight: 800, color: "#1D4ED8", textDecoration: "none", whiteSpace: "nowrap" }}
+                                          >
+                                            Verifikasi →
+                                          </Link>
+                                        )}
                                       </div>
                                     )}
                                   </div>
@@ -894,7 +971,7 @@ export default function DashboardCMTPage() {
       {activePo && (() => {
         const sp = activePo.po.sizeProgress || {};
         const sizeKeys = Object.keys(sp).filter((k) => sp[k] > 0);
-        const jumlahTarik = activePo.po.totalDisetujui || 0;
+        const jumlahTarik = activePo.po.siapTarik ?? activePo.po.totalDisetujui ?? 0;
 
         return (
           <div style={{
