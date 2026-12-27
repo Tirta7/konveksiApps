@@ -799,84 +799,159 @@ export default function HutangPage() {
             {/* KARTU REKAP PER SUPPLIER (KLIK UNTUK FILTER + BAYAR GABUNGAN + REKAP PDF) */}
             {rekapSupplier.length > 0 && (
               <div>
-                <div style={{ fontSize: 12, fontWeight: 800, color: "#475569", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span>📊 REKAP TOTAL HUTANG PER SUPPLIER (Klik kartu untuk filter)</span>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: "#475569", letterSpacing: "0.03em", marginBottom: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>REKAP TOTAL HUTANG PER SUPPLIER <span style={{ fontWeight: 500, color: "#94A3B8" }}>· Klik kartu untuk filter</span></span>
                   {supplierFilter !== "all" && (
-                    <button onClick={() => setSupplierFilter("all")} style={{ border: "none", background: "transparent", color: "#2563EB", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>
+                    <button onClick={() => setSupplierFilter("all")} style={{ border: "1px solid #BFDBFE", background: "#EFF6FF", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, padding: "4px 10px", borderRadius: 999, cursor: "pointer" }}>
                       Tampilkan Semua Supplier ✕
                     </button>
                   )}
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))", gap: 14 }}>
                   {rekapSupplier.map((sup) => {
                     const isSelected = supplierFilter === String(sup.supplier_id);
                     const isLunas = sup.sisa_hutang <= 0;
+                    const paidPct = sup.total_tagihan > 0 ? Math.min(100, Math.round((sup.total_dibayar / sup.total_tagihan) * 100)) : 100;
+                    const initials = String(sup.supplier_nama || "S").trim().slice(0, 2).toUpperCase();
                     return (
                       <div
                         key={sup.supplier_id}
                         onClick={() => setSupplierFilter(isSelected ? "all" : String(sup.supplier_id))}
                         style={{
-                          background: isSelected ? "#EFF6FF" : "#FFFFFF",
+                          background: "#FFFFFF",
                           border: isSelected ? "2px solid #2563EB" : "1px solid #E2E8F0",
-                          borderRadius: 12,
-                          padding: "14px 16px",
+                          borderRadius: 14,
+                          padding: "16px 18px",
                           cursor: "pointer",
-                          boxShadow: "0 2px 6px rgba(15,23,42,0.04)",
+                          boxShadow: isSelected ? "0 8px 20px rgba(37,99,235,0.12)" : "0 1px 3px rgba(15,23,42,0.05)",
                           display: "flex",
                           flexDirection: "column",
-                          gap: 8,
+                          gap: 12,
+                          transition: "all 0.15s ease",
                         }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                          <div>
-                            <div style={{ fontSize: 15, fontWeight: 900, color: "#0F172A" }}>{sup.supplier_nama}</div>
-                            <div style={{ fontSize: 11, color: "#64748B", marginTop: 2 }}>
-                              {sup.total_po} PO · {sup.po_belum_lunas} belum lunas · {sup.jumlah_tahap_bayar} tahap bayar
+                        {/* Header Supplier */}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                            <div
+                              style={{
+                                width: 38,
+                                height: 38,
+                                borderRadius: 10,
+                                background: isSelected ? "#2563EB" : "#F1F5F9",
+                                color: isSelected ? "#FFFFFF" : "#1E293B",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 13,
+                                fontWeight: 900,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {initials}
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 15, fontWeight: 900, color: "#0F172A", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {sup.supplier_nama}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 1 }}>
+                                {sup.total_po} PO · {sup.po_belum_lunas} belum lunas · {sup.jumlah_tahap_bayar} tahap bayar
+                              </div>
                             </div>
                           </div>
-                          <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: isLunas ? "#DCFCE7" : "#FEE2E2", color: isLunas ? "#15803D" : "#B91C1C" }}>
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 800,
+                              padding: "3px 9px",
+                              borderRadius: 999,
+                              flexShrink: 0,
+                              background: isLunas ? "#DCFCE7" : "#FEF2F2",
+                              color: isLunas ? "#15803D" : "#DC2626",
+                              border: `1px solid ${isLunas ? "#BBF7D0" : "#FECACA"}`,
+                            }}
+                          >
                             {isLunas ? "LUNAS" : "AKTIF"}
                           </span>
                         </div>
 
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, background: isSelected ? "#FFFFFF" : "#F8FAFC", borderRadius: 8, padding: "8px 10px" }}>
-                          <div>
-                            <div style={{ color: "#64748B" }}>Total Tagihan</div>
-                            <div style={{ fontWeight: 800, color: "#0F172A" }}>{formatRp(sup.total_tagihan)}</div>
+                        {/* Hero Sisa Hutang + Progress Pelunasan */}
+                        <div style={{ background: isLunas ? "#F0FDF4" : "#F8FAFC", border: `1px solid ${isLunas ? "#BBF7D0" : "#E2E8F0"}`, borderRadius: 10, padding: "11px 13px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                              Sisa Hutang
+                            </span>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: paidPct === 100 ? "#059669" : "#475569" }}>
+                              {paidPct}% terbayar
+                            </span>
                           </div>
-                          <div>
-                            <div style={{ color: "#64748B" }}>Sudah Dibayar</div>
-                            <div style={{ fontWeight: 800, color: "#059669" }}>{formatRp(sup.total_dibayar)}</div>
+                          <div style={{ fontSize: 20, fontWeight: 900, color: isLunas ? "#059669" : "#DC2626", marginTop: 2, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                            {formatRp(sup.sisa_hutang)}
+                          </div>
+                          <div style={{ height: 5, background: "#E2E8F0", borderRadius: 999, overflow: "hidden", marginTop: 8, marginBottom: 9 }}>
+                            <div style={{ width: `${paidPct}%`, height: "100%", background: isLunas ? "#10B981" : "#2563EB", borderRadius: 999, transition: "width 0.3s ease" }} />
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 11.5, borderTop: "1px dashed #CBD5E1", paddingTop: 8 }}>
+                            <div>
+                              <div style={{ fontSize: 10.5, color: "#64748B" }}>Total Tagihan</div>
+                              <div style={{ fontWeight: 800, color: "#0F172A", fontVariantNumeric: "tabular-nums" }}>{formatRp(sup.total_tagihan)}</div>
+                            </div>
+                            <div style={{ textAlign: "right" }}>
+                              <div style={{ fontSize: 10.5, color: "#64748B" }}>Sudah Dibayar</div>
+                              <div style={{ fontWeight: 800, color: "#059669", fontVariantNumeric: "tabular-nums" }}>{formatRp(sup.total_dibayar)}</div>
+                            </div>
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <div>
-                            <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748B" }}>SISA HUTANG SUPPLIER</div>
-                            <div style={{ fontSize: 17, fontWeight: 900, color: isLunas ? "#059669" : "#DC2626" }}>
-                              {formatRp(sup.sisa_hutang)}
-                            </div>
-                          </div>
-                          <div style={{ display: "flex", gap: 6 }} onClick={(e) => e.stopPropagation()}>
+                        {/* Footer Tombol Aksi Full-Width (Tidak Terpotong / Tidak Turun Baris) */}
+                        <div style={{ display: "grid", gridTemplateColumns: isLunas ? "1fr" : "1fr 1.35fr", gap: 8 }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => printSupplierStatement(String(sup.supplier_id))}
+                            style={{
+                              padding: "8px 12px",
+                              borderRadius: 8,
+                              border: "1px solid #CBD5E1",
+                              background: "#FFFFFF",
+                              color: "#334155",
+                              fontSize: 12,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: 6,
+                              whiteSpace: "nowrap",
+                            }}
+                            title="Cetak / Simpan PDF Rekap Statement Supplier ini"
+                          >
+                            <Printer size={14} /> Rekap PDF
+                          </button>
+                          {!isLunas && (
                             <button
                               type="button"
-                              onClick={() => printSupplierStatement(String(sup.supplier_id))}
-                              style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid #CBD5E1", background: "#FFF", color: "#334155", fontSize: 11, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
-                              title="Cetak / Simpan PDF Rekap Statement Supplier ini"
+                              onClick={() => openPayTotalSupplier(sup)}
+                              style={{
+                                padding: "8px 12px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)",
+                                color: "#FFFFFF",
+                                fontSize: 12,
+                                fontWeight: 800,
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: 6,
+                                whiteSpace: "nowrap",
+                                boxShadow: "0 2px 6px rgba(37,99,235,0.25)",
+                              }}
+                              title="Bayar total hutang supplier (bisa partial/cicil, otomatis potong PO terlama)"
                             >
-                              <Printer size={13} /> PDF
+                              <CreditCard size={14} /> Bayar Total
                             </button>
-                            {!isLunas && (
-                              <button
-                                type="button"
-                                onClick={() => openPayTotalSupplier(sup)}
-                                style={{ padding: "6px 10px", borderRadius: 7, border: "none", background: "#2563EB", color: "#FFF", fontSize: 11, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}
-                                title="Bayar total hutang supplier (bisa partial/cicil, otomatis potong PO terlama)"
-                              >
-                                <CreditCard size={13} /> Bayar Total
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
                       </div>
                     );
