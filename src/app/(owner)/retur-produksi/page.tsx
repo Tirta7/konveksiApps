@@ -18,7 +18,10 @@ import {
   Copy,
   Layers,
   Shirt,
-  DollarSign
+  DollarSign,
+  Search,
+  Printer,
+  Filter
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -27,11 +30,22 @@ function formatTgl(str: string) {
   return new Date(str).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+function escapeHtml(s: any) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export default function ReturProduksiPage() {
   const [list, setList] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
+  const [pengaturan, setPengaturan] = useState<any>({ nama_usaha: "KONVEKSI APPS", alamat: "", telepon: "" });
   const [loading, setLoading] = useState(true);
   const [filterTab, setFilterTab] = useState<"semua" | "menunggu" | "proses" | "selesai">("semua");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [vendorFilter, setVendorFilter] = useState<string>("all");
 
   // Modal Terbitkan SPK Cuci Ulang
   const [spkModalOpen, setSpkModalOpen] = useState(false);
@@ -72,6 +86,12 @@ export default function ReturProduksiPage() {
   useEffect(() => {
     load();
     loadVendors();
+    fetch("/api/pengaturan")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((sd) => {
+        if (sd) setPengaturan((prev: any) => ({ ...prev, ...sd }));
+      })
+      .catch(() => {});
   }, []);
 
   // Real-time sync: auto-refresh when changes occur
@@ -185,18 +205,100 @@ export default function ReturProduksiPage() {
     }
   };
 
+  const uniqueVendorNames = useMemo(() => {
+    const s = new Set<string>();
+    list.forEach((r) => {
+      if (r.vendor_nama) s.add(String(r.vendor_nama));
+    });
+    return Array.from(s).sort();
+  }, [list]);
+
   const filteredList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return list.filter((r) => {
-      if (filterTab === "menunggu") return r.status === "menunggu-spk-retur";
-      if (filterTab === "proses") return r.status === "diproses-ulang";
-      if (filterTab === "selesai") return r.status === "selesai" || r.status === "reject-permanen";
+      if (filterTab === "menunggu" && r.status !== "menunggu-spk-retur") return false;
+      if (filterTab === "proses" && r.status !== "diproses-ulang") return false;
+      if (filterTab === "selesai" && r.status !== "selesai" && r.status !== "reject-permanen") return false;
+      if (vendorFilter !== "all" && String(r.vendor_nama || "") !== vendorFilter) return false;
+      if (q) {
+        const hay = `${r.noPo || ""} ${r.no_nota || ""} ${r.model || ""} ${r.vendor_nama || ""} ${r.alasan || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [list, filterTab]);
+  }, [list, filterTab, vendorFilter, searchQuery]);
 
   const countMenunggu = list.filter((r) => r.status === "menunggu-spk-retur").length;
   const countProses = list.filter((r) => r.status === "diproses-ulang").length;
   const countSelesai = list.filter((r) => r.status === "selesai" || r.status === "reject-permanen").length;
+  const totalPcsRetur = list.reduce((s, r) => s + Number(r.jumlah || 0), 0);
+  const totalKlaimRp = list.reduce((s, r) => s + Number(r.nominal_dibayar || 0), 0);
+
+  const printReturPdf = (items: any[], titleLabel: string) => {
+    const w = window.open("", "_blank", "width=900,height=780");
+    if (!w) {
+      toast.error("Pop-up diblokir browser. Izinkan pop-up untuk mencetak / simpan PDF.");
+      return;
+    }
+    const totPcs = items.reduce((s, r) => s + Number(r.jumlah || 0), 0);
+    const totKlaim = items.reduce((s, r) => s + Number(r.nominal_dibayar || 0), 0);
+    const rowsHtml = items
+      .map((r, i) => {
+        const sizes = Array.isArray(r.rincian_reject) && r.rincian_reject.length > 0
+          ? r.rincian_reject.map((x: any) => `${x.size}:${x.jumlah}`).join(", ")
+          : "-";
+        return `<tr>
+          <td style="text-align:center;">${i + 1}</td>
+          <td><strong>${escapeHtml(r.noPo || "-")}</strong><div style="font-size:10px;color:#64748B;">${escapeHtml(r.no_nota || "-")} · ${escapeHtml(formatTgl(r.tanggal))}</div></td>
+          <td>${escapeHtml(r.model || "-")}</td>
+          <td><strong>${escapeHtml(r.vendor_nama || "-")}</strong><div style="font-size:10px;color:#64748B;">${escapeHtml(String(r.tahap || r.sumber || "Produksi").toUpperCase())}</div></td>
+          <td style="text-align:right;font-weight:700;">${Number(r.jumlah || 0)} pcs<div style="font-size:10px;color:#64748B;font-weight:400;">${escapeHtml(sizes)}</div></td>
+          <td>${escapeHtml(r.alasan || "-")}</td>
+          <td style="text-align:center;">${r.ke_berapa_kali || 1}/2</td>
+          <td style="text-align:right;font-weight:700;">${r.nominal_dibayar > 0 ? `Rp ${Number(r.nominal_dibayar).toLocaleString("id-ID")}` : "-"}</td>
+        </tr>`;
+      })
+      .join("");
+
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>${escapeHtml(titleLabel)}</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color:#0F172A; font-size:11.5px; margin:0; padding:20px; }
+  .toolbar { display:flex; justify-content:flex-end; gap:8px; margin-bottom:14px; }
+  .btn { padding:8px 16px; border-radius:8px; border:none; font-weight:800; cursor:pointer; font-size:12px; }
+  .btn-primary { background:#1E40AF; color:#FFF; }
+  .btn-close { background:#E2E8F0; color:#334155; }
+  .sheet { max-width:820px; margin:0 auto; border:1px solid #CBD5E1; border-radius:10px; padding:22px 26px; background:#FFF; }
+  .head { display:flex; justify-content:space-between; border-bottom:2px solid #0F172A; padding-bottom:10px; margin-bottom:14px; }
+  table { width:100%; border-collapse:collapse; font-size:11px; margin-top:10px; }
+  th, td { border:1px solid #CBD5E1; padding:6px 8px; }
+  th { background:#F1F5F9; font-weight:800; }
+  @media print { .toolbar { display:none !important; } body { padding:0; } .sheet { border:none; padding:0; } }
+</style></head><body>
+  <div class="toolbar">
+    <button class="btn btn-primary" onclick="window.print()">🖨️ Cetak / Simpan PDF</button>
+    <button class="btn btn-close" onclick="window.close()">Tutup</button>
+  </div>
+  <div class="sheet">
+    <div class="head">
+      <div>
+        <div style="font-size:17px;font-weight:900;text-transform:uppercase;">${escapeHtml(pengaturan.nama_usaha || "KONVEKSI APPS")}</div>
+        <div style="font-size:11px;color:#475569;">${escapeHtml(pengaturan.alamat || "")}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:14px;font-weight:900;color:#B45309;">${escapeHtml(titleLabel)}</div>
+        <div style="font-size:11px;color:#475569;">Dicetak: ${new Date().toLocaleString("id-ID")} · Total: ${items.length} Batch (${totPcs} pcs)${totKlaim > 0 ? ` · Klaim: Rp ${totKlaim.toLocaleString("id-ID")}` : ""}</div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th style="width:4%;">No</th><th>PO &amp; Nota</th><th>Model</th><th>Vendor</th><th style="text-align:right;">Jumlah</th><th>Alasan Cacat / Reject</th><th style="text-align:center;">Ulang</th><th style="text-align:right;">Ganti Rugi</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  </div>
+</body></html>`);
+    w.document.close();
+  };
 
   return (
     <>
@@ -212,103 +314,150 @@ export default function ReturProduksiPage() {
         {/* Fixed Header */}
         <div style={{ padding: "20px 32px", background: "white", borderBottom: "1px solid #E2E8F0", flexShrink: 0, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
-            <h1 style={{ fontSize: 24, fontWeight: 900, color: "#0F172A", marginBottom: 4, display: "flex", alignItems: "center", gap: 10 }}>
-              <Undo2 size={24} color="#D97706" /> Retur Produksi (Washing / Cuci Ulang)
-            </h1>
-            <p style={{ fontSize: 13, color: "#64748B", margin: 0 }}>
-              Manajemen batch & PO celana yang dikembalikan karena cacat pada saat QC Washing / Gudang.
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <h1 style={{ fontSize: 24, fontWeight: 900, color: "#0F172A", margin: 0, display: "flex", alignItems: "center", gap: 10 }}>
+                <Undo2 size={24} color="#D97706" /> Retur &amp; Reject Produksi
+              </h1>
+              <span style={{ background: "#FEF3C7", color: "#B45309", fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 20 }}>
+                CMT JAHIT &amp; WASHING
+              </span>
+            </div>
+            <p style={{ fontSize: 13, color: "#64748B", margin: "4px 0 0" }}>
+              Manajemen barang reject dari Portal CMT maupun retur cuci ulang QC Washing / Gudang, lengkap dengan klaim ganti rugi &amp; cetak PDF.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={load}
-            disabled={loading}
-            style={{
-              padding: "9px 16px",
-              background: "#F8FAFC",
-              border: "1px solid #CBD5E1",
-              borderRadius: 10,
-              fontSize: 13,
-              fontWeight: 700,
-              color: "#334155",
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6
-            }}
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh Data
-          </button>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              onClick={() => printReturPdf(filteredList, "REKAP RETUR & REJECT PRODUKSI")}
+              disabled={filteredList.length === 0}
+              style={{
+                padding: "9px 14px",
+                background: "#0F172A",
+                border: "none",
+                borderRadius: 10,
+                fontSize: 12.5,
+                fontWeight: 800,
+                color: "#FFFFFF",
+                cursor: filteredList.length === 0 ? "not-allowed" : "pointer",
+                opacity: filteredList.length === 0 ? 0.5 : 1,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <Printer size={14} /> Cetak Rekap / PDF
+            </button>
+            <button
+              type="button"
+              onClick={load}
+              disabled={loading}
+              style={{
+                padding: "9px 14px",
+                background: "#F8FAFC",
+                border: "1px solid #CBD5E1",
+                borderRadius: 10,
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: "#334155",
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6
+              }}
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
-        <div style={{ flex: 1, padding: "24px 32px", display: "flex", flexDirection: "column", gap: 18, overflowY: "auto" }}>
+        <div style={{ flex: 1, padding: "20px 32px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto" }}>
           
-          {/* Info Banner Aturan Cuci Ulang */}
-          <div style={{ padding: "16px 20px", background: "#FFFBEB", borderRadius: 16, border: "1px solid #FDE68A", flexShrink: 0, display: "flex", gap: 14 }}>
-            <div style={{ color: "#D97706", marginTop: 2 }}><AlertTriangle size={22} /></div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 13.5, color: "#92400E", marginBottom: 4 }}>Aturan Resmi Cuci Ulang (Retur Produksi):</div>
-              <ul style={{ paddingLeft: 18, fontSize: 12.5, color: "#B45309", margin: 0, display: "flex", flexDirection: "column", gap: 3 }}>
-                <li>Setiap batch yang cacat washing boleh dicuci ulang <strong>maksimal 2 kali</strong>.</li>
-                <li>Pada kesempatan ke-2, sistem otomatis memberi penanda <strong>Kesempatan Terakhir</strong>.</li>
-                <li>Jika sudah 2x dan masih cacat, barang ditandai <strong>Reject Permanen</strong> dan dapat diklaim ganti rugi ke vendor.</li>
-              </ul>
+          {/* Info Banner Aturan Ringkas */}
+          <div style={{ padding: "12px 16px", background: "#FFFBEB", borderRadius: 12, border: "1px solid #FDE68A", flexShrink: 0, display: "flex", alignItems: "center", gap: 12 }}>
+            <AlertTriangle size={18} color="#D97706" style={{ flexShrink: 0 }} />
+            <div style={{ fontSize: 12.5, color: "#92400E", lineHeight: 1.45 }}>
+              <strong>Aturan Retur &amp; Reject:</strong> Perbaikan/cuci ulang maksimal <strong>2 kali</strong> (ke-2 = <em>Kesempatan Terakhir</em>). Jika tetap cacat ditandai <strong>Reject Permanen</strong> untuk klaim ganti rugi vendor. Laporan reject CMT yang salah input dapat dibatalkan selama masih status <em>Menunggu</em>.
             </div>
           </div>
 
           {/* KPI Cards Summary */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-            <div style={{ background: "white", padding: "16px 20px", borderRadius: 16, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 14 }}>
-              <div style={{ width: 44, height: 44, borderRadius: 12, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Layers size={22} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
+            <div style={{ background: "white", padding: "14px 18px", borderRadius: 14, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Layers size={20} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Total Retur</div>
-                <div style={{ fontSize: 22, fontWeight: 900, color: "#0F172A" }}>{list.length} Batch</div>
+                <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Total Retur / Reject</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#0F172A" }}>{list.length} Batch <span style={{ fontSize: 12, fontWeight: 700, color: "#64748B" }}>({totalPcsRetur} pcs)</span></div>
               </div>
             </div>
 
-            <div style={{ background: "white", padding: "16px 20px", borderRadius: 16, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 14 }}>
-              <div style={{ width: 44, height: 44, borderRadius: 12, background: "#FEF3C7", color: "#D97706", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Clock size={22} />
+            <div style={{ background: "white", padding: "14px 18px", borderRadius: 14, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: "#FEF3C7", color: "#D97706", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Clock size={20} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Menunggu SPK Retur</div>
-                <div style={{ fontSize: 22, fontWeight: 900, color: "#D97706" }}>{countMenunggu} Batch</div>
+                <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Menunggu Tindakan</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#D97706" }}>{countMenunggu} Batch</div>
               </div>
             </div>
 
-            <div style={{ background: "white", padding: "16px 20px", borderRadius: 16, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 14 }}>
-              <div style={{ width: 44, height: 44, borderRadius: 12, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <RefreshCw size={22} />
+            <div style={{ background: "white", padding: "14px 18px", borderRadius: 14, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <RefreshCw size={20} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Sedang Cuci Ulang</div>
-                <div style={{ fontSize: 22, fontWeight: 900, color: "#2563EB" }}>{countProses} Batch</div>
+                <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Sedang Diproses Ulang</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#2563EB" }}>{countProses} Batch</div>
               </div>
             </div>
 
-            <div style={{ background: "white", padding: "16px 20px", borderRadius: 16, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 14 }}>
-              <div style={{ width: 44, height: 44, borderRadius: 12, background: "#ECFDF5", color: "#059669", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <CheckCircle size={22} />
+            <div style={{ background: "white", padding: "14px 18px", borderRadius: 14, border: "1px solid #E2E8F0", display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: "#ECFDF5", color: "#059669", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <CheckCircle size={20} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Selesai / Lunas Klaim</div>
-                <div style={{ fontSize: 22, fontWeight: 900, color: "#059669" }}>{countSelesai} Batch</div>
+                <div style={{ fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase" }}>Selesai / Lunas Klaim</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: "#059669" }}>
+                  {countSelesai} Batch
+                  {totalKlaimRp > 0 && <span style={{ display: "block", fontSize: 11, fontWeight: 800, color: "#047857" }}>Klaim: Rp {totalKlaimRp.toLocaleString("id-ID")}</span>}
+                </div>
               </div>
             </div>
           </div>
 
           {/* Table Container */}
-          <div style={{ background: "white", borderRadius: 20, border: "1px solid #E2E8F0", overflow: "hidden", boxShadow: "0 4px 20px rgba(0,0,0,0.03)", display: "flex", flexDirection: "column" }}>
+          <div style={{ background: "white", borderRadius: 16, border: "1px solid #E2E8F0", overflow: "hidden", boxShadow: "0 4px 20px rgba(0,0,0,0.03)", display: "flex", flexDirection: "column" }}>
             
-            {/* Table Toolbar & Tabs */}
-            <div style={{ padding: "14px 24px", borderBottom: "1px solid #E2E8F0", background: "#F8FAFC", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Factory size={18} color="#D97706" />
-                <h2 style={{ fontSize: 15, fontWeight: 800, color: "#0F172A", margin: 0 }}>Daftar Antrean Retur Produksi</h2>
+            {/* Table Toolbar & Filters */}
+            <div style={{ padding: "14px 20px", borderBottom: "1px solid #E2E8F0", background: "#F8FAFC", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1 }}>
+                <div style={{ position: "relative", minWidth: 210, flex: "1 1 210px", maxWidth: 300 }}>
+                  <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "#94A3B8" }} />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari PO, Nota, Vendor, Model..."
+                    style={{ width: "100%", padding: "6px 10px 6px 30px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12, background: "#FFF", outline: "none" }}
+                  />
+                </div>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Filter size={13} color="#64748B" />
+                  <select
+                    value={vendorFilter}
+                    onChange={(e) => setVendorFilter(e.target.value)}
+                    style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12, fontWeight: 700, background: "#FFF", color: "#0F172A" }}
+                  >
+                    <option value="all">Semua Vendor ({uniqueVendorNames.length})</option>
+                    {uniqueVendorNames.map((vn) => (
+                      <option key={vn} value={vn}>{vn}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Filter Tabs */}
@@ -316,7 +465,7 @@ export default function ReturProduksiPage() {
                 {[
                   { key: "semua", label: `Semua (${list.length})` },
                   { key: "menunggu", label: `Menunggu (${countMenunggu})` },
-                  { key: "proses", label: `Sedang Cuci (${countProses})` },
+                  { key: "proses", label: `Diproses (${countProses})` },
                   { key: "selesai", label: `Selesai (${countSelesai})` },
                 ].map((t) => (
                   <button
@@ -411,7 +560,7 @@ export default function ReturProduksiPage() {
                               )}
                             </div>
                             <div style={{ fontWeight: 800, fontSize: 13.5, color: "#1E293B", marginBottom: 2 }}>
-                              {r.model || r.jenis_kain || "PECAH POLA"}
+                              {r.model || r.jenis_kain || "-"}
                             </div>
                             <div style={{ fontSize: 11.5, color: "#64748B" }}>
                               Tgl Retur: {formatTgl(r.tanggal)}
@@ -420,8 +569,13 @@ export default function ReturProduksiPage() {
                           
                           {/* Vendor & Jumlah */}
                           <td style={{ padding: "16px 20px" }}>
-                            <div style={{ fontWeight: 800, fontSize: 13, color: "#0F172A", display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                              <Store size={14} color="#3B82F6" /> {r.vendor_nama || "PRADANA LAUNDRY"}
+                            <div style={{ fontWeight: 800, fontSize: 13, color: "#0F172A", display: "flex", alignItems: "center", gap: 6, marginBottom: 4, flexWrap: "wrap" }}>
+                              <Store size={14} color="#3B82F6" /> {r.vendor_nama || "-"}
+                              {(r.tahap || r.sumber) && (
+                                <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 6px", borderRadius: 4, background: String(r.tahap || r.sumber).toLowerCase().includes("cmt") ? "#DBEAFE" : "#ECFEFF", color: String(r.tahap || r.sumber).toLowerCase().includes("cmt") ? "#1D4ED8" : "#0E7490", textTransform: "uppercase" }}>
+                                  {String(r.tahap || r.sumber)}
+                                </span>
+                              )}
                             </div>
                             <div style={{ fontSize: 13, fontWeight: 900, color: "#D97706" }}>
                               {r.jumlah || 0} pcs
@@ -436,7 +590,7 @@ export default function ReturProduksiPage() {
                           {/* Alasan Retur */}
                           <td style={{ padding: "16px 20px", fontSize: 12.5, color: "#334155", maxWidth: 220 }}>
                             <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "8px 12px", borderRadius: 8, fontStyle: "italic", lineHeight: 1.4 }}>
-                              "{r.alasan || "Barang Kotor dan cacat"}"
+                              &quot;{r.alasan || "-"}&quot;
                             </div>
                           </td>
                           
@@ -473,6 +627,27 @@ export default function ReturProduksiPage() {
                           <td style={{ padding: "16px 20px", textAlign: "right" }}>
                             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
                               
+                              <button
+                                type="button"
+                                onClick={() => printReturPdf([r], `BUKTI RETUR PRODUKSI · ${r.noPo || r.no_nota || ""}`)}
+                                style={{
+                                  padding: "7px 10px",
+                                  borderRadius: 8,
+                                  background: "#EFF6FF",
+                                  color: "#1D4ED8",
+                                  border: "1px solid #BFDBFE",
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4
+                                }}
+                                title="Cetak / Simpan PDF Bukti Retur ini"
+                              >
+                                <Printer size={13} /> PDF
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => setSelectedDetail(r)}
