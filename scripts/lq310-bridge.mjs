@@ -70,7 +70,8 @@ function listPrinters(forceRefresh = false) {
       }
       if (printers.length > 0) {
         const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
-        result = { printers, detectedLq310, shareMap };
+        const detectedZebra = printers.find((n) => /zebra|zdesigner|zd\d{3}|ztc/i.test(n)) || null;
+        result = { printers, detectedLq310, detectedZebra, shareMap };
       }
     } catch {}
 
@@ -93,7 +94,8 @@ function listPrinters(forceRefresh = false) {
             if (p.ShareName) shareMap[name] = String(p.ShareName).trim();
           }
           const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
-          result = { printers, detectedLq310, shareMap };
+          const detectedZebra = printers.find((n) => /zebra|zdesigner|zd\d{3}|ztc/i.test(n)) || null;
+          result = { printers, detectedLq310, detectedZebra, shareMap };
         }
       } catch {}
     }
@@ -111,7 +113,8 @@ function listPrinters(forceRefresh = false) {
       .map((l) => l.trim().split(/\s+/)[0])
       .filter(Boolean);
     const detectedLq310 = printers.find((n) => /lq[-_\s]?310|epson.*lq/i.test(n)) || null;
-    result = { printers, detectedLq310, shareMap: {} };
+    const detectedZebra = printers.find((n) => /zebra|zdesigner|zd\d{3}|ztc/i.test(n)) || null;
+    result = { printers, detectedLq310, detectedZebra, shareMap: {} };
   } catch {}
 
   cachedPrinters = result;
@@ -265,7 +268,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
 
   if (req.method === "GET" && (url.pathname === "/status" || url.pathname === "/")) {
-    const { printers, detectedLq310 } = listPrinters();
+    const { printers, detectedLq310, detectedZebra } = listPrinters();
     const requested = url.searchParams.get("printer") || detectedLq310;
     const printerStatus = getQueueStatus(requested);
     return sendJson(res, 200, {
@@ -274,6 +277,7 @@ const server = http.createServer(async (req, res) => {
       platform: process.platform,
       printers,
       detectedLq310,
+      detectedZebra: detectedZebra || null,
       printerStatus,
     });
   }
@@ -281,13 +285,19 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST") {
     try {
       const body = await readBody(req);
-      const { printers, detectedLq310, shareMap } = listPrinters();
-      const printerName = String(body.printerName || "").trim() || detectedLq310 || "";
+      const { printers, detectedLq310, detectedZebra, shareMap } = listPrinters();
+      const isZebra = body.targetType === "zebra";
+      const printerName =
+        String(body.printerName || "").trim() ||
+        (isZebra ? detectedZebra : detectedLq310) ||
+        "";
 
       if (!printerName) {
         return sendJson(res, 404, {
           ok: false,
-          error: "Printer Epson LQ-310 belum terdeteksi di komputer lokal ini.",
+          error: isZebra
+            ? "Printer Zebra belum terdeteksi di komputer lokal ini."
+            : "Printer Epson LQ-310 belum terdeteksi di komputer lokal ini.",
           printers,
         });
       }
@@ -347,11 +357,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  const { printers, detectedLq310 } = listPrinters();
+  const { printers, detectedLq310, detectedZebra } = listPrinters();
   console.log(`==========================================================`);
-  console.log(`🖨️  KONVEKSI LQ-310 PRINT BRIDGE AKTIF`);
+  console.log(`🖨️  KONVEKSI PRINT BRIDGE AKTIF (Epson LQ-310 + Zebra)`);
   console.log(`   Alamat Lokal : http://${HOST}:${PORT}`);
   console.log(`   Sistem       : ${process.platform}`);
-  console.log(`   Printer      : ${detectedLq310 || (printers[0] || "Belum terdeteksi")}`);
+  console.log(`   Epson LQ-310 : ${detectedLq310 || "Belum terdeteksi"}`);
+  console.log(`   Zebra Label  : ${detectedZebra || "Belum terdeteksi"}`);
   console.log(`==========================================================`);
 });

@@ -389,6 +389,18 @@ export async function POST(req: NextRequest) {
       ? generateZpl30x40(labels, printOptions) 
       : generateZpl40x30(labels, printOptions);
 
+    // Mode Local Bridge (Docker / Cloud -> browser -> 127.0.0.1:9191 -> USB Zebra Windows/Mac)
+    if (body.returnRawBase64 === true) {
+      const rawBase64 = Buffer.from(zplData, "utf8").toString("base64");
+      return NextResponse.json({
+        ok: true,
+        success: true,
+        rawBase64,
+        format,
+        total: labels.length,
+      });
+    }
+
     const tmpFile = path.join(os.tmpdir(), `zebra_job_${Date.now()}.zpl`);
     fs.writeFileSync(tmpFile, zplData, "utf8");
 

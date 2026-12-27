@@ -1,5 +1,6 @@
 "use client";
 import React, { useEffect, useState, useMemo } from "react";
+import { zebraPrintRaw } from "@/lib/lq310-client";
 import { 
   Printer, 
   Search, 
@@ -186,20 +187,14 @@ export default function BarcodeProduksiPage() {
     setPrintingZebra(true);
     try {
       const payload = mapToLabelPcs(items);
-      const res = await fetch("/api/print-zebra", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          labels: payload,
-          options: printOpts,
-        }),
+      const { ok, data } = await zebraPrintRaw({
+        labels: payload,
+        options: printOpts,
       });
-      const data = await res.json();
-      if (!res.ok || (!data.ok && !data.success)) {
-        throw new Error(data.error || "Gagal mencetak ke Zebra");
+      if (!ok) {
+        throw new Error(data?.error || "Gagal mencetak ke Zebra");
       }
-      toast.success(`⚡ Berhasil mengirim ${items.length} label ke printer Zebra ZD230!`);
+      toast.success(data?.message || `⚡ Berhasil mengirim ${items.length} label ke printer Zebra!`);
     } catch (err: any) {
       toast.error(`Printer Zebra error: ${err.message}`);
     } finally {

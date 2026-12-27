@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { X, Printer, Barcode as BarcodeIcon, CheckCircle2, ShoppingBag, Package, Info, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { printBarangLabels } from "@/components/barang-label-print";
+import { zebraPrintRaw } from "@/lib/lq310-client";
 
 type Pcs = { kode: string; size: string; sku: string | null; warna?: string; status: "siap_jual" | "terjual" | "retur_banding" | "stok_reject"; noPo: string; masuk_at: string | null; terjual_at: string | null; terjual_kanal: string | null; no_transaksi: string | null };
 type Resp = { pcs: Pcs[]; sizes: { size: string; total: number; tersedia: number; terjual: number }[]; total: number; tersedia: number; terjual: number };
@@ -73,20 +74,15 @@ export default function BarangBarcodeModal({ barang, onClose }: { barang: any; o
 
     try {
       setPrintingZebra(true);
-      const res = await fetch("/api/print-zebra", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          labels: avail.map(toLabel),
-          format: "40x30",
-          options: printOpts,
-        }),
+      const { ok, data: resData } = await zebraPrintRaw({
+        labels: avail.map(toLabel),
+        format: "40x30",
+        options: printOpts,
       });
-      const resData = await res.json();
-      if (!res.ok || !resData.ok) {
-        throw new Error(resData.error || "Gagal mencetak ke Zebra");
+      if (!ok) {
+        throw new Error(resData?.error || "Gagal mencetak ke Zebra");
       }
-      toast.success(resData.message || `Berhasil mengirim ${avail.length} label langsung ke Zebra!`);
+      toast.success(resData?.message || `Berhasil mengirim ${avail.length} label langsung ke Zebra!`);
     } catch (err: any) {
       toast.error(err.message || "Gagal mencetak langsung ke Zebra");
     } finally {
