@@ -52,3 +52,5 @@ license-cache.json
 *.backup*.json
 konveksi-data.json.*
 *.bak
+scripts/telegram-bot-config.json
+scripts/telegram-bot-seq.json

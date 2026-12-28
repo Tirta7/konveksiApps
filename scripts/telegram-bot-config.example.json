@@ -1,0 +1,10 @@
+{
+  "botToken": "TEMPEL_TOKEN_BOTFATHER_DI_SINI",
+  "appUrl": "https://vrsurft.vocpos.id",
+  "username": "USERNAME_LOGIN_APLIKASI",
+  "password": "PASSWORD_LOGIN_APLIKASI",
+  "bridgeUrl": "http://127.0.0.1:9191",
+  "allowedChatIds": [],
+  "paperSize": "half",
+  "tearOffMm": 0
+}
