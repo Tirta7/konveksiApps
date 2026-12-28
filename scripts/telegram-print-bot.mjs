@@ -393,7 +393,8 @@ async function fetchMasterData(forceFresh = false) {
 
   const maxDbId = potList.reduce((mx, p) => Math.max(mx, Number(p.id) || 0), 0);
   const serverLastPrinted = Number(queueRes?.lastPrintedNum || 0);
-  const nextSeq = Math.max(maxDbId, serverLastPrinted, readLastSeq()) + 1;
+  // Gunakan server (/api/nota-potong-queue) sebagai sumber kebenaran tunggal agar tombol Reset di web langsung sinkron ke Telegram!
+  const nextSeq = (serverLastPrinted > 0 ? Math.max(maxDbId, serverLastPrinted) : Math.max(maxDbId, readLastSeq())) + 1;
 
   return {
     allKain,
