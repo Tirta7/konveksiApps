@@ -54,3 +54,5 @@ konveksi-data.json.*
 *.bak
 scripts/telegram-bot-config.json
 scripts/telegram-bot-seq.json
+scripts/telegram-bot-history.json
+scripts/telegram-beli-drafts.json

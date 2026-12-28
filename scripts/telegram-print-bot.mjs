@@ -26,6 +26,23 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.TELEGRAM_BOT_CONFIG || path.join(__dirname, "telegram-bot-config.json");
 const SEQ_PATH = path.join(__dirname, "telegram-bot-seq.json");
 const HISTORY_PATH = path.join(__dirname, "telegram-bot-history.json");
+const BELI_DRAFTS_PATH = path.join(__dirname, "telegram-beli-drafts.json");
+
+function readBeliDrafts() {
+  try {
+    if (fs.existsSync(BELI_DRAFTS_PATH)) {
+      const arr = JSON.parse(fs.readFileSync(BELI_DRAFTS_PATH, "utf8"));
+      return Array.isArray(arr) ? arr : [];
+    }
+  } catch {}
+  return [];
+}
+
+function writeBeliDrafts(arr) {
+  try {
+    fs.writeFileSync(BELI_DRAFTS_PATH, JSON.stringify(arr.slice(0, 20), null, 2));
+  } catch {}
+}
 
 function loadConfig() {
   let fileCfg = {};
@@ -1844,15 +1861,21 @@ async function startBeliWizard(chatId, messageId = null) {
     };
     beliSessions.set(chatId, bst);
 
-    const rows = suppliers.slice(0, 14).map((s) => [
-      { text: `🏢 ${s.nama_supplier}`, callback_data: `bsup:${s.id}` },
-    ]);
+    const drafts = readBeliDrafts();
+    const rows = [];
+    if (drafts.length > 0) {
+      rows.push([{ text: `📂 Lanjutkan Draft Tersimpan (${drafts.length} Draft)`, callback_data: "beli:listdraft" }]);
+    }
+    suppliers.slice(0, 14).forEach((s) => {
+      rows.push([{ text: `🏢 ${s.nama_supplier}`, callback_data: `bsup:${s.id}` }]);
+    });
     rows.push([{ text: "❌ Batal", callback_data: "beli:cancel" }]);
 
     const text =
       `📥 <b>INPUT PEMBELIAN KAIN MASUK &amp; ROLL</b>\n` +
-      `<i>Semua data akan ditampilkan Preview &amp; Konfirmasi 2-Tahap sebelum masuk ke aplikasi.</i>\n\n` +
-      `<b>1/3 · Pilih Supplier:</b>`;
+      `<i>Semua data melalui Preview &amp; Konfirmasi 2-Tahap (Draft / Permanen) sebelum masuk ke aplikasi.</i>\n\n` +
+      (drafts.length > 0 ? `📂 Anda punya <b>${drafts.length} Draft</b> yang belum selesai.\n\n` : "") +
+      `<b>1/3 · Pilih Supplier (atau lanjutkan Draft):</b>`;
     if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: rows });
     else await sendMsg(chatId, text, { inline_keyboard: rows });
   } catch (e) {
@@ -1862,19 +1885,30 @@ async function startBeliWizard(chatId, messageId = null) {
   }
 }
 
-async function renderBeliPreview(chatId, messageId, bst, finalConfirm = false) {
+async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
+  // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
   const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
   const rollPreview =
     bst.rolls.length > 0
-      ? bst.rolls
-          .map((m, i) => `#${i + 1}: <code>${m.toLocaleString("id-ID")}m</code>`)
-          .join("  ")
+      ? bst.rolls.map((m, i) => `#${i + 1}: <code>${m.toLocaleString("id-ID")}m</code>`).join("  ")
       : "<i>Belum ada roll dimasukkan</i>";
 
-  const header = finalConfirm
-    ? `⚠️ <b>KONFIRMASI AKHIR — SIMPAN PERMANEN KE APLIKASI?</b>`
-    : `📋 <b>PREVIEW INPUT PEMBELIAN KAIN MASUK</b>`;
+  const header =
+    stage === "choose"
+      ? `💾 <b>PILIH METODE PENYIMPANAN PEMBELIAN KAIN</b>`
+      : stage === "confirm_draft"
+        ? `📝 <b>KONFIRMASI SIMPAN SEBAGAI DRAFT?</b>`
+        : stage === "confirm_final"
+          ? `⚠️ <b>KONFIRMASI AKHIR — SIMPAN PERMANEN KE APLIKASI?</b>`
+          : `📋 <b>PREVIEW INPUT PEMBELIAN KAIN MASUK</b>`;
+
+  const impactLine =
+    stage === "confirm_draft"
+      ? `📝 <i>Dampak Draft: Belum masuk stok Gudang Kain &amp; belum menambah Buku Hutang. Bisa dilanjutkan input roll (VN/ketik) kapan saja.</i>`
+      : `📌 <i>Dampak Permanen: +${bst.rolls.length} Roll (${totalMeter.toLocaleString("id-ID")} m) ke Katalog ${escHtml(bst.nama_kain)}` +
+        (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama)}` : ` (Tunai / Lunas)`) +
+        `</i>`;
 
   const text =
     `${header}\n` +
@@ -1889,37 +1923,96 @@ async function renderBeliPreview(chatId, messageId, bst, finalConfirm = false) {
     `${rollPreview.slice(0, 1800)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `💰 <b>TOTAL TAGIHAN: ${fmtRp(totalRp)}</b>\n` +
-    `📌 <i>Dampak: +${bst.rolls.length} Roll (${totalMeter.toLocaleString("id-ID")} m) ke Katalog ${escHtml(bst.nama_kain)}` +
-    (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama)}` : ` (Tunai / Lunas)`) +
-    `</i>`;
+    impactLine;
 
-  const kb = finalConfirm
-    ? {
-        inline_keyboard: [
-          [{ text: "✅ YA, SIMPAN PERMANEN SEKARANG", callback_data: "beli:commit" }],
-          [{ text: "⬅️ TIDAK (Kembali ke Preview)", callback_data: "beli:preview" }],
-          [{ text: "❌ Batalkan Semua", callback_data: "beli:cancel" }],
+  let kb;
+  if (stage === "choose") {
+    kb = {
+      inline_keyboard: [
+        [{ text: "📝 Simpan sebagai Draft (Bisa Lanjut Nanti)", callback_data: "beli:askdraft" }],
+        ...(bst.rolls.length > 0 && bst.supplier_id && bst.nama_kain && bst.harga_meter > 0
+          ? [[{ text: "✅ Simpan Data Permanen (Masuk Gudang & Hutang)", callback_data: "beli:askfinal" }]]
+          : []),
+        [{ text: "⬅️ Kembali ke Preview", callback_data: "beli:preview" }],
+      ],
+    };
+  } else if (stage === "confirm_draft") {
+    kb = {
+      inline_keyboard: [
+        [{ text: "📝 YA, SIMPAN SEBAGAI DRAFT", callback_data: "beli:savedraft" }],
+        [{ text: "⬅️ TIDAK (Kembali)", callback_data: "beli:choose" }],
+      ],
+    };
+  } else if (stage === "confirm_final") {
+    kb = {
+      inline_keyboard: [
+        [{ text: "✅ YA, SIMPAN PERMANEN SEKARANG", callback_data: "beli:commit" }],
+        [{ text: "⬅️ TIDAK (Kembali)", callback_data: "beli:choose" }],
+        [{ text: "❌ Batalkan Semua", callback_data: "beli:cancel" }],
+      ],
+    };
+  } else {
+    kb = {
+      inline_keyboard: [
+        ...(bst.rolls.length > 0 && bst.supplier_id && bst.nama_kain
+          ? [[{ text: "💾 SIMPAN (Draft / Permanen)", callback_data: "beli:choose" }]]
+          : []),
+        [
+          { text: "➕ Tambah Roll (Ketik / VN)", callback_data: "beli:addroll" },
+          { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
         ],
-      }
-    : {
-        inline_keyboard: [
-          ...(bst.rolls.length > 0 && bst.supplier_id && bst.nama_kain && bst.harga_meter > 0
-            ? [[{ text: "✅ SETUJU & LANJUT SIMPAN", callback_data: "beli:askconfirm" }]]
-            : []),
-          [
-            { text: "➕ Tambah Roll (Ketik / VN)", callback_data: "beli:addroll" },
-            { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
-          ],
-          [
-            { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
-            { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
-          ],
-          [{ text: "❌ Batal", callback_data: "beli:cancel" }],
+        [
+          { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
+          { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
         ],
-      };
+        [{ text: "❌ Batal", callback_data: "beli:cancel" }],
+      ],
+    };
+  }
 
   if (messageId) await editMsg(chatId, messageId, text, kb);
   else await sendMsg(chatId, text, kb);
+}
+
+async function saveBeliAsDraft(chatId, messageId, bst) {
+  const drafts = readBeliDrafts();
+  const draftId = bst.draftId || `DRF-${Date.now().toString(36).toUpperCase()}`;
+  const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+  const entry = {
+    draftId,
+    savedAt: new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
+    tanggal: bst.tanggal,
+    supplier_id: bst.supplier_id,
+    supplier_nama: bst.supplier_nama,
+    nama_kain: bst.nama_kain,
+    warna: bst.warna,
+    harga_meter: bst.harga_meter,
+    metode_pembayaran: bst.metode_pembayaran,
+    status: bst.status,
+    rolls: bst.rolls,
+    catatan: bst.catatan,
+  };
+  const next = [entry, ...drafts.filter((d) => d.draftId !== draftId)];
+  writeBeliDrafts(next);
+  beliSessions.delete(chatId);
+
+  await editMsg(
+    chatId,
+    messageId,
+    `📝 <b>DRAFT PEMBELIAN KAIN BERHASIL DISIMPAN!</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• <b>ID Draft</b>    : <code>${draftId}</code>\n` +
+      `• <b>Supplier</b>    : ${escHtml(bst.supplier_nama)}\n` +
+      `• <b>Kain</b>        : ${escHtml(bst.nama_kain)} (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m)\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `Stok Gudang &amp; Buku Hutang <b>belum berubah</b>. Klik tombol di bawah kapan saja untuk melanjutkan input roll:`,
+    {
+      inline_keyboard: [
+        [{ text: `📂 Lanjutkan Draft ${draftId}`, callback_data: `beli:loaddraft:${draftId}` }],
+        [{ text: "📥 Input Baru", callback_data: "beli:start" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    }
+  );
 }
 
 async function commitBeliToServer(chatId, messageId, bst) {
@@ -1954,6 +2047,11 @@ async function commitBeliToServer(chatId, messageId, bst) {
     const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
     const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
     const uid = res?.uid || res?.po?.uid || "POK-BARU";
+
+    // Jika berasal dari Draft, hapus otomatis dari daftar draft setelah sukses simpan permanen
+    if (bst.draftId) {
+      writeBeliDrafts(readBeliDrafts().filter((d) => d.draftId !== bst.draftId));
+    }
 
     beliSessions.delete(chatId);
     await editMsg(
@@ -2089,7 +2187,7 @@ async function handleVoiceMessage(msg) {
       activeBeli.rolls.push(...parsed.rolls.map((n) => Math.round(Number(n) * 100) / 100).filter((n) => n > 0));
       activeBeli.awaitingText = null;
       await editMsg(chatId, waitId, `${transcriptLine}✅ Menambahkan <b>+${parsed.rolls.length} Roll</b> dari Voice Note.`);
-      await renderBeliPreview(chatId, null, activeBeli, false);
+      await renderBeliPreview(chatId, null, activeBeli, "preview");
       return;
     }
 
@@ -2115,7 +2213,7 @@ async function handleVoiceMessage(msg) {
       };
       beliSessions.set(chatId, bst);
       await editMsg(chatId, waitId, `${transcriptLine}📋 <b>Preview berhasil disusun dari Voice Note. Periksa sebelum simpan:</b>`);
-      await renderBeliPreview(chatId, null, bst, false);
+      await renderBeliPreview(chatId, null, bst, "preview");
       return;
     }
 
@@ -2238,7 +2336,7 @@ async function handleMessage(msg) {
     }
     bst.rolls.push(...parsedRolls);
     bst.awaitingText = null;
-    await renderBeliPreview(chatId, null, bst, false);
+    await renderBeliPreview(chatId, null, bst, "preview");
     return;
   }
   if (bst?.awaitingText === "harga") {
@@ -2246,7 +2344,7 @@ async function handleMessage(msg) {
     if (h > 0) {
       bst.harga_meter = h;
       bst.awaitingText = null;
-      await renderBeliPreview(chatId, null, bst, false);
+      await renderBeliPreview(chatId, null, bst, "preview");
       return;
     }
     await sendMsg(chatId, "⚠️ Ketik angka harga per meter yang valid (contoh: <code>33000</code>).");
@@ -2400,6 +2498,11 @@ async function handleCallback(cb) {
     return startBeliWizard(chatId, messageId);
   }
   if (data === "beli:cancel") {
+    // Jika berasal dari Draft, hapus otomatis dari daftar draft setelah sukses simpan permanen
+    if (bst.draftId) {
+      writeBeliDrafts(readBeliDrafts().filter((d) => d.draftId !== bst.draftId));
+    }
+
     beliSessions.delete(chatId);
     await editMsg(chatId, messageId, "❌ Input pembelian kain dibatalkan. Tidak ada data yang disimpan ke aplikasi.");
     return;
@@ -2459,7 +2562,7 @@ async function handleCallback(cb) {
     const bst = beliSessions.get(chatId);
     if (!bst) return;
     bst.rolls.pop();
-    await renderBeliPreview(chatId, messageId, bst, false);
+    await renderBeliPreview(chatId, messageId, bst, "preview");
     return;
   }
   if (data === "beli:editharga") {
@@ -2473,19 +2576,87 @@ async function handleCallback(cb) {
     const bst = beliSessions.get(chatId);
     if (!bst) return;
     bst.metode_pembayaran = bst.metode_pembayaran === "Tempo" ? "Tunai" : "Tempo";
-    await renderBeliPreview(chatId, messageId, bst, false);
+    await renderBeliPreview(chatId, messageId, bst, "preview");
     return;
   }
   if (data === "beli:preview") {
     const bst = beliSessions.get(chatId);
     if (!bst) return;
-    await renderBeliPreview(chatId, messageId, bst, false);
+    await renderBeliPreview(chatId, messageId, bst, "preview");
     return;
   }
-  if (data === "beli:askconfirm") {
+  if (data === "beli:choose") {
     const bst = beliSessions.get(chatId);
     if (!bst) return;
-    await renderBeliPreview(chatId, messageId, bst, true);
+    await renderBeliPreview(chatId, messageId, bst, "choose");
+    return;
+  }
+  if (data === "beli:askdraft") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await renderBeliPreview(chatId, messageId, bst, "confirm_draft");
+    return;
+  }
+  if (data === "beli:savedraft") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await saveBeliAsDraft(chatId, messageId, bst);
+    return;
+  }
+  if (data === "beli:askfinal" || data === "beli:askconfirm") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await renderBeliPreview(chatId, messageId, bst, "confirm_final");
+    return;
+  }
+  if (data === "beli:listdraft") {
+    const drafts = readBeliDrafts();
+    if (drafts.length === 0) {
+      await editMsg(chatId, messageId, "📂 Belum ada draft pembelian kain yang tersimpan.", {
+        inline_keyboard: [[{ text: "📥 Input Pembelian Baru", callback_data: "beli:start" }]],
+      });
+      return;
+    }
+    const lines = drafts.map((d, i) => {
+      const m = Math.round((d.rolls || []).reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+      return `${i + 1}. <code>${d.draftId}</code> · <b>${escHtml(d.supplier_nama)}</b>\n   └ ${escHtml(d.nama_kain)} · <b>${(d.rolls || []).length} Roll</b> (${m.toLocaleString("id-ID")} m) · <i>${escHtml(d.savedAt)}</i>`;
+    });
+    const kbRows = drafts.slice(0, 8).map((d) => [
+      { text: `📂 Lanjut: ${d.nama_kain} (${(d.rolls || []).length} Roll)`, callback_data: `beli:loaddraft:${d.draftId}` },
+      { text: `🗑️`, callback_data: `beli:deldraft:${d.draftId}` },
+    ]);
+    kbRows.push([{ text: "📥 Input Baru", callback_data: "beli:start" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+    await editMsg(
+      chatId,
+      messageId,
+      `📂 <b>DAFTAR DRAFT PEMBELIAN KAIN (${drafts.length})</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${lines.join("\n\n")}`,
+      { inline_keyboard: kbRows }
+    );
+    return;
+  }
+  if (data.startsWith("beli:loaddraft:")) {
+    const draftId = data.slice(13);
+    const d = readBeliDrafts().find((x) => x.draftId === draftId);
+    if (!d) {
+      await editMsg(chatId, messageId, "⚠️ Draft tidak ditemukan atau sudah dihapus.");
+      return;
+    }
+    const [supRes, kainRes] = await Promise.all([apiFetch("/api/supplier").catch(() => []), apiFetch("/api/kain").catch(() => [])]);
+    const bst = {
+      ...d,
+      rolls: [...(d.rolls || [])],
+      suppliers: Array.isArray(supRes) ? supRes : [],
+      kains: Array.isArray(kainRes) ? kainRes : [],
+      awaitingText: null,
+    };
+    beliSessions.set(chatId, bst);
+    await renderBeliPreview(chatId, messageId, bst, "preview");
+    return;
+  }
+  if (data.startsWith("beli:deldraft:")) {
+    const draftId = data.slice(12);
+    writeBeliDrafts(readBeliDrafts().filter((x) => x.draftId !== draftId));
+    await handleCallback({ ...cb, data: "beli:listdraft" });
     return;
   }
   if (data === "beli:commit") {
