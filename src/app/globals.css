@@ -850,18 +850,153 @@ tbody tr:hover { background: #F8FAFC; }
     line-height: 1.2 !important;
   }
 
-  .stat-grid { grid-template-columns: 1fr 1fr; }
-  .form-row { grid-template-columns: 1fr; }
-  
-  /* Make all tables horizontally scrollable on mobile */
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .form-row { grid-template-columns: 1fr; gap: 12px; }
+
+  /* ── MODERN MOBILE ENGINE (ALL 40+ PAGES) ─────────────────────────── */
+  .card {
+    padding: 14px 15px !important;
+    border-radius: 14px !important;
+  }
+  .stat-card {
+    padding: 14px 15px !important;
+    border-radius: 14px !important;
+  }
+  .stat-value {
+    font-size: clamp(20px, 5.8vw, 26px) !important;
+  }
+  .stat-label {
+    font-size: 12px !important;
+  }
+
+  /* Touch-friendly modern buttons & inputs */
+  .btn {
+    min-height: 40px;
+    padding: 9px 14px;
+    font-size: 13px;
+    border-radius: 10px;
+    justify-content: center;
+  }
+  .btn:active {
+    transform: scale(0.98);
+  }
+  .btn-sm {
+    min-height: 34px;
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+  .form-control,
+  .filter-select,
+  .search-input {
+    font-size: 14px;
+    min-height: 40px;
+    border-radius: 10px;
+    max-width: 100%;
+  }
+  .search-bar {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .search-wrapper,
+  .search-input {
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  /* Unlock fixed 100vh + overflow:hidden root containers on mobile so pages scroll naturally */
+  .app-content > div[style*="height: 100vh"],
+  .app-content > div[style*="100vh"],
+  .laporan-root,
+  .penjualan-online-root,
+  body > div[style*="height: 100vh"] {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 100dvh;
+    overflow: visible !important;
+  }
+
+  /* Prevent oversized fixed-width inputs/selects from pushing mobile viewport */
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+
+  /* Smart auto-responsive untuk inline grid lebar di seluruh halaman (Owner + Portal CMT/Washing/Retur) */
+  body [style*="grid-template-columns"]:not(.keep-grid-mobile):not(.spk-modal-grid):not(.spk-date-grid):not(.spk-confirm-choices) {
+    min-width: 0;
+  }
+  body [style*="grid-template-columns: 1.15fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1.8fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1.2fr 1.2fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1.2fr 1fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1fr 1.4fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1.4fr 1fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 2fr 1fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1fr 1fr 1fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: 1fr 0.75fr"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: minmax(0, 1.4fr)"]:not(.keep-grid-mobile),
+  body [style*="minmax(320px"]:not(.keep-grid-mobile),
+  body [style*="minmax(330px"]:not(.keep-grid-mobile),
+  body [style*="minmax(340px"]:not(.keep-grid-mobile),
+  body [style*="minmax(360px"]:not(.keep-grid-mobile),
+  body [style*="minmax(290px"]:not(.keep-grid-mobile),
+  body [style*="minmax(280px"]:not(.keep-grid-mobile) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  body [style*="grid-template-columns: repeat(4"]:not(.keep-grid-mobile),
+  body [style*="grid-template-columns: repeat(3"]:not(.keep-grid-mobile) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  /* Smart Modal & Dialog Protection (termasuk custom inline fixed modals) */
+  .modal-overlay {
+    padding: 10px !important;
+  }
+  .modal-box {
+    padding: 16px !important;
+    border-radius: 16px !important;
+    max-width: 100% !important;
+  }
+  div[style*="position: fixed"][style*="inset: 0"]:not(.spk-modal-backdrop):not(.sidebar-overlay) {
+    padding: 10px !important;
+  }
+  div[style*="position: fixed"][style*="inset: 0"]:not(.spk-modal-backdrop):not(.sidebar-overlay) > div {
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+  }
+  .modal-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .modal-footer > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  /* Make all tables horizontally scrollable on mobile with compact cells */
   div:has(> table) {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
+    max-width: 100%;
   }
   table {
-    min-width: 700px;
+    min-width: 620px;
   }
-  
+  thead th {
+    padding: 9px 10px !important;
+    font-size: 11px !important;
+  }
+  tbody td {
+    padding: 10px 10px !important;
+    font-size: 12.5px !important;
+  }
+
+  /* Extra space at bottom so content never hides behind Mobile Bottom Nav */
+  .app-content {
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
   /* Peta Perjalanan Specific */
   .hide-on-mobile {
     display: none !important;
@@ -875,6 +1010,90 @@ tbody tr:hover { background: #F8FAFC; }
   }
   .pp-back-btn {
     display: flex !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .app-content [style*="grid-template-columns: 1fr 1fr"]:not(.keep-grid-mobile):not(.spk-date-grid) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .app-content [style*="grid-template-columns: repeat(3"]:not(.keep-grid-mobile) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* ─── Mobile Bottom Quick-Navigation Bar (Native App Feel) ───────────── */
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 120;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.08);
+    padding: 6px 6px max(8px, env(safe-area-inset-bottom, 8px));
+    gap: 2px;
+  }
+  .mobile-bottom-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: #64748B;
+    font-size: 10px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, transform 0.1s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-bottom-nav-item:active {
+    transform: scale(0.94);
+  }
+  .mobile-bottom-nav-item.active {
+    color: #1D4ED8;
+    background: #EFF6FF;
+  }
+}
+
+/* ─── Utility Responsive Grid Classes ────────────────────────────────── */
+.r-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.r-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.r-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+
+@media (max-width: 1024px) {
+  .r-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .r-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 640px) {
+  .r-grid-2, .r-grid-3, .r-grid-4 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+
+@media print {
+  .mobile-bottom-nav,
+  .mobile-header,
+  .app-sidebar,
+  .sidebar-overlay {
+    display: none !important;
   }
 }
 

@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import Sidebar from "@/components/Sidebar";
 import NotificationBell from "@/components/NotificationBell";
 import VocmlBroadcastModal from "@/components/VocmlBroadcastModal";
 import VocmlLicenseModal from "@/components/VocmlLicenseModal";
-import { Menu } from "lucide-react";
+import { Menu, LayoutDashboard, Layers, Scissors, GitBranch } from "lucide-react";
 import { subscribeRealtime, subscribeRealtimeEvent } from "@/lib/realtime-client";
 import { toast } from "sonner";
 
@@ -97,6 +99,8 @@ function useGlobalSync(onLockChange?: (locked: boolean, reason?: string) => void
 }
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname() || "";
+  const isPrintPage = pathname.startsWith("/cetak-");
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [appName, setAppName] = useState("KonveksiApps");
@@ -290,6 +294,48 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         <VocmlLicenseModal />
         {children}
       </main>
+
+      {/* Mobile Bottom Quick-Navigation Bar (Native App Feel) */}
+      {!isPrintPage && (
+        <nav className="mobile-bottom-nav" aria-label="Navigasi Cepat Mobile">
+          <Link
+            href="/dashboard"
+            className={`mobile-bottom-nav-item ${pathname.startsWith("/dashboard") ? "active" : ""}`}
+          >
+            <LayoutDashboard size={19} />
+            <span>Home</span>
+          </Link>
+          <Link
+            href="/data-kain"
+            className={`mobile-bottom-nav-item ${pathname.startsWith("/data-kain") ? "active" : ""}`}
+          >
+            <Layers size={19} />
+            <span>Kain</span>
+          </Link>
+          <Link
+            href="/pemotongan-kain"
+            className={`mobile-bottom-nav-item ${pathname.startsWith("/pemotongan-kain") ? "active" : ""}`}
+          >
+            <Scissors size={19} />
+            <span>Potong</span>
+          </Link>
+          <Link
+            href="/alur-produksi"
+            className={`mobile-bottom-nav-item ${pathname.startsWith("/alur-produksi") ? "active" : ""}`}
+          >
+            <GitBranch size={19} />
+            <span>Alur</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setIsMobileOpen(true)}
+            className={`mobile-bottom-nav-item ${isMobileOpen ? "active" : ""}`}
+          >
+            <Menu size={19} />
+            <span>Menu</span>
+          </button>
+        </nav>
+      )}
     </div>
   );
 }
