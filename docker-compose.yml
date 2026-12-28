@@ -12,6 +12,9 @@ services:
       PORT: "3001"
       DATA_DIR: /data
       TZ: Asia/Jakarta
+      LQ310_BRIDGE_URL: http://host.docker.internal:9191
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
     # Akses dari jaringan kantor (LAN): http://IP-SERVER:3001

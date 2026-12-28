@@ -17,7 +17,7 @@ import path from "path";
 import { execSync, execFile } from "child_process";
 
 const PORT = Number(process.env.LQ310_BRIDGE_PORT || 9191);
-const HOST = "127.0.0.1";
+const HOST = process.env.LQ310_BRIDGE_HOST || "0.0.0.0";
 const IS_WIN = process.platform === "win32";
 const ESC = "\x1b";
 const CRLF = "\r\n";

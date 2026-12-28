@@ -876,9 +876,54 @@ function tryEnablePrinter(printerName: string) {
   } catch { }
 }
 
+function getServerBridgeUrl(): string {
+  return String(process.env.LQ310_BRIDGE_URL || "").trim().replace(/\/+$/, "");
+}
+
+async function fetchBridgeJson(url: string, init?: RequestInit, timeoutMs = 6000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, cache: "no-store", signal: ctrl.signal });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { printers, detectedLq310 } = listCupsPrinters();
   const requested = req.nextUrl.searchParams.get("printer") || detectedLq310;
+
+  if (printers.length > 0 || detectedLq310) {
+    const printerStatus = getPrinterQueueStatus(requested);
+    return NextResponse.json({
+      ok: true,
+      printers,
+      detectedLq310,
+      printerStatus,
+    });
+  }
+
+  // Fallback otomatis ke Print Bridge di Host PC Docker (misal http://host.docker.internal:9191)
+  const bridgeUrl = getServerBridgeUrl();
+  if (bridgeUrl) {
+    try {
+      const qs = requested ? `?printer=${encodeURIComponent(requested)}` : "";
+      const b = await fetchBridgeJson(`${bridgeUrl}/status${qs}`, undefined, 5000);
+      if (b.ok && b.data) {
+        return NextResponse.json({
+          ok: true,
+          viaHostBridge: true,
+          printers: Array.isArray(b.data.printers) ? b.data.printers : [],
+          detectedLq310: b.data.detectedLq310 || null,
+          printerStatus: b.data.printerStatus || null,
+        });
+      }
+    } catch { }
+  }
+
   const printerStatus = getPrinterQueueStatus(requested);
   return NextResponse.json({
     ok: true,
@@ -895,9 +940,19 @@ export async function POST(req: NextRequest) {
     const { printers, detectedLq310 } = listCupsPrinters();
     const requestedPrinter = String(body?.options?.printerName || body?.printerName || "").trim();
     const printerName = requestedPrinter || detectedLq310 || "";
+    const bridgeUrl = getServerBridgeUrl();
+    const useHostBridge = printers.length === 0 && Boolean(bridgeUrl);
 
     // AKSI 1: BERSIHKAN ANTREAN NYANGKUT & AKTIFKAN ULANG PRINTER
     if (action === "reset_queue") {
+      if (useHostBridge) {
+        const b = await fetchBridgeJson(`${bridgeUrl}/reset-queue`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ printerName: requestedPrinter || undefined }),
+        }, 8000);
+        return NextResponse.json(b.data, { status: b.ok ? 200 : b.status || 500 });
+      }
       if (!printerName) {
         return NextResponse.json(
           { ok: false, error: "Printer Epson LQ-310 belum dipilih atau belum terdeteksi." },
@@ -928,6 +983,14 @@ export async function POST(req: NextRequest) {
 
     // AKSI 2: TES CETAK 1 BARIS ("TEST LQ-310 OK")
     if (action === "test_print") {
+      if (useHostBridge) {
+        const b = await fetchBridgeJson(`${bridgeUrl}/test-print`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ printerName: requestedPrinter || undefined }),
+        }, 12000);
+        return NextResponse.json(b.data, { status: b.ok ? 200 : b.status || 500 });
+      }
       if (!printerName) {
         return NextResponse.json(
           { ok: false, code: "NO_LQ310_PRINTER", error: "Printer Epson LQ-310 belum terdeteksi." },
@@ -1020,6 +1083,34 @@ export async function POST(req: NextRequest) {
     if (returnRawBase64) {
       const rawBase64 = Buffer.from(rawData, "latin1").toString("base64");
       return NextResponse.json({ ok: true, rawBase64, docLabel, paperSize });
+    }
+
+    // Mode Server-to-Host Bridge (MacBook / HP -> Docker -> host.docker.internal:9191 -> USB LQ-310 di PC Docker)
+    if (useHostBridge) {
+      try {
+        const rawBase64 = Buffer.from(rawData, "latin1").toString("base64");
+        const b = await fetchBridgeJson(`${bridgeUrl}/print`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            printerName: requestedPrinter || undefined,
+            rawBase64,
+            docLabel,
+          }),
+        }, 15000);
+        return NextResponse.json(
+          { ...b.data, paperSize, viaHostBridge: true },
+          { status: b.ok ? 200 : b.status || 500 }
+        );
+      } catch (err: any) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Gagal menghubungi Print Bridge di PC Docker (${bridgeUrl}): ${err?.message || "pastikan lq310-bridge.mjs sedang berjalan di PC Docker"}`,
+          },
+          { status: 502 }
+        );
+      }
     }
 
     if (!printerName) {

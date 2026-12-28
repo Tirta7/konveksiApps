@@ -401,6 +401,53 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // Mode Server-to-Host Bridge (MacBook / HP -> Docker -> host.docker.internal:9191 -> USB Zebra di PC Docker)
+    const bridgeUrl = String(process.env.LQ310_BRIDGE_URL || "").trim().replace(/\/+$/, "");
+    if (bridgeUrl) {
+      try {
+        const rawBase64 = Buffer.from(zplData, "utf8").toString("base64");
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 15000);
+        const bRes = await fetch(`${bridgeUrl}/print`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetType: "zebra",
+            printerName: body.printerName || undefined,
+            rawBase64,
+            docLabel: `${labels.length} label Zebra`,
+          }),
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        const bData = await bRes.json().catch(() => ({}));
+        if (bRes.ok && bData.ok) {
+          return NextResponse.json({
+            ok: true,
+            success: true,
+            viaHostBridge: true,
+            message: bData.message || `Berhasil mengirim ${labels.length} label ke Zebra via PC Docker!`,
+            printerName: bData.printerName || printerName,
+            format,
+            total: labels.length,
+          });
+        }
+        return NextResponse.json(
+          { ok: false, error: bData.error || "Gagal cetak Zebra via Host Bridge PC Docker" },
+          { status: bRes.status || 500 }
+        );
+      } catch (err: any) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Gagal menghubungi Print Bridge Zebra di PC Docker (${bridgeUrl}): ${err?.message || "pastikan lq310-bridge.mjs aktif di PC Docker"}`,
+          },
+          { status: 502 }
+        );
+      }
+    }
+
     const tmpFile = path.join(os.tmpdir(), `zebra_job_${Date.now()}.zpl`);
     fs.writeFileSync(tmpFile, zplData, "utf8");
 
