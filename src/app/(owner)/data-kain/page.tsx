@@ -73,6 +73,7 @@ export default function DataKainPage() {
   // Form Pembelian Kain Masuk
   const [showBeli, setShowBeli] = useState(false);
   const [isSubmittingBeli, setIsSubmittingBeli] = useState(false);
+  const [beliConfirmModal, setBeliConfirmModal] = useState<{ step: "choose" | "confirm"; mode?: "draft" | "final" } | null>(null);
   const [lastSavedPo, setLastSavedPo] = useState<{ uid: string; total: number } | null>(null);
   const [pembelianDrafts, setPembelianDrafts] = useState<any[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
@@ -375,19 +376,18 @@ export default function DataKainPage() {
     setBeliForm({ ...beliForm, items: newItems });
   };
 
-  const handleSubmitBeli = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingBeli) return;
+  const validateBeliFinal = (): boolean => {
     if (!beliForm.supplier_id) {
-      return toast.error("Harap pilih Supplier terlebih dahulu.");
+      toast.error("Harap pilih Supplier terlebih dahulu.");
+      return false;
     }
-
     for (let i = 0; i < beliForm.items.length; i++) {
       const it = beliForm.items[i];
       const meterNum = Number(String(it.meter ?? "").replace(",", ".")) || 0;
       const hargaNum = parseRupiahInput(it.harga_meter);
       if (!it.nama_kain.trim()) {
-        return toast.error(`Item #${i + 1}: Nama kain wajib diisi.`);
+        toast.error(`Item #${i + 1}: Nama kain wajib diisi.`);
+        return false;
       }
       if (it.roll_details.length > 0) {
         const emptyIdx = it.roll_details.findIndex((rd) => {
@@ -395,16 +395,36 @@ export default function DataKainPage() {
           return !Number.isFinite(v) || v <= 0;
         });
         if (emptyIdx !== -1) {
-          return toast.error(`Item #${i + 1} (${it.nama_kain}): Roll #${emptyIdx + 1} masih kosong atau 0 m. Harap isi atau hapus roll tersebut.`);
+          toast.error(`Item #${i + 1} (${it.nama_kain}): Roll #${emptyIdx + 1} masih kosong atau 0 m. Harap isi atau hapus roll tersebut.`);
+          return false;
         }
       }
       if (meterNum <= 0) {
-        return toast.error(`Item #${i + 1} (${it.nama_kain}): Total meter harus lebih dari 0.`);
+        toast.error(`Item #${i + 1} (${it.nama_kain}): Total meter harus lebih dari 0.`);
+        return false;
       }
       if (hargaNum <= 0) {
-        return toast.error(`Item #${i + 1} (${it.nama_kain}): Harga per meter harus lebih dari Rp 0.`);
+        toast.error(`Item #${i + 1} (${it.nama_kain}): Harga per meter harus lebih dari Rp 0.`);
+        return false;
       }
     }
+    return true;
+  };
+
+  const handleOpenBeliSaveModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingBeli) return;
+    const hasAnyInput = beliForm.items.some((i) => i.nama_kain.trim() || i.roll_details.length > 0 || Number(String(i.meter).replace(",", ".")) > 0);
+    if (!hasAnyInput) {
+      toast.error("Isi minimal nama kain atau panjang roll terlebih dahulu.");
+      return;
+    }
+    setBeliConfirmModal({ step: "choose" });
+  };
+
+  const executeSubmitBeliFinal = async () => {
+    if (isSubmittingBeli) return;
+    if (!validateBeliFinal()) return;
 
     setIsSubmittingBeli(true);
     try {
@@ -438,6 +458,7 @@ export default function DataKainPage() {
           setActiveDraftId(null);
         }
         setLastSavedPo({ uid: poUid, total: Number(resJson?.total || totalBeli) });
+        setBeliConfirmModal(null);
         setShowBeli(false);
         setBeliForm({
           tanggal: new Date().toISOString().split("T")[0],
@@ -1216,7 +1237,7 @@ export default function DataKainPage() {
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitBeli} style={{ padding: "clamp(16px, 2.2vw, 24px)" }}>
+              <form onSubmit={handleOpenBeliSaveModal} noValidate style={{ padding: "clamp(16px, 2.2vw, 24px)" }}>
                 {/* SECTION 1: METADATA PO */}
                 <div className="dk-po-meta-grid">
                   <div>
@@ -1547,29 +1568,19 @@ export default function DataKainPage() {
                       <button
                         type="button"
                         className="btn btn-secondary"
-                        style={{ height: 44, padding: "0 16px", borderRadius: 12, fontWeight: 700, background: "#FFFFFF" }}
+                        style={{ height: 44, padding: "0 18px", borderRadius: 12, fontWeight: 700, background: "#FFFFFF" }}
                         onClick={() => setShowBeli(false)}
                         disabled={isSubmittingBeli}
                       >
                         Batal
                       </button>
                       <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ height: 44, padding: "0 16px", borderRadius: 12, fontWeight: 800, background: "#FFFBEB", color: "#B45309", border: "1.5px solid #FCD34D" }}
-                        onClick={handleSaveBeliDraft}
-                        disabled={isSubmittingBeli}
-                        title="Simpan sementara tanpa memasukkan stok & hutang; bisa dilanjutkan nanti"
-                      >
-                        Simpan Draft
-                      </button>
-                      <button
                         type="submit"
                         className="btn btn-primary"
                         disabled={isSubmittingBeli}
-                        style={{ height: 44, padding: "0 22px", borderRadius: 12, fontSize: 14.5, fontWeight: 800, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 6px 16px rgba(37, 99, 235, 0.28)", opacity: isSubmittingBeli ? 0.7 : 1, cursor: isSubmittingBeli ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8 }}
+                        style={{ height: 44, padding: "0 24px", borderRadius: 12, fontSize: 14.5, fontWeight: 800, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 6px 16px rgba(37, 99, 235, 0.28)", opacity: isSubmittingBeli ? 0.7 : 1, cursor: isSubmittingBeli ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8 }}
                       >
-                        <Save size={17} /> {isSubmittingBeli ? "Menyimpan..." : "Simpan Pembelian"}
+                        <Save size={17} /> {isSubmittingBeli ? "Menyimpan..." : "Simpan"}
                       </button>
                     </div>
                   </div>
@@ -1577,6 +1588,132 @@ export default function DataKainPage() {
               </form>
             </div>
           )}
+
+          {/* MODAL KONFIRMASI 2-TAHAP SIMPAN PEMBELIAN KAIN */}
+          {beliConfirmModal && (() => {
+            const supName = supplierList.find((s) => String(s.id) === String(beliForm.supplier_id))?.nama_supplier || "Belum dipilih";
+            const isDraftMode = beliConfirmModal.mode === "draft";
+            return (
+              <div
+                style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.72)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10000, padding: 16 }}
+                onClick={() => !isSubmittingBeli && setBeliConfirmModal(null)}
+              >
+                <div
+                  style={{ background: "#FFFFFF", width: "100%", maxWidth: 560, borderRadius: 20, overflow: "hidden", boxShadow: "0 25px 60px rgba(0,0,0,0.3)" }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div style={{ padding: "18px 22px", background: beliConfirmModal.step === "confirm" ? (isDraftMode ? "linear-gradient(135deg, #B45309, #D97706)" : "linear-gradient(135deg, #047857, #059669)") : "linear-gradient(135deg, #0F172A, #1E3A8A)", color: "white", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 900 }}>
+                        {beliConfirmModal.step === "choose"
+                          ? "Pilih Metode Penyimpanan Pembelian Kain"
+                          : isDraftMode
+                            ? "Konfirmasi Simpan sebagai Draft"
+                            : "Konfirmasi Simpan Data Permanen"}
+                      </h3>
+                      <div style={{ fontSize: 12, color: "rgba(255,255,255,0.82)", marginTop: 2 }}>
+                        {beliConfirmModal.step === "choose"
+                          ? "Periksa detail di bawah sebelum menentukan apakah disimpan sebagai Draft atau Permanen."
+                          : "Pastikan seluruh data di bawah sudah benar sebelum melanjutkan."}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => !isSubmittingBeli && setBeliConfirmModal(null)} style={{ background: "rgba(255,255,255,0.15)", border: "none", width: 32, height: 32, borderRadius: "50%", color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 14, maxHeight: "75vh", overflowY: "auto" }}>
+                    {/* RINGKASAN DETAIL LENGKAP */}
+                    <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "12px 14px", fontSize: 12.5 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+                        <div><span style={{ color: "#64748B" }}>Tanggal PO:</span> <strong style={{ color: "#0F172A" }}>{beliForm.tanggal}</strong></div>
+                        <div><span style={{ color: "#64748B" }}>Supplier:</span> <strong style={{ color: "#0F172A" }}>{supName}</strong></div>
+                        <div><span style={{ color: "#64748B" }}>Pembayaran:</span> <strong style={{ color: "#0F172A" }}>{beliForm.metode_pembayaran}</strong></div>
+                        <div><span style={{ color: "#64748B" }}>Penerimaan:</span> <strong style={{ color: "#0F172A" }}>{beliForm.status}</strong></div>
+                      </div>
+                      <div style={{ borderTop: "1px dashed #CBD5E1", paddingTop: 8, display: "flex", flexDirection: "column", gap: 5 }}>
+                        {beliForm.items.map((it, i) => (
+                          <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <div>
+                              <strong style={{ color: "#0F172A" }}>{it.nama_kain || "(Nama kain kosong)"}</strong>
+                              {it.warna ? <span style={{ color: "#64748B" }}> ({it.warna})</span> : null}
+                              <span style={{ color: "#475569" }}> · {it.roll_details.length || it.roll || 0} Roll · {formatMeterID(it.meter)} m</span>
+                            </div>
+                            <strong style={{ color: "#1D4ED8", whiteSpace: "nowrap" }}>Rp {Math.round(Number(it.subtotal) || 0).toLocaleString("id-ID")}</strong>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ borderTop: "1px solid #CBD5E1", marginTop: 8, paddingTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center", fontWeight: 900, fontSize: 14 }}>
+                        <span>Total ({totalRollBeli} Roll · {formatMeterID(totalMeterBeli)} m)</span>
+                        <span style={{ color: "#1D4ED8" }}>Rp {totalBeli.toLocaleString("id-ID")}</span>
+                      </div>
+                    </div>
+
+                    {beliConfirmModal.step === "choose" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                        <button
+                          type="button"
+                          onClick={() => setBeliConfirmModal({ step: "confirm", mode: "draft" })}
+                          style={{ textAlign: "left", padding: "14px 16px", borderRadius: 12, border: "1.5px solid #FCD34D", background: "#FFFBEB", cursor: "pointer", display: "flex", flexDirection: "column", gap: 4 }}
+                        >
+                          <div style={{ fontSize: 14, fontWeight: 900, color: "#B45309" }}>📝 Simpan sebagai Draft</div>
+                          <div style={{ fontSize: 11.5, color: "#92400E", lineHeight: 1.4 }}>
+                            Belum masuk stok gudang &amp; belum menambah Buku Hutang. Bisa dilanjutkan input roll kapan saja.
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!validateBeliFinal()) return;
+                            setBeliConfirmModal({ step: "confirm", mode: "final" });
+                          }}
+                          style={{ textAlign: "left", padding: "14px 16px", borderRadius: 12, border: "1.5px solid #93C5FD", background: "#EFF6FF", cursor: "pointer", display: "flex", flexDirection: "column", gap: 4 }}
+                        >
+                          <div style={{ fontSize: 14, fontWeight: 900, color: "#1D4ED8" }}>✅ Simpan Data Permanen</div>
+                          <div style={{ fontSize: 11.5, color: "#1E40AF", lineHeight: 1.4 }}>
+                            Stok roll langsung masuk Katalog Kain &amp; tagihan otomatis dicatat ke Buku Hutang Supplier.
+                          </div>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ padding: "12px 14px", borderRadius: 10, background: isDraftMode ? "#FFFBEB" : "#ECFDF5", border: `1px solid ${isDraftMode ? "#FDE68A" : "#A7F3D0"}`, color: isDraftMode ? "#92400E" : "#065F46", fontSize: 12.5, lineHeight: 1.5 }}>
+                          {isDraftMode
+                            ? `Data pembelian (${totalRollBeli} Roll · ${formatMeterID(totalMeterBeli)} m) akan disimpan sementara sebagai Draft. Stok gudang & Buku Hutang belum berubah.`
+                            : `Data pembelian (${totalRollBeli} Roll · ${formatMeterID(totalMeterBeli)} m · Rp ${totalBeli.toLocaleString("id-ID")}) akan disimpan PERMANEN ke sistem, menambah stok gudang, dan mencatat hutang ke ${supName}.`}
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                          <button
+                            type="button"
+                            disabled={isSubmittingBeli}
+                            onClick={() => setBeliConfirmModal({ step: "choose" })}
+                            style={{ padding: "10px 18px", borderRadius: 10, border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}
+                          >
+                            Tidak (Kembali)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSubmittingBeli}
+                            onClick={() => {
+                              if (isDraftMode) {
+                                handleSaveBeliDraft();
+                                setBeliConfirmModal(null);
+                              } else {
+                                executeSubmitBeliFinal();
+                              }
+                            }}
+                            style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: isDraftMode ? "#D97706" : "#059669", color: "#FFFFFF", fontSize: 13, fontWeight: 800, cursor: isSubmittingBeli ? "not-allowed" : "pointer", opacity: isSubmittingBeli ? 0.7 : 1 }}
+                          >
+                            {isSubmittingBeli ? "Memproses..." : "Ya, Lanjutkan"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* FORM MASTER MANUAL KAIN */}
           {showForm && (

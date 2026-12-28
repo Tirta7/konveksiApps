@@ -48,6 +48,9 @@ export default function PemotonganKainPage() {
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "most_pcs" | "most_meter">("newest");
 
   const [submitStatus, setSubmitStatus] = useState("Selesai");
+  const [saveConfirmModal, setSaveConfirmModal] = useState<{ step: "choose" | "confirm"; mode?: "Draft" | "Selesai" } | null>(null);
+  const [isSavingForm, setIsSavingForm] = useState(false);
+  const [publishModal, setPublishModal] = useState<{ item: any; confirmedCheck: boolean; isPublishing: boolean } | null>(null);
   const [supirList, setSupirList] = useState<any[]>([]);
   const [roundSmartToBundle, setRoundSmartToBundle] = useState<boolean>(true);
   const [autoRebalanceSizes, setAutoRebalanceSizes] = useState<boolean>(true);
@@ -376,38 +379,48 @@ export default function PemotonganKainPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.tukang_potong_id) return toast.error("Harap pilih Tukang Potong terlebih dahulu.");
+    if (!form.model) return toast.error("Harap pilih Model Pola / Kategori terlebih dahulu.");
+    if (!form.nama_barang) return toast.error("Harap pilih Kain Mentah terlebih dahulu.");
+    if (form.meter_kain <= 0) return toast.error("Total kain (meter) tidak valid. Harap pilih minimal 1 Roll kain.");
+    if (totalPcs <= 0) return toast.error("Total potongan (PCS) harus lebih dari 0.");
+    setSaveConfirmModal({ step: "choose" });
+  };
+
+  const executeSavePemotongan = async (targetStatus: "Draft" | "Selesai") => {
+    if (isSavingForm) return;
     if (totalPcs <= 0) return toast.error("Total potongan tidak valid");
     if (form.meter_kain <= 0) return toast.error("Total kain (meter) tidak valid. Harap pilih minimal 1 Roll kain.");
 
-    // PILAR 6: TITIK AKSI POTONG KUOTA TRANSAKSI (VOC ML)
-    // HANYA memotong 1 kuota saat tombol "Simpan Data Potongan & Terbitkan SPK" ditekan (submitStatus !== "Draft")
-    // PENTING: "Simpan Draft Saja" (submitStatus === "Draft") BEBAS KUOTA (Gratis / Tanpa Potong)
-    if (submitStatus !== "Draft") {
-      try {
-        const consumeRes = await fetch("/api/license/consume", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quantity: 1 })
-        });
-        const consumeData = await consumeRes.json().catch(() => ({}));
-
-        if (consumeRes.status === 403 || consumeData.allowed === false) {
-          toast.error("⚠️ Kuota Transaksi Anda Telah Habis! Silakan perpanjang lisensi untuk melanjutkan operasional.", {
-            duration: 8000
-          });
-          window.dispatchEvent(new CustomEvent("open-license-modal"));
-          return;
-        }
-      } catch (err) {
-        console.warn("[VOCML] Pengecekan kuota lisensi dilewati:", err);
-      }
-    }
-
+    setIsSavingForm(true);
     try {
+      // PILAR 6: TITIK AKSI POTONG KUOTA TRANSAKSI (VOC ML)
+      // HANYA memotong 1 kuota saat Terbitkan SPK (targetStatus !== "Draft")
+      if (targetStatus !== "Draft") {
+        try {
+          const consumeRes = await fetch("/api/license/consume", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ quantity: 1 })
+          });
+          const consumeData = await consumeRes.json().catch(() => ({}));
+
+          if (consumeRes.status === 403 || consumeData.allowed === false) {
+            toast.error("⚠️ Kuota Transaksi Anda Telah Habis! Silakan perpanjang lisensi untuk melanjutkan operasional.", {
+              duration: 8000
+            });
+            window.dispatchEvent(new CustomEvent("open-license-modal"));
+            return;
+          }
+        } catch (err) {
+          console.warn("[VOCML] Pengecekan kuota lisensi dilewati:", err);
+        }
+      }
+
       const payload = {
         ...form,
         total_pcs: totalPcs,
-        status: submitStatus,
+        status: targetStatus,
         item_pendukung_used: form.item_pendukung_used.filter(it => Number(it.qty) > 0 || it.sumber === "cmt")
       };
       const url = form.id ? `/api/pemotongan/${form.id}` : "/api/pemotongan";
@@ -418,11 +431,12 @@ export default function PemotonganKainPage() {
         body: JSON.stringify(payload)
       });
       if (res.ok) {
-        toast.success("Data pemotongan berhasil disimpan!");
+        toast.success(targetStatus === "Draft" ? "Order pemotongan disimpan sebagai Draft (Roll status BOOKED)!" : "Data pemotongan berhasil disimpan & SPK diterbitkan!");
         if (!form.id && form.custom_po_number) {
           const usedNum = Number(form.custom_po_number);
           if (usedNum > 0) removePrintedQueueItem(usedNum);
         }
+        setSaveConfirmModal(null);
         setShowForm(false);
         fetchData();
       } else {
@@ -431,6 +445,8 @@ export default function PemotonganKainPage() {
       }
     } catch (e) {
       toast.error("Terjadi kesalahan");
+    } finally {
+      setIsSavingForm(false);
     }
   };
 
@@ -516,15 +532,15 @@ export default function PemotonganKainPage() {
     }
   };
 
-  const handlePublishDraft = async (item: any) => {
+  const handlePublishDraft = (item: any) => {
+    setPublishModal({ item, confirmedCheck: false, isPublishing: false });
+  };
+
+  const executePublishDraft = async () => {
+    if (!publishModal || publishModal.isPublishing) return;
+    const { item } = publishModal;
     const docNo = `PO-POT-${String(item.id).padStart(4, "0")}`;
-    if (!item.total_pcs || Number(item.total_pcs) <= 0) {
-      toast.error(`${docNo} belum memiliki total pcs. Klik Edit untuk melengkapi terlebih dahulu.`);
-      return;
-    }
-    if (!confirm(`Terbitkan ${docNo} (${item.total_pcs} pcs) dari Draft menjadi Siap Jahit?\nRoll kain terpilih akan langsung ditandai terpakai di gudang.`)) {
-      return;
-    }
+    setPublishModal((prev) => (prev ? { ...prev, isPublishing: true } : null));
     try {
       const res = await fetch(`/api/pemotongan/${item.id}`, {
         method: "PUT",
@@ -536,13 +552,16 @@ export default function PemotonganKainPage() {
       });
       if (res.ok) {
         toast.success(`${docNo} berhasil diterbitkan! Stok potongan kini siap dibuatkan PO Jahit ke CMT.`);
+        setPublishModal(null);
         fetchData();
       } else {
         const err = await res.json().catch(() => ({}));
         toast.error(err.error || "Gagal menerbitkan Draft");
+        setPublishModal((prev) => (prev ? { ...prev, isPublishing: false } : null));
       }
     } catch {
       toast.error("Terjadi kesalahan saat menerbitkan Draft");
+      setPublishModal((prev) => (prev ? { ...prev, isPublishing: false } : null));
     }
   };
 
@@ -4231,20 +4250,286 @@ export default function PemotonganKainPage() {
                   <button
                     type="submit"
                     form="form-pemotongan"
-                    className="btn btn-secondary"
-                    onClick={() => setSubmitStatus("Draft")}
-                    style={{ padding: "9px 16px", fontSize: 12, fontWeight: 700, border: "none", background: "#F1F5F9" }}
+                    className="btn btn-primary"
+                    disabled={isSavingForm}
+                    style={{ padding: "10px 26px", fontSize: 13, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 3px 10px rgba(37,99,235,0.3)", border: "none", borderRadius: 10, cursor: isSavingForm ? "not-allowed" : "pointer" }}
                   >
-                    Simpan Draft Saja
+                    <Save size={15} /> {isSavingForm ? "Menyimpan..." : "Simpan"}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* MODAL KONFIRMASI 2-TAHAP SIMPAN ORDER PEMOTONGAN KAIN */}
+            {saveConfirmModal && (() => {
+              const isDraft = saveConfirmModal.mode === "Draft";
+              const docPreview = form.id
+                ? `PO-POT-${String(form.id).padStart(4, "0")}`
+                : form.custom_po_number
+                  ? `PO-POT-${String(form.custom_po_number).padStart(4, "0")}`
+                  : "PO-POT (Otomatis)";
+              const abnormalCm = modalKonsumsiAktualCm > 140 || (modalKonsumsiAktualCm > 0 && modalKonsumsiAktualCm < 65);
+              return (
+                <div
+                  style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.72)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10050, padding: 16 }}
+                  onClick={() => !isSavingForm && setSaveConfirmModal(null)}
+                >
+                  <div
+                    style={{ background: "#FFFFFF", width: "100%", maxWidth: 600, borderRadius: 20, overflow: "hidden", boxShadow: "0 25px 60px rgba(0,0,0,0.35)" }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div style={{ padding: "18px 22px", background: saveConfirmModal.step === "confirm" ? (isDraft ? "linear-gradient(135deg, #B45309, #D97706)" : "linear-gradient(135deg, #047857, #059669)") : "linear-gradient(135deg, #0F172A, #1E3A8A)", color: "white", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 900 }}>
+                          {saveConfirmModal.step === "choose"
+                            ? `Simpan Order Pemotongan (${docPreview})`
+                            : isDraft
+                              ? `Konfirmasi Simpan sebagai Draft (${docPreview})`
+                              : `Konfirmasi Terbitkan SPK Potong (${docPreview})`}
+                        </h3>
+                        <div style={{ fontSize: 12, color: "rgba(255,255,255,0.82)", marginTop: 2 }}>
+                          {saveConfirmModal.step === "choose"
+                            ? "Periksa seluruh detail pemotongan sebelum memilih Draft atau Terbitkan SPK."
+                            : "Pastikan data sudah akurat sebelum melanjutkan."}
+                        </div>
+                      </div>
+                      <button type="button" onClick={() => !isSavingForm && setSaveConfirmModal(null)} style={{ background: "rgba(255,255,255,0.15)", border: "none", width: 32, height: 32, borderRadius: "50%", color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 12, maxHeight: "76vh", overflowY: "auto" }}>
+                      {/* DETAIL LENGKAP */}
+                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "12px 14px", fontSize: 12 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                          <div><span style={{ color: "#64748B" }}>Tanggal:</span> <strong>{form.tanggal}</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Target Selesai:</span> <strong>{form.target_selesai || "-"}</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Tukang Potong:</span> <strong>{modalSelectedTukang?.nama || "-"}</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Model Pola:</span> <strong style={{ color: "#2563EB" }}>{form.model || "-"}</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Kain:</span> <strong>{form.nama_barang}</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Roll &amp; Meter:</span> <strong>{form.selectedRolls.length} Roll ({form.meter_kain} m)</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Total Hasil:</span> <strong style={{ color: "#059669" }}>{totalPcs.toLocaleString("id-ID")} pcs</strong></div>
+                          <div><span style={{ color: "#64748B" }}>Konsumsi:</span> <strong style={{ color: abnormalCm ? "#DC2626" : "#0F172A" }}>{modalKonsumsiAktualCm > 0 ? `${modalKonsumsiAktualCm.toFixed(1)} cm/pcs` : "-"}</strong></div>
+                        </div>
+
+                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed #CBD5E1", display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {form.sizeBreakdown.filter((s) => Number(s.jumlah) > 0).map((s, i) => (
+                            <span key={i} style={{ background: "#FFFFFF", border: "1px solid #CBD5E1", borderRadius: 5, padding: "2px 7px", fontSize: 11, fontWeight: 800 }}>
+                              {s.size}: <span style={{ color: "#2563EB" }}>{s.jumlah}</span>
+                            </span>
+                          ))}
+                        </div>
+
+                        {(form.jenis_jahitan || form.tipe_benang || form.tipe_resleting || form.item_pendukung_used.length > 0) && (
+                          <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed #CBD5E1", fontSize: 11.5, color: "#334155", display: "flex", flexDirection: "column", gap: 2 }}>
+                            {form.jenis_jahitan && <div><strong>Jahit:</strong> {form.jenis_jahitan}</div>}
+                            {form.tipe_benang && <div><strong>Benang:</strong> {form.tipe_benang}</div>}
+                            {form.tipe_resleting && <div><strong>Resleting:</strong> {form.tipe_resleting}</div>}
+                            {form.item_pendukung_used.length > 0 && (
+                              <div><strong>Aksesoris:</strong> {form.item_pendukung_used.map((a: any) => `${a.nama_item} (${a.qty} ${a.satuan})`).join(", ")}</div>
+                            )}
+                          </div>
+                        )}
+
+                        {modalFullHppPerPcs > 0 && (
+                          <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #CBD5E1", display: "flex", justifyContent: "space-between", fontWeight: 800, color: "#065F46" }}>
+                            <span>Estimasi Full HPP / Pcs:</span>
+                            <span>Rp {modalFullHppPerPcs.toLocaleString("id-ID")} / pcs</span>
+                          </div>
+                        )}
+                      </div>
+
+                      {abnormalCm && (
+                        <div style={{ padding: "9px 12px", borderRadius: 9, background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", fontSize: 11.5, fontWeight: 700 }}>
+                          ⚠️ Perhatian: Konsumsi kain terdeteksi {modalKonsumsiAktualCm.toFixed(1)} cm/pcs (di luar rentang normal 65–140 cm/pcs). Pastikan jumlah Tikel / PCS sudah benar!
+                        </div>
+                      )}
+
+                      {saveConfirmModal.step === "choose" ? (
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                          <button
+                            type="button"
+                            onClick={() => setSaveConfirmModal({ step: "confirm", mode: "Draft" })}
+                            style={{ textAlign: "left", padding: "14px 16px", borderRadius: 12, border: "1.5px solid #FCD34D", background: "#FFFBEB", cursor: "pointer", display: "flex", flexDirection: "column", gap: 4 }}
+                          >
+                            <div style={{ fontSize: 14, fontWeight: 900, color: "#B45309" }}>📝 Simpan sebagai Draft</div>
+                            <div style={{ fontSize: 11.5, color: "#92400E", lineHeight: 1.4 }}>
+                              Roll kain berstatus BOOKED (Draft), belum terbit ke CMT &amp; stok aksesoris gudang belum berkurang.
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSaveConfirmModal({ step: "confirm", mode: "Selesai" })}
+                            style={{ textAlign: "left", padding: "14px 16px", borderRadius: 12, border: "1.5px solid #93C5FD", background: "#EFF6FF", cursor: "pointer", display: "flex", flexDirection: "column", gap: 4 }}
+                          >
+                            <div style={{ fontSize: 14, fontWeight: 900, color: "#1D4ED8" }}>✅ Simpan &amp; Terbitkan SPK</div>
+                            <div style={{ fontSize: 11.5, color: "#1E40AF", lineHeight: 1.4 }}>
+                              Roll langsung ditandai HABIS &amp; stok potongan siap dibuatkan PO Jahit ke CMT.
+                            </div>
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ padding: "11px 14px", borderRadius: 10, background: isDraft ? "#FFFBEB" : "#ECFDF5", border: `1px solid ${isDraft ? "#FDE68A" : "#A7F3D0"}`, color: isDraft ? "#92400E" : "#065F46", fontSize: 12, lineHeight: 1.5 }}>
+                            {isDraft
+                              ? `Apakah Anda yakin menyimpan ${docPreview} (${totalPcs} pcs · ${form.selectedRolls.length} Roll) sebagai DRAFT? Roll akan dibooking sampai diterbitkan.`
+                              : `Apakah Anda yakin menyimpan & menerbitkan ${docPreview} (${totalPcs} pcs · ${form.selectedRolls.length} Roll) secara PERMANEN? Roll akan ditandai HABIS dan siap dikirim ke CMT.`}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                            <button
+                              type="button"
+                              disabled={isSavingForm}
+                              onClick={() => setSaveConfirmModal({ step: "choose" })}
+                              style={{ padding: "10px 18px", borderRadius: 10, border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}
+                            >
+                              Tidak (Kembali)
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingForm}
+                              onClick={() => executeSavePemotongan(isDraft ? "Draft" : "Selesai")}
+                              style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: isDraft ? "#D97706" : "#059669", color: "#FFFFFF", fontSize: 13, fontWeight: 800, cursor: isSavingForm ? "not-allowed" : "pointer", opacity: isSavingForm ? 0.7 : 1 }}
+                            >
+                              {isSavingForm ? "Memproses..." : "Ya, Lanjutkan"}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        );
+      })()}
+
+      {/* MODAL VALIDASI KETAT TERBITKAN DRAFT SPK POTONG */}
+      {publishModal && (() => {
+        const { item, confirmedCheck, isPublishing } = publishModal;
+        const docNo = `PO-POT-${String(item.id).padStart(4, "0")}`;
+        const pcsNum = Number(item.total_pcs || 0);
+        const meterNum = Number(item.meter_kain || 0);
+        const rollCount = (item.selectedRolls || []).length;
+        const cmVal = Number(item.pemakaian_cm || 0);
+        const sizeList = (item.sizeBreakdown || []).filter((s: any) => Number(s.jumlah || 0) > 0);
+
+        const checks = [
+          { ok: Boolean(item.tukang_potong_id && item.tukang_potong_nama), required: true, label: `Tukang Potong: ${item.tukang_potong_nama || "Belum dipilih"}` },
+          { ok: Boolean(item.model), required: true, label: `Model Pola: ${item.model || "Belum dipilih"}` },
+          { ok: meterNum > 0 && rollCount > 0, required: true, label: `Kain & Roll: ${item.nama_barang || "-"} (${rollCount} Roll · ${meterNum} m)` },
+          { ok: pcsNum > 0 && sizeList.length > 0, required: true, label: `Hasil Potongan: ${pcsNum.toLocaleString("id-ID")} pcs (${sizeList.length} ukuran)` },
+          { ok: Boolean(item.target_selesai), required: false, label: item.target_selesai ? `Target Selesai: ${item.target_selesai}` : "Target Selesai Jahit belum diisi (disarankan diisi)" },
+          { ok: cmVal >= 65 && cmVal <= 140, required: false, label: cmVal > 140 ? `PERINGATAN: Konsumsi kain sangat tinggi (${cmVal} cm/pcs) — cek Tikel/PCS!` : cmVal > 0 && cmVal < 65 ? `PERINGATAN: Konsumsi kain sangat rendah (${cmVal} cm/pcs)` : `Efisiensi Kain: ${cmVal || "-"} cm/pcs (Wajar)` },
+        ];
+        const hasBlockingError = checks.some((c) => c.required && !c.ok);
+
+        return (
+          <div
+            style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.72)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10050, padding: 16 }}
+            onClick={() => !isPublishing && setPublishModal(null)}
+          >
+            <div
+              style={{ background: "#FFFFFF", width: "100%", maxWidth: 580, borderRadius: 20, overflow: "hidden", boxShadow: "0 25px 60px rgba(0,0,0,0.35)" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ padding: "18px 22px", background: hasBlockingError ? "linear-gradient(135deg, #991B1B, #DC2626)" : "linear-gradient(135deg, #065F46, #059669)", color: "white", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 900 }}>Validasi Terbitkan SPK Potong ({docNo})</h3>
+                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.85)", marginTop: 2 }}>
+                    Periksa seluruh checklist validasi di bawah sebelum mengubah Draft menjadi Siap Jahit.
+                  </div>
+                </div>
+                <button type="button" onClick={() => !isPublishing && setPublishModal(null)} style={{ background: "rgba(255,255,255,0.15)", border: "none", width: 32, height: 32, borderRadius: "50%", color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 12, maxHeight: "76vh", overflowY: "auto" }}>
+                {/* CHECKLIST VALIDASI */}
+                <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "#334155", textTransform: "uppercase", marginBottom: 2 }}>Checklist Validasi Data</div>
+                  {checks.map((c, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: c.ok ? "#065F46" : c.required ? "#B91C1C" : "#B45309",
+                        background: c.ok ? "#ECFDF5" : c.required ? "#FEF2F2" : "#FFFBEB",
+                        border: `1px solid ${c.ok ? "#A7F3D0" : c.required ? "#FECACA" : "#FDE68A"}`,
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                      }}
+                    >
+                      <span>{c.ok ? "✅" : c.required ? "❌" : "⚠️"}</span>
+                      <span>{c.label}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* RINCIAN SIZE & AKSESORIS */}
+                <div style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: 12, padding: "10px 14px", fontSize: 12 }}>
+                  <div style={{ fontWeight: 800, color: "#334155", marginBottom: 6 }}>Rincian Ukuran &amp; Aksesoris:</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}>
+                    {sizeList.map((s: any, i: number) => (
+                      <span key={i} style={{ background: "#EFF6FF", color: "#1D4ED8", border: "1px solid #BFDBFE", borderRadius: 5, padding: "2px 8px", fontSize: 11, fontWeight: 800 }}>
+                        {s.size}: {s.jumlah} pcs
+                      </span>
+                    ))}
+                  </div>
+                  {(item.item_pendukung_used || []).length > 0 && (
+                    <div style={{ fontSize: 11.5, color: "#475569" }}>
+                      <strong>Bahan Pendukung:</strong> {(item.item_pendukung_used || []).map((a: any) => `${a.nama_item} (${a.qty} ${a.satuan})`).join(", ")}
+                    </div>
+                  )}
+                </div>
+
+                {!hasBlockingError ? (
+                  <label style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: "10px 12px", borderRadius: 10, background: "#ECFDF5", border: "1.5px solid #6EE7B7", cursor: "pointer", fontSize: 12, fontWeight: 700, color: "#065F46" }}>
+                    <input
+                      type="checkbox"
+                      checked={confirmedCheck}
+                      onChange={(e) => setPublishModal((prev) => (prev ? { ...prev, confirmedCheck: e.target.checked } : null))}
+                      style={{ marginTop: 2, width: 16, height: 16, accentColor: "#059669" }}
+                    />
+                    <span>Saya sudah memeriksa seluruh detail &amp; peringatan di atas. Roll kain akan ditandai <strong>HABIS</strong> dan stok potongan diterbitkan ke CMT.</span>
+                  </label>
+                ) : (
+                  <div style={{ padding: "10px 12px", borderRadius: 10, background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", fontSize: 12, fontWeight: 700 }}>
+                    ❌ Tidak dapat diterbitkan karena masih ada data wajib yang belum lengkap. Klik Edit untuk melengkapi terlebih dahulu.
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, paddingTop: 4 }}>
+                  <button
+                    type="button"
+                    disabled={isPublishing}
+                    onClick={() => setPublishModal(null)}
+                    style={{ padding: "10px 18px", borderRadius: 10, border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#475569", fontSize: 13, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Tidak (Batal)
                   </button>
                   <button
-                    type="submit"
-                    form="form-pemotongan"
-                    className="btn btn-primary"
-                    onClick={() => setSubmitStatus("Selesai")}
-                    style={{ padding: "9px 22px", fontSize: 12, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 2px 8px rgba(37,99,235,0.3)", border: "none" }}
+                    type="button"
+                    disabled={hasBlockingError || !confirmedCheck || isPublishing}
+                    onClick={executePublishDraft}
+                    style={{
+                      padding: "10px 22px",
+                      borderRadius: 10,
+                      border: "none",
+                      background: hasBlockingError || !confirmedCheck ? "#94A3B8" : "#059669",
+                      color: "#FFFFFF",
+                      fontSize: 13,
+                      fontWeight: 800,
+                      cursor: hasBlockingError || !confirmedCheck || isPublishing ? "not-allowed" : "pointer",
+                      opacity: isPublishing ? 0.7 : 1,
+                    }}
                   >
-                    <Save size={15} /> Simpan Data Potongan & Terbitkan SPK
+                    {isPublishing ? "Menerbitkan..." : "Ya, Lanjutkan Terbitkan"}
                   </button>
                 </div>
               </div>
