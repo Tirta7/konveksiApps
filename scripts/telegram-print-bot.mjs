@@ -217,12 +217,20 @@ async function registerBotCommands() {
       { command: "menu", description: "Buka menu utama & tombol cepat" },
       { command: "cetak", description: "Cetak Ceklist Potong LQ-310" },
       { command: "ringkasan", description: "Ringkasan operasional harian" },
-      { command: "kain", description: "Cek stok roll kain gudang" },
-      { command: "cmt", description: "Cek beban kerja & tarif CMT" },
-      { command: "potong", description: "SPK Potong terbaru & cetak ulang" },
-      { command: "po", description: "PO / SPK Jahit aktif & cetak" },
-      { command: "hutang", description: "Rekap sisa hutang supplier & CMT" },
-      { command: "riwayat", description: "Riwayat cetak terakhir" },
+      { command: "kain", description: "Semua stok kain & detail roll (Tersedia/Draft/Terpakai)" },
+      { command: "bahan", description: "Semua stok bahan pendukung & aksesoris" },
+      { command: "barang", description: "Semua stok barang jadi & rincian size" },
+      { command: "tukang", description: "Semua tukang potong, total pcs & rekap upah" },
+      { command: "cmt", description: "Semua vendor CMT, beban kerja & tarif" },
+      { command: "potong", description: "Semua SPK Potong (Draft/Terbit) & cetak ulang" },
+      { command: "po", description: "Semua PO / SPK Jahit (Aktif/Selesai) & cetak" },
+      { command: "alur", description: "Progres Alur Produksi (CMT & Washing)" },
+      { command: "pembelian", description: "Semua riwayat PO pembelian kain masuk" },
+      { command: "online", description: "Pesanan penjualan online marketplace" },
+      { command: "hutang", description: "Semua sisa hutang supplier & upah CMT" },
+      { command: "piutang", description: "Piutang pelanggan grosir & escrow marketplace" },
+      { command: "retur", description: "Daftar retur marketplace & online" },
+      { command: "riwayat", description: "Riwayat cetak terakhir dari bot" },
       { command: "status", description: "Status printer LQ-310 & Zebra" },
       { command: "tes", description: "Tes cetak 1 baris ke LQ-310" },
       { command: "reset", description: "Bersihkan antrean printer nyangkut" },
@@ -231,16 +239,23 @@ async function registerBotCommands() {
   });
 }
 
-// ── Ambil Data Master & Hitung Beban CMT ──
+function isPoActive(p) {
+  const st = String(p.status || "").toLowerCase();
+  const cmtSt = String(p.cmt_status || "").toLowerCase();
+  return !p.cmt_selesai && cmtSt !== "selesai" && st !== "closed" && st !== "selesai" && st !== "batal" && st !== "draft";
+}
+
+// ── Ambil Data Master Real-Time & Hitung Beban CMT (Identik dengan Web) ──
 async function fetchMasterData() {
+  const ts = Date.now();
   const [kainRes, tukangRes, katRes, vendorRes, potRes, poRes, pengRes] = await Promise.all([
-    apiFetch("/api/kain"),
-    apiFetch("/api/tukang-potong"),
-    apiFetch("/api/kategori"),
-    apiFetch("/api/vendors"),
-    apiFetch("/api/pemotongan"),
-    apiFetch("/api/po").catch(() => []),
-    apiFetch("/api/pengaturan").catch(() => ({})),
+    apiFetch(`/api/kain?_t=${ts}`),
+    apiFetch(`/api/tukang-potong?_t=${ts}`),
+    apiFetch(`/api/kategori?_t=${ts}`),
+    apiFetch(`/api/vendors?_t=${ts}`),
+    apiFetch(`/api/pemotongan?_t=${ts}`),
+    apiFetch(`/api/po-produksi?_t=${ts}`).catch(() => []),
+    apiFetch(`/api/pengaturan?_t=${ts}`).catch(() => ({})),
   ]);
 
   const allKain = Array.isArray(kainRes) ? kainRes : [];
@@ -254,21 +269,21 @@ async function fetchMasterData() {
   const potList = Array.isArray(potRes) ? potRes : [];
   const poList = Array.isArray(poRes) ? poRes : [];
 
-  // Hitung beban pcs aktif per vendor CMT
+  // Hitung beban PO & pcs aktif per vendor CMT (sama persis dengan halaman Atur Vendor CMT)
   const cmtLoadMap = new Map();
   for (const p of poList) {
-    const st = String(p.status || "").toLowerCase();
-    if (st === "selesai" || st === "batal" || st === "draft") continue;
-    const vid = String(p.vendor_id || "");
-    const totalPcs = Number(p.total_pcs || p.jumlah || 0);
-    const selesai = Number(p.jumlah_selesai || p.disetujui || 0);
+    if (!isPoActive(p)) continue;
+    const vid = String(p.vendorId ?? p.vendor_id ?? "");
+    if (!vid) continue;
+    const totalPcs = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
+    const selesai = Number(p.totalDisetujui ?? p.jumlah_selesai ?? p.totalDiambil ?? 0);
     const sisa = Math.max(0, totalPcs - selesai);
-    if (vid && sisa > 0) {
-      const cur = cmtLoadMap.get(vid) || { pcs: 0, poCount: 0 };
-      cur.pcs += sisa;
-      cur.poCount += 1;
-      cmtLoadMap.set(vid, cur);
-    }
+    const cur = cmtLoadMap.get(vid) || { pcs: 0, totalTerbit: 0, poCount: 0, poNos: [] };
+    cur.pcs += sisa > 0 ? sisa : totalPcs;
+    cur.totalTerbit += totalPcs;
+    cur.poCount += 1;
+    if (p.noPo) cur.poNos.push(p.noPo);
+    cmtLoadMap.set(vid, cur);
   }
 
   const maxDbId = potList.reduce((mx, p) => Math.max(mx, Number(p.id) || 0), 0);
@@ -291,32 +306,35 @@ async function fetchMasterData() {
 function filterSmartCmt(vendorList, modelNama, cmtLoadMap) {
   const cmtOnly = vendorList.filter((v) => {
     if (v.aktif === false) return false;
-    const tipe = String(v.tipe || "CMT").toLowerCase();
+    const tipe = String(v.tipe || "cmt").toLowerCase();
     return tipe.includes("cmt") || tipe.includes("jahit") || !tipe;
   });
   const targetModel = String(modelNama || "").trim().toLowerCase();
   const withRate = cmtOnly
     .map((v) => {
-      let rate = Number(v.tarif_per_pcs || 0);
+      const tarifMap = v.tarifPotongan && typeof v.tarifPotongan === "object" ? v.tarifPotongan : {};
+      let rate = Number(v.hargaPerPcs ?? v.tarif_per_pcs ?? 0);
       let matchedModel = !targetModel;
-      if (targetModel && Array.isArray(v.tarif_model)) {
-        const hit = v.tarif_model.find((tm) => String(tm.model || "").trim().toLowerCase() === targetModel);
-        if (hit) {
-          matchedModel = true;
-          if (Number(hit.tarif) > 0) rate = Number(hit.tarif);
-        }
-      }
-      if (targetModel && !matchedModel && v.tarif_per_model && typeof v.tarif_per_model === "object") {
-        for (const [k, val] of Object.entries(v.tarif_per_model)) {
-          if (String(k).trim().toLowerCase() === targetModel && Number(val) > 0) {
+
+      if (targetModel) {
+        for (const [k, val] of Object.entries(tarifMap)) {
+          if (String(k).trim().toLowerCase() === targetModel) {
             matchedModel = true;
-            rate = Number(val);
+            if (Number(val) > 0) rate = Number(val);
             break;
           }
         }
       }
-      const load = cmtLoadMap?.get(String(v.id)) || { pcs: 0, poCount: 0 };
-      return { ...v, _rate: rate, _matched: matchedModel, _loadPcs: load.pcs, _loadPo: load.poCount };
+      const load = cmtLoadMap?.get(String(v.id)) || { pcs: 0, totalTerbit: 0, poCount: 0, poNos: [] };
+      return {
+        ...v,
+        _rate: rate,
+        _tarifEntries: Object.entries(tarifMap).filter(([, val]) => Number(val) > 0),
+        _matched: matchedModel,
+        _loadPcs: load.pcs,
+        _loadPo: load.poCount,
+        _loadNos: load.poNos,
+      };
     })
     .filter((v) => v._matched);
 
@@ -324,8 +342,16 @@ function filterSmartCmt(vendorList, modelNama, cmtLoadMap) {
     withRate.length > 0
       ? withRate
       : cmtOnly.map((v) => {
-          const load = cmtLoadMap?.get(String(v.id)) || { pcs: 0, poCount: 0 };
-          return { ...v, _rate: Number(v.tarif_per_pcs || 0), _loadPcs: load.pcs, _loadPo: load.poCount };
+          const tarifMap = v.tarifPotongan && typeof v.tarifPotongan === "object" ? v.tarifPotongan : {};
+          const load = cmtLoadMap?.get(String(v.id)) || { pcs: 0, totalTerbit: 0, poCount: 0, poNos: [] };
+          return {
+            ...v,
+            _rate: Number(v.hargaPerPcs ?? v.tarif_per_pcs ?? 0),
+            _tarifEntries: Object.entries(tarifMap).filter(([, val]) => Number(val) > 0),
+            _loadPcs: load.pcs,
+            _loadPo: load.poCount,
+            _loadNos: load.poNos,
+          };
         });
   return list.sort((a, b) => (a._rate || 999999) - (b._rate || 999999));
 }
@@ -359,15 +385,31 @@ function buildMainMenuKeyboard() {
       ],
       [
         { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
-        { text: "🧵 Stok Kain", callback_data: "cmd:kain" },
+        { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
       ],
       [
-        { text: "🏭 Beban CMT", callback_data: "cmd:cmt" },
-        { text: "✂️ SPK Potong", callback_data: "cmd:potong" },
+        { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+        { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
       ],
       [
-        { text: "📋 PO Jahit Aktif", callback_data: "cmd:po" },
-        { text: "💰 Rekap Hutang", callback_data: "cmd:hutang" },
+        { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
+        { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
+      ],
+      [
+        { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
+        { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
+      ],
+      [
+        { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
+        { text: "🛒 Pembelian Kain", callback_data: "belipg:0" },
+      ],
+      [
+        { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
+        { text: "↩️ Retur Online", callback_data: "retpg:0" },
+      ],
+      [
+        { text: "💰 Buku Hutang", callback_data: "hutpg:0" },
+        { text: "💳 Buku Piutang", callback_data: "piupg:0" },
       ],
       [
         { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
@@ -664,11 +706,18 @@ async function sendRingkasan(chatId) {
       return sisa > 0;
     }).length;
 
-    const activePo = master.poList.filter((p) => !["selesai", "batal", "draft"].includes(String(p.status || "").toLowerCase()));
-    const totalActivePcs = activePo.reduce((s, p) => s + Math.max(0, Number(p.total_pcs || p.jumlah || 0) - Number(p.jumlah_selesai || p.disetujui || 0)), 0);
+    const activePo = master.poList.filter((p) => isPoActive(p));
+    const totalActivePcs = activePo.reduce((s, p) => {
+      const tot = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
+      const done = Number(p.totalDisetujui ?? p.jumlah_selesai ?? p.totalDiambil ?? 0);
+      return s + Math.max(0, tot - done);
+    }, 0);
 
     const todayStr = new Date().toISOString().slice(0, 10);
-    const overduePo = activePo.filter((p) => p.target_selesai && p.target_selesai < todayStr).length;
+    const overduePo = activePo.filter((p) => {
+      const dl = p.target_selesai || p.deadline || "";
+      return dl && dl < todayStr;
+    }).length;
 
     const namaUsaha = master.pengaturan?.nama_usaha || "KONVEKSI APPS";
     const text =
@@ -710,37 +759,63 @@ async function sendRingkasan(chatId) {
   }
 }
 
-async function sendStokKain(chatId) {
-  const m = await sendMsg(chatId, "⏳ Memuat katalog stok kain...");
-  const msgId = m?.result?.message_id;
+function buildPaginationRow(prefix, page, totalPages) {
+  if (totalPages <= 1) return null;
+  const row = [];
+  if (page > 0) row.push({ text: "⬅️ Sebelumnya", callback_data: `${prefix}:${page - 1}` });
+  row.push({ text: `📄 ${page + 1} / ${totalPages}`, callback_data: "noop" });
+  if (page < totalPages - 1) row.push({ text: "Berikutnya ➡️", callback_data: `${prefix}:${page + 1}` });
+  return row;
+}
+
+async function sendStokKain(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat seluruh katalog stok kain...");
+    msgId = m?.result?.message_id;
+  }
   try {
     const master = await fetchMasterData();
-    const lines = master.allKain.slice(0, 12).map((k, idx) => {
+    const PER_PAGE = 6;
+    const total = master.allKain.length;
+    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = master.allKain.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((k, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
       const rolls = k.rolls || [];
-      const avail = rolls.filter((r) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0).length;
-      const booked = rolls.filter((r) => !r?.used && r?.booked === true).length;
-      const used = rolls.filter((r) => r?.used === true).length;
-      const meter = Number(k.stok_meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 });
+      const avail = rolls.filter((r) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0);
+      const booked = rolls.filter((r) => !r?.used && r?.booked === true);
+      const used = rolls.filter((r) => r?.used === true);
+      const meterAvail = avail.reduce((s, r) => s + Number(r.meter || 0), 0);
+      const meterBooked = booked.reduce((s, r) => s + Number(r.meter || 0), 0);
+      const meterUsed = used.reduce((s, r) => s + Number(r.meter || 0), 0);
       const harga = Number(k.harga_beli || 0) > 0 ? ` · ${fmtRp(k.harga_beli)}/m` : "";
       return (
-        `${idx + 1}. <b>${escHtml(k.nama_kain)}</b> (${escHtml(k.warna || "-")})\n` +
-        `   └ 🟢 <b>${meter} m</b> (${avail} Roll)` +
-        (booked > 0 ? ` · 🟣 ${booked} Booked` : "") +
-        (used > 0 ? ` · ⚪ ${used} Terpakai` : "") +
-        `${harga}`
+        `${idx}. <b>${escHtml(k.nama_kain)}</b> (${escHtml(k.warna || "-")})${harga}\n` +
+        `   ├ 🟢 Tersedia: <b>${avail.length} Roll</b> (${meterAvail.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m)\n` +
+        `   ├ 🟣 Draft/Booked: <b>${booked.length} Roll</b> (${meterBooked.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m)\n` +
+        `   └ ⚪ Terpakai: <b>${used.length} Roll</b> (${meterUsed.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m)`
       );
     });
 
     const text =
-      `🧵 <b>STOK KAIN GUDANG (${master.allKain.length} Jenis)</b>\n` +
+      `🧵 <b>SEMUA STOK KAIN GUDANG (${total} Jenis · Hal ${safePage + 1}/${totalPages})</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       (lines.length ? lines.join("\n\n") : "<i>Belum ada data kain.</i>") +
-      `\n\nKlik kain di bawah untuk langsung cetak ceklist potong:`;
+      `\n\nKlik kain di bawah untuk <b>lihat rincian roll</b> atau <b>cetak ceklist</b>:`;
 
-    const kbRows = master.kainList.slice(0, 6).map((k) => [
-      { text: `🖨️ Cetak Ceklist: ${k.nama_kain}`, callback_data: `quickkain:${k.id}` },
+    const kbRows = slice.map((k) => [
+      { text: `🔍 Roll: ${k.nama_kain}`, callback_data: `rolls:${k.id}:all:0` },
+      { text: `🖨️ Ceklist`, callback_data: `quickkain:${k.id}` },
     ]);
-    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+    const pgRow = buildPaginationRow("kainpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([
+      { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
 
     if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
     else await sendMsg(chatId, text, { inline_keyboard: kbRows });
@@ -751,28 +826,165 @@ async function sendStokKain(chatId) {
   }
 }
 
-async function sendBebanCmt(chatId) {
-  const m = await sendMsg(chatId, "⏳ Menghitung beban kerja CMT aktif...");
-  const msgId = m?.result?.message_id;
+async function sendDetailRolls(chatId, messageId, kainId, filter = "all", page = 0) {
   try {
     const master = await fetchMasterData();
-    const cmts = filterSmartCmt(master.vendorList, "", master.cmtLoadMap).sort((a, b) => b._loadPcs - a._loadPcs);
-    const lines = cmts.slice(0, 15).map((v, idx) => {
-      const badge = v._loadPcs === 0 ? "🟢 Longgar" : v._loadPcs < 300 ? "🟡 Sedang" : "🔴 Padat";
+    const kain = master.allKain.find((k) => String(k.id) === String(kainId));
+    if (!kain) {
+      await editMsg(chatId, messageId, "❌ Data kain tidak ditemukan.");
+      return;
+    }
+    const allRolls = (kain.rolls || []).map((r, i) => {
+      const status = r?.used ? "used" : r?.booked ? "booked" : "avail";
+      return { ...r, _idx: i + 1, _status: status };
+    });
+    const cntAvail = allRolls.filter((r) => r._status === "avail").length;
+    const cntBooked = allRolls.filter((r) => r._status === "booked").length;
+    const cntUsed = allRolls.filter((r) => r._status === "used").length;
+
+    const filtered = filter === "all" ? allRolls : allRolls.filter((r) => r._status === filter);
+    const PER_PAGE = 25;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = filtered.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const filterLabel =
+      filter === "avail" ? "🟢 Tersedia" : filter === "booked" ? "🟣 Booked (Draft)" : filter === "used" ? "⚪ Terpakai" : "📋 Semua Roll";
+
+    const lines = slice.map((r) => {
+      const icon = r._status === "avail" ? "🟢" : r._status === "booked" ? "🟣" : "⚪";
+      const stTxt = r._status === "avail" ? "Tersedia" : r._status === "booked" ? `Draft ${r.booked_po || ""}` : `Terpakai ${r.used_po || ""}`;
+      const mVal = Number(r.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 });
+      return `${icon} <b>#${r._idx}</b> · <code>${mVal} m</code> — ${escHtml(stTxt.trim())}`;
+    });
+
+    const totalM = filtered.reduce((s, r) => s + Number(r.meter || 0), 0);
+    const text =
+      `🔍 <b>RINCIAN ROLL: ${escHtml(kain.nama_kain)}</b>\n` +
+      `Filter: <b>${filterLabel}</b> (${filtered.length} Roll · ${totalM.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m)\n` +
+      `Ringkasan: 🟢 ${cntAvail} Tersedia · 🟣 ${cntBooked} Draft · ⚪ ${cntUsed} Terpakai\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n") : "<i>Tidak ada roll pada filter ini.</i>") +
+      `\n\n<i>Halaman ${safePage + 1} dari ${totalPages}</i>`;
+
+    const kbRows = [
+      [
+        { text: `${filter === "all" ? "• " : ""}Semua (${allRolls.length})`, callback_data: `rolls:${kain.id}:all:0` },
+        { text: `${filter === "avail" ? "• " : ""}🟢 Tersedia (${cntAvail})`, callback_data: `rolls:${kain.id}:avail:0` },
+      ],
+      [
+        { text: `${filter === "booked" ? "• " : ""}🟣 Draft (${cntBooked})`, callback_data: `rolls:${kain.id}:booked:0` },
+        { text: `${filter === "used" ? "• " : ""}⚪ Terpakai (${cntUsed})`, callback_data: `rolls:${kain.id}:used:0` },
+      ],
+    ];
+    const pgRow = buildPaginationRow(`rolls:${kain.id}:${filter}`, safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([
+      { text: "🖨️ Cetak Ceklist Kain Ini", callback_data: `quickkain:${kain.id}` },
+      { text: "⬅️ Kembali ke Kain", callback_data: "kainpg:0" },
+    ]);
+
+    await editMsg(chatId, messageId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat rincian roll: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+async function sendBahanPendukung(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat seluruh stok bahan pendukung & aksesoris...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const itemsRes = await apiFetch(`/api/item-pendukung?_t=${Date.now()}`);
+    const list = Array.isArray(itemsRes) ? itemsRes : [];
+    const PER_PAGE = 12;
+    const totalPages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = list.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((it, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
+      const stok = Number(it.stok || 0);
+      const minStok = Number(it.stok_minimum || 0);
+      const icon = stok <= 0 ? "🔴" : minStok > 0 && stok <= minStok ? "🟡" : "🟢";
+      const harga = Number(it.harga_beli || 0) > 0 ? ` · ${fmtRp(it.harga_beli)}/${escHtml(it.satuan || "pcs")}` : "";
       return (
-        `${idx + 1}. <b>${escHtml(v.nama)}</b> ${badge}\n` +
-        `   └ Beban: <b>${fmtNum(v._loadPcs)} pcs</b> (${v._loadPo} PO aktif)` +
-        (v._rate > 0 ? ` · Tarif: ${fmtRp(v._rate)}/pcs` : "")
+        `${idx}. ${icon} <b>${escHtml(it.nama)}</b> [${escHtml(it.kategori || "-")}]\n` +
+        `   └ Stok: <b>${fmtNum(stok)} ${escHtml(it.satuan || "pcs")}</b>${harga}`
+      );
+    });
+
+    const text =
+      `🧷 <b>SEMUA BAHAN PENDUKUNG &amp; AKSESORIS (${list.length} Item · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Belum ada data bahan pendukung.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("bahanpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([
+      { text: "🧵 Semua Kain & Roll", callback_data: "kainpg:0" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat bahan pendukung: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendBebanCmt(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Menghitung beban kerja seluruh CMT real-time...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const master = await fetchMasterData();
+    const cmts = filterSmartCmt(master.vendorList, "", master.cmtLoadMap).sort(
+      (a, b) => b._loadPo - a._loadPo || b._loadPcs - a._loadPcs
+    );
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(cmts.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = cmts.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((v, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
+      const badge = v._loadPo === 0 ? "🟢 Longgar" : v._loadPo <= 2 ? "🟡 Sedang" : "🔴 Padat";
+      const tarifStr =
+        v._tarifEntries.length > 0
+          ? v._tarifEntries.map(([k, val]) => `${k}: ${fmtRp(val)}`).join(" · ")
+          : v._rate > 0
+            ? `Default: ${fmtRp(v._rate)}/pcs`
+            : "Belum diatur";
+      return (
+        `${idx}. <b>${escHtml(v.nama)}</b> ${badge}\n` +
+        `   ├ PO Aktif: <b>${v._loadPo} PO</b> (<b>${fmtNum(v._loadPcs)} pcs</b>)\n` +
+        `   └ Tarif: <i>${escHtml(tarifStr)}</i>`
       );
     });
     const text =
-      `🏭 <b>BEBAN KERJA & TARIF MITRA CMT (${cmts.length})</b>\n` +
+      `🏭 <b>SEMUA MITRA CMT — BEBAN &amp; TARIF (${cmts.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       (lines.length ? lines.join("\n\n") : "<i>Belum ada vendor CMT aktif.</i>");
 
-    const kb = { inline_keyboard: [[{ text: "🖨️ Cetak Ceklist", callback_data: "qty:1" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
-    if (msgId) await editMsg(chatId, msgId, text, kb);
-    else await sendMsg(chatId, text, kb);
+    const kbRows = [];
+    const pgRow = buildPaginationRow("cmtpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([
+      { text: "🔄 Refresh", callback_data: `cmtpg:${safePage}` },
+      { text: "🖨️ Cetak Ceklist", callback_data: "qty:1" },
+    ]);
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
   } catch (e) {
     const err = `❌ Gagal memuat beban CMT: <code>${escHtml(e.message)}</code>`;
     if (msgId) await editMsg(chatId, msgId, err);
@@ -780,13 +992,30 @@ async function sendBebanCmt(chatId) {
   }
 }
 
-async function sendDaftarPotong(chatId) {
-  const m = await sendMsg(chatId, "⏳ Memuat SPK Potong terbaru...");
-  const msgId = m?.result?.message_id;
+async function sendDaftarPotong(chatId, messageId = null, filter = "all", page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat seluruh SPK Potong...");
+    msgId = m?.result?.message_id;
+  }
   try {
     const master = await fetchMasterData();
-    const sorted = [...master.potList].sort((a, b) => Number(b.id || 0) - Number(a.id || 0)).slice(0, 8);
-    const lines = sorted.map((p) => {
+    const allSorted = [...master.potList].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const cntDraft = allSorted.filter((p) => p.status === "Draft").length;
+    const cntTerbit = allSorted.filter((p) => p.status !== "Draft").length;
+    const filtered =
+      filter === "draft"
+        ? allSorted.filter((p) => p.status === "Draft")
+        : filter === "terbit"
+          ? allSorted.filter((p) => p.status !== "Draft")
+          : allSorted;
+
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = filtered.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((p) => {
       const no = formatPoNo(p.id);
       const totalPcs = (p.sizeBreakdown || []).reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
       const icon = p.status === "Draft" ? "🟡 Draft" : "🟢 Terbit";
@@ -797,20 +1026,29 @@ async function sendDaftarPotong(chatId) {
     });
 
     const text =
-      `✂️ <b>SPK POTONG TERBARU (${sorted.length})</b>\n` +
+      `✂️ <b>SEMUA SPK POTONG (${filtered.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `Ringkasan: 🟡 ${cntDraft} Draft · 🟢 ${cntTerbit} Terbit\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      (lines.length ? lines.join("\n\n") : "<i>Belum ada data pemotongan.</i>") +
-      `\n\nKlik tombol di bawah untuk <b>cetak ulang SPK Potong</b> ke Epson LQ-310:`;
+      (lines.length ? lines.join("\n\n") : "<i>Tidak ada data pemotongan pada filter ini.</i>") +
+      `\n\nKlik tombol untuk <b>cetak ulang SPK Potong</b> ke LQ-310:`;
 
-    const kbRows = [];
-    for (let i = 0; i < sorted.length; i += 2) {
+    const kbRows = [
+      [
+        { text: `${filter === "all" ? "• " : ""}Semua (${allSorted.length})`, callback_data: "potpg:all:0" },
+        { text: `${filter === "draft" ? "• " : ""}🟡 Draft (${cntDraft})`, callback_data: "potpg:draft:0" },
+        { text: `${filter === "terbit" ? "• " : ""}🟢 Terbit (${cntTerbit})`, callback_data: "potpg:terbit:0" },
+      ],
+    ];
+    for (let i = 0; i < slice.length; i += 2) {
       kbRows.push(
-        sorted.slice(i, i + 2).map((p) => ({
+        slice.slice(i, i + 2).map((p) => ({
           text: `🖨️ ${formatPoNo(p.id)}`,
           callback_data: `printpot:${p.id}`,
         }))
       );
     }
+    const pgRow = buildPaginationRow(`potpg:${filter}`, safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
     kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
 
     if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
@@ -871,43 +1109,70 @@ async function printExistingSpkPotong(chatId, messageId, potId) {
   }
 }
 
-async function sendDaftarPo(chatId) {
-  const m = await sendMsg(chatId, "⏳ Memuat PO / SPK Jahit aktif...");
-  const msgId = m?.result?.message_id;
+async function sendDaftarPo(chatId, messageId = null, filter = "aktif", page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat seluruh PO / SPK Jahit...");
+    msgId = m?.result?.message_id;
+  }
   try {
     const master = await fetchMasterData();
-    const active = master.poList
-      .filter((p) => !["selesai", "batal"].includes(String(p.status || "").toLowerCase()))
-      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
-      .slice(0, 8);
+    const allSorted = [...master.poList].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const cntAktif = allSorted.filter((p) => isPoActive(p)).length;
+    const cntSelesai = allSorted.length - cntAktif;
+    const filtered =
+      filter === "aktif"
+        ? allSorted.filter((p) => isPoActive(p))
+        : filter === "selesai"
+          ? allSorted.filter((p) => !isPoActive(p))
+          : allSorted;
 
-    const lines = active.map((p) => {
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = filtered.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((p) => {
       const no = p.noPo || `PO-${p.id}`;
-      const tot = Number(p.total_pcs || p.jumlah || 0);
-      const done = Number(p.jumlah_selesai || p.disetujui || 0);
+      const vendorObj = master.vendorList.find((v) => Number(v.id) === Number(p.vendorId ?? p.vendor_id));
+      const vNama = vendorObj?.nama || p.vendor_nama || p.vendorNama || "-";
+      const tot = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
+      const done = Number(p.totalDisetujui ?? p.jumlah_selesai ?? 0);
+      const pct = tot > 0 ? Math.round((done / tot) * 100) : 0;
+      const dl = p.target_selesai || p.deadline || "";
+      const icon = isPoActive(p) ? "🔵" : "✅";
       return (
-        `• <code>${escHtml(no)}</code> · <b>${escHtml(p.vendor_nama || "-")}</b>\n` +
-        `  ${escHtml(p.model || p.nama_barang || "-")} · <b>${fmtNum(done)}/${fmtNum(tot)} pcs</b>` +
-        (p.target_selesai ? ` · Target: ${escHtml(p.target_selesai)}` : "")
+        `${icon} <code>${escHtml(no)}</code> · <b>${escHtml(vNama)}</b>\n` +
+        `  ${escHtml(p.model || p.nama_barang || "-")} · <b>${fmtNum(done)}/${fmtNum(tot)} pcs</b> (${pct}%)` +
+        (dl ? ` · Target: ${escHtml(dl)}` : "")
       );
     });
 
     const text =
-      `📋 <b>PO / SPK JAHIT AKTIF (${active.length})</b>\n` +
+      `📋 <b>SEMUA PO / SPK JAHIT (${filtered.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `Ringkasan: 🔵 ${cntAktif} Aktif · ✅ ${cntSelesai} Selesai\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      (lines.length ? lines.join("\n\n") : "<i>Tidak ada PO Jahit aktif.</i>") +
+      (lines.length ? lines.join("\n\n") : "<i>Tidak ada PO pada filter ini.</i>") +
       `\n\nKlik tombol untuk cetak SPK Jahit ke Epson LQ-310:`;
 
-    const kbRows = [];
-    for (let i = 0; i < active.length; i += 2) {
+    const kbRows = [
+      [
+        { text: `${filter === "aktif" ? "• " : ""}🔵 Aktif (${cntAktif})`, callback_data: "popg:aktif:0" },
+        { text: `${filter === "selesai" ? "• " : ""}✅ Selesai (${cntSelesai})`, callback_data: "popg:selesai:0" },
+        { text: `${filter === "all" ? "• " : ""}Semua (${allSorted.length})`, callback_data: "popg:all:0" },
+      ],
+    ];
+    for (let i = 0; i < slice.length; i += 2) {
       kbRows.push(
-        active.slice(i, i + 2).map((p) => ({
+        slice.slice(i, i + 2).map((p) => ({
           text: `🖨️ ${p.noPo || `PO-${p.id}`}`,
           callback_data: `printpo:${p.id}`,
         }))
       );
     }
-    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+    const pgRow = buildPaginationRow(`popg:${filter}`, safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `popg:${filter}:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
 
     if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
     else await sendMsg(chatId, text, { inline_keyboard: kbRows });
@@ -925,8 +1190,10 @@ async function printExistingPoJahit(chatId, messageId, poId) {
     if (!bridge?.detectedLq310) throw new Error("Printer Epson LQ-310 belum terdeteksi di Print Bridge");
     const po = master.poList.find((p) => String(p.id) === String(poId));
     if (!po) throw new Error("Data PO Jahit tidak ditemukan");
-    const vendor = master.vendorList.find((v) => String(v.id) === String(po.vendor_id)) || { nama: po.vendor_nama || "-" };
-    const pemotongan = po.pemotongan_id ? master.potList.find((pt) => String(pt.id) === String(po.pemotongan_id)) : null;
+    const vendor = master.vendorList.find((v) => String(v.id) === String(po.vendorId ?? po.vendor_id)) || { nama: po.vendor_nama || "-" };
+    const pemotongan = (po.pemotonganId ?? po.pemotongan_id)
+      ? master.potList.find((pt) => String(pt.id) === String(po.pemotonganId ?? po.pemotongan_id))
+      : null;
 
     const gen = await apiFetch("/api/print-lq310", {
       method: "POST",
@@ -966,40 +1233,59 @@ async function printExistingPoJahit(chatId, messageId, poId) {
   }
 }
 
-async function sendRekapHutang(chatId) {
-  const m = await sendMsg(chatId, "⏳ Menghitung rekap Buku Hutang...");
-  const msgId = m?.result?.message_id;
+async function sendRekapHutang(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Menghitung seluruh rekap Buku Hutang real-time...");
+    msgId = m?.result?.message_id;
+  }
   try {
-    const hutangRes = await apiFetch("/api/hutang");
-    const list = Array.isArray(hutangRes) ? hutangRes : Array.isArray(hutangRes?.hutang) ? hutangRes.hutang : [];
-    const belumLunas = list.filter((h) => {
-      const sisa = Number(h.sisa_hutang ?? (Number(h.total_tagihan || h.nominal || 0) - Number(h.sudah_dibayar || 0)));
-      return sisa > 0 && String(h.status || "").toLowerCase() !== "lunas";
-    });
+    const res = await apiFetch(`/api/hutang?includeUpah=true&_t=${Date.now()}`);
+    const ring = res?.ringkasan || {};
+    const rekapSup = (Array.isArray(res?.rekapSupplier) ? res.rekapSupplier : []).filter((s) => Number(s.sisa_hutang || 0) > 0);
+    const upahList = (Array.isArray(res?.hutangUpah) ? res.hutangUpah : []).filter((u) => Number(u.sisaHutang || 0) > 0);
 
-    const perSupplier = new Map();
-    let grandTotal = 0;
-    for (const h of belumLunas) {
-      const sisa = Math.max(0, Number(h.sisa_hutang ?? (Number(h.total_tagihan || h.nominal || 0) - Number(h.sudah_dibayar || 0))));
-      const nama = h.supplier_nama || h.vendor_nama || h.nama_pihak || "Lainnya";
-      grandTotal += sisa;
-      perSupplier.set(nama, (perSupplier.get(nama) || 0) + sisa);
-    }
+    const combined = [
+      ...rekapSup.map((s) => ({
+        tag: "🧵 Supplier",
+        nama: s.supplier_nama,
+        sisa: Number(s.sisa_hutang || 0),
+        extra: `${s.po_belum_lunas || 0} PO belum lunas`,
+      })),
+      ...upahList.map((u) => ({
+        tag: "🏭 Upah CMT",
+        nama: u.namaVendor,
+        sisa: Number(u.sisaHutang || 0),
+        extra: `${fmtNum(u.totalPcsSelesai || 0)} pcs selesai`,
+      })),
+    ];
 
-    const topLines = [...perSupplier.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([nama, val], i) => `${i + 1}. <b>${escHtml(nama)}</b>: ${fmtRp(val)}`);
+    const PER_PAGE = 12;
+    const totalPages = Math.max(1, Math.ceil(combined.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = combined.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map(
+      (row, i) => `${safePage * PER_PAGE + i + 1}. ${row.tag} <b>${escHtml(row.nama)}</b>\n   └ <b>${fmtRp(row.sisa)}</b> <i>(${escHtml(row.extra)})</i>`
+    );
 
     const text =
-      `💰 <b>REKAP BUKU HUTANG BELUM LUNAS</b>\n` +
+      `💰 <b>SEMUA REKAP BUKU HUTANG (${combined.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `Total Sisa Tagihan: <b>${fmtRp(grandTotal)}</b> (${belumLunas.length} nota)\n\n` +
-      (topLines.length ? topLines.join("\n") : "🟢 <i>Semua tagihan sudah lunas!</i>");
+      `• Total Sisa Hutang : <b>${fmtRp(ring.totalSisaHutang || 0)}</b>\n` +
+      `• Supplier Kain     : <b>${fmtRp(ring.sisaSupplier || 0)}</b> (${rekapSup.length})\n` +
+      `• Upah CMT &amp; Vendor : <b>${fmtRp(ring.sisaUpah || 0)}</b> (${upahList.length})\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "🟢 <i>Semua tagihan sudah lunas!</i>");
 
-    const kb = { inline_keyboard: [[{ text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
-    if (msgId) await editMsg(chatId, msgId, text, kb);
-    else await sendMsg(chatId, text, kb);
+    const kbRows = [];
+    const pgRow = buildPaginationRow("hutpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `hutpg:${safePage}` }, { text: "📊 Ringkasan", callback_data: "cmd:ringkasan" }]);
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
   } catch (e) {
     const err = `⚠️ Rekap hutang tidak bisa dimuat (pastikan akun login di config adalah Owner):\n<code>${escHtml(e.message)}</code>`;
     if (msgId) await editMsg(chatId, msgId, err);
@@ -1016,6 +1302,372 @@ async function sendRiwayatCetak(chatId) {
       (lines.length ? lines.join("\n\n") : "<i>Belum ada riwayat cetak dari bot.</i>"),
     { inline_keyboard: [[{ text: "🖨️ Cetak Ceklist", callback_data: "qty:1" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
   );
+}
+
+// ── Modul Tambahan Real-Time (Barang Jadi, Tukang Potong, Alur, Pembelian, Online, Piutang, Retur) ──
+async function sendStokBarangJadi(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat semua stok Barang Jadi...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/barang?_t=${Date.now()}`);
+    const list = Array.isArray(res) ? res : [];
+    const totalAllPcs = list.reduce((s, b) => s + Number(b.stok || 0), 0);
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = list.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((b, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
+      const stok = Number(b.stok || 0);
+      const sizeArr = Array.isArray(b.sizes) ? b.sizes.filter((x) => Number(x.jumlah || x.sisa || 0) > 0) : [];
+      const sizeStr = sizeArr.length
+        ? sizeArr.map((x) => `${x.size}:${x.jumlah ?? x.sisa}`).join(" · ")
+        : "Belum ada rincian size";
+      const harga = Number(b.harga_jual || 0) > 0 ? ` · ${fmtRp(b.harga_jual)}` : "";
+      return (
+        `${idx}. <b>${escHtml(b.nama_barang || b.nama || "-")}</b>${b.kode ? ` <code>${escHtml(b.kode)}</code>` : ""}\n` +
+        `   ├ Stok: <b>${fmtNum(stok)} pcs</b>${harga}\n` +
+        `   └ Size: <i>${escHtml(sizeStr)}</i>`
+      );
+    });
+
+    const text =
+      `📦 <b>SEMUA STOK BARANG JADI (${list.length} Produk · ${fmtNum(totalAllPcs)} pcs · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Belum ada data barang jadi.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("brgpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `brgpg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Barang Jadi: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendTukangPotong(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Menghitung rekap Tukang Potong & upah...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const master = await fetchMasterData();
+    const rows = master.tukangList.map((t) => {
+      const pots = master.potList.filter((p) => String(p.tukang_potong_id) === String(t.id));
+      const terbit = pots.filter((p) => p.status !== "Draft");
+      const draft = pots.filter((p) => p.status === "Draft");
+      const totalPcsTerbit = terbit.reduce(
+        (s, p) => s + (p.sizeBreakdown || []).reduce((s2, x) => s2 + (Number(x.jumlah) || 0), 0),
+        0
+      );
+      const tarif = Number(t.tarif_per_pcs || 0);
+      return {
+        ...t,
+        _terbitCount: terbit.length,
+        _draftCount: draft.length,
+        _totalPcs: totalPcsTerbit,
+        _tarif: tarif,
+        _totalUpah: tarif * totalPcsTerbit,
+      };
+    });
+
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = rows.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((t, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
+      return (
+        `${idx}. <b>${escHtml(t.nama)}</b>${t.kode ? ` <code>[${escHtml(t.kode)}]</code>` : ""}\n` +
+        `   ├ SPK: <b>${t._terbitCount} Terbit</b>${t._draftCount > 0 ? ` · ${t._draftCount} Draft` : ""} · Total: <b>${fmtNum(t._totalPcs)} pcs</b>\n` +
+        `   └ Tarif: <b>${t._tarif > 0 ? `${fmtRp(t._tarif)}/pcs` : "Belum diatur"}</b>` +
+        (t._totalUpah > 0 ? ` · Est. Upah: <b>${fmtRp(t._totalUpah)}</b>` : "")
+      );
+    });
+
+    const text =
+      `✂️ <b>SEMUA TUKANG POTONG &amp; REKAP UPAH (${rows.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Belum ada data tukang potong.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("tkpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `tkpg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Tukang Potong: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendAlurProduksi(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat progres Alur Produksi real-time...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const master = await fetchMasterData();
+    const active = master.poList
+      .filter((p) => isPoActive(p))
+      .sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+    const PER_PAGE = 7;
+    const totalPages = Math.max(1, Math.ceil(active.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = active.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((p) => {
+      const no = p.noPo || `PO-${p.id}`;
+      const vendorObj = master.vendorList.find((v) => Number(v.id) === Number(p.vendorId ?? p.vendor_id));
+      const vNama = vendorObj?.nama || p.vendor_nama || "-";
+      const tot = Number(p.jumlahTerbit || 0);
+      const pctCmt = Number(p.pctCmt ?? 0);
+      const pctAcc = Number(p.pctDisetujui ?? 0);
+      const pctWash = Number(p.pctWashing ?? 0);
+      const pctWashAcc = Number(p.pctWashingACC ?? 0);
+      return (
+        `🔄 <code>${escHtml(no)}</code> · <b>${escHtml(p.model || p.nama_barang || "-")}</b> (${fmtNum(tot)} pcs)\n` +
+        `   ├ CMT: <b>${escHtml(vNama)}</b> · Lapor ${pctCmt}% · ACC ${pctAcc}%\n` +
+        `   └ Washing: Kirim ${pctWash}% · Selesai ${pctWashAcc}%` +
+        (p.target_selesai ? ` · Target: ${escHtml(p.target_selesai)}` : "")
+      );
+    });
+
+    const text =
+      `🔄 <b>ALUR PRODUKSI AKTIF (${active.length} PO · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Tidak ada PO produksi yang sedang berjalan.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("alurpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `alurpg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Alur Produksi: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendPembelianKain(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat semua riwayat PO Pembelian Kain...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/pembelian?_t=${Date.now()}`);
+    const list = Array.isArray(res) ? res : [];
+    const PER_PAGE = 7;
+    const totalPages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = list.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((p) => {
+      const uid = p.uid || `POK-${String(p.id || 0).padStart(4, "0")}`;
+      const items = Array.isArray(p.items) ? p.items : [];
+      const totalRoll = items.reduce((s, it) => s + Number(it.roll || (it.roll_details || []).length || 0), 0);
+      const totalM = items.reduce((s, it) => s + Number(it.meter || 0), 0);
+      const totalRp = Number(p.total_belanja || items.reduce((s, it) => s + Number(it.subtotal || 0), 0));
+      const kainSummary = items.map((it) => it.nama_kain).filter(Boolean).join(", ") || "-";
+      return (
+        `🛒 <code>${escHtml(uid)}</code> (${escHtml(p.tanggal || "-")}) · <b>${escHtml(p.supplier_nama || "-")}</b>\n` +
+        `   ├ ${escHtml(kainSummary)} · <b>${totalRoll} Roll</b> (${totalM.toLocaleString("id-ID", { maximumFractionDigits: 1 })} m)\n` +
+        `   └ <b>${fmtRp(totalRp)}</b> · ${escHtml(p.metode_pembayaran || "-")} · ${escHtml(p.status || "-")}`
+      );
+    });
+
+    const text =
+      `🛒 <b>SEMUA PO PEMBELIAN KAIN (${list.length} PO · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Belum ada riwayat pembelian kain.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("belipg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `belipg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Pembelian Kain: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendPenjualanOnline(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat pesanan Penjualan Online Marketplace...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/penjualan-online?grouped=1&_t=${Date.now()}`);
+    const list = (Array.isArray(res) ? res : []).sort((a, b) => String(b.order_date || b.tanggal || "").localeCompare(String(a.order_date || a.tanggal || "")));
+    const totalPcs = list.reduce((s, o) => s + Number(o.total_qty || 0), 0);
+    const totalOmzet = list.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+    const belumScan = list.filter((o) => String(o.status_kemas || "").toLowerCase().includes("belum")).length;
+
+    const PER_PAGE = 7;
+    const totalPages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = list.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((o) => {
+      const mp = o.shop_name || o.marketplace || o.platform || "Online";
+      const icon = String(o.status_kemas || "").toLowerCase().includes("belum") ? "🟡" : "🟢";
+      return (
+        `${icon} <code>${escHtml(o.order_id || "-")}</code> · <b>${escHtml(mp)}</b>\n` +
+        `   ├ ${fmtNum(o.total_qty || 0)} pcs · <b>${fmtRp(o.total_amount || 0)}</b>\n` +
+        `   └ Status: <i>${escHtml(o.status || "-")}</i> · Kemas: <b>${escHtml(o.status_kemas || "-")}</b>`
+      );
+    });
+
+    const text =
+      `🛍️ <b>PENJUALAN ONLINE MARKETPLACE (${list.length} Order · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `Total: <b>${fmtNum(totalPcs)} pcs</b> · <b>${fmtRp(totalOmzet)}</b> · Belum Scan: <b>${belumScan}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "<i>Belum ada data pesanan online.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("onlpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `onlpg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Penjualan Online: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendPiutang(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat Buku Piutang & Escrow Marketplace...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/piutang?_t=${Date.now()}`);
+    const sum = res?.summary || {};
+    const grosir = (Array.isArray(res?.grosir) ? res.grosir : []).filter((p) => Number(p.sisa || 0) > 0);
+    const escrow = Array.isArray(res?.escrowPerToko) ? res.escrowPerToko : [];
+
+    const combined = [
+      ...grosir.map((g) => ({
+        tag: g.is_overdue ? "🔴 Jatuh Tempo" : "💳 Grosir",
+        nama: `${g.pelanggan_nama || "-"} (${g.no_faktur || "-"})`,
+        nilai: Number(g.sisa || 0),
+        extra: `JT: ${g.jatuh_tempo || "-"}`,
+      })),
+      ...escrow.map((e) => ({
+        tag: "🛍️ Escrow",
+        nama: e.shop_name || e.marketplace || "Marketplace",
+        nilai: Number(e.total_escrow || 0),
+        extra: `${e.orders || 0} order · ${fmtNum(e.pcs || 0)} pcs`,
+      })),
+    ];
+
+    const PER_PAGE = 10;
+    const totalPages = Math.max(1, Math.ceil(combined.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = combined.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map(
+      (r, i) => `${safePage * PER_PAGE + i + 1}. ${r.tag} <b>${escHtml(r.nama)}</b>\n   └ <b>${fmtRp(r.nilai)}</b> <i>(${escHtml(r.extra)})</i>`
+    );
+
+    const text =
+      `💳 <b>BUKU PIUTANG &amp; ESCROW (Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• Total Piutang : <b>${fmtRp(sum.totalPiutang || 0)}</b>\n` +
+      `• Grosir        : <b>${fmtRp(sum.totalGrosir || 0)}</b> (${sum.fakturBelumLunas || 0} faktur, ${sum.fakturJatuhTempo || 0} lewat JT)\n` +
+      `• Escrow Online : <b>${fmtRp(sum.totalEscrow || 0)}</b> (${sum.pesananEscrow || 0} order)\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "🟢 <i>Tidak ada piutang aktif.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("piupg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `piupg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `⚠️ Buku Piutang tidak bisa dimuat (pastikan akun login di config adalah Owner):\n<code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function sendReturOnline(chatId, messageId = null, page = 0) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat data Retur Marketplace...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/retur-marketplace?_t=${Date.now()}`);
+    const list = Array.isArray(res?.list)
+      ? res.list
+      : Array.isArray(res?.retur_marketplace)
+        ? res.retur_marketplace
+        : Array.isArray(res)
+          ? res
+          : [];
+    const PER_PAGE = 8;
+    const totalPages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const slice = list.slice(safePage * PER_PAGE, (safePage + 1) * PER_PAGE);
+
+    const lines = slice.map((r, i) => {
+      const idx = safePage * PER_PAGE + i + 1;
+      return (
+        `${idx}. <code>${escHtml(r.order_id || r.kode || "-")}</code> · <b>${escHtml(r.nama_barang || r.product_name || "-")}</b>\n` +
+        `   └ Status: <b>${escHtml(r.status || r.kondisi || "-")}</b>` +
+        (r.alasan ? ` · <i>${escHtml(r.alasan)}</i>` : "")
+      );
+    });
+
+    const text =
+      `↩️ <b>SEMUA DATA RETUR MARKETPLACE (${list.length} · Hal ${safePage + 1}/${totalPages})</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      (lines.length ? lines.join("\n\n") : "🟢 <i>Tidak ada data retur marketplace.</i>");
+
+    const kbRows = [];
+    const pgRow = buildPaginationRow("retpg", safePage, totalPages);
+    if (pgRow) kbRows.push(pgRow);
+    kbRows.push([{ text: "🔄 Refresh", callback_data: `retpg:${safePage}` }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat Retur Marketplace: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
 }
 
 async function sendMainMenu(chatId) {
@@ -1076,11 +1728,19 @@ async function handleMessage(msg) {
     return;
   }
   if (text === "/ringkasan") return sendRingkasan(chatId);
-  if (text === "/kain") return sendStokKain(chatId);
-  if (text === "/cmt") return sendBebanCmt(chatId);
-  if (text === "/potong") return sendDaftarPotong(chatId);
-  if (text === "/po") return sendDaftarPo(chatId);
-  if (text === "/hutang") return sendRekapHutang(chatId);
+  if (text === "/kain") return sendStokKain(chatId, null, 0);
+  if (text === "/bahan") return sendBahanPendukung(chatId, null, 0);
+  if (text === "/barang") return sendStokBarangJadi(chatId, null, 0);
+  if (text === "/tukang") return sendTukangPotong(chatId, null, 0);
+  if (text === "/cmt") return sendBebanCmt(chatId, null, 0);
+  if (text === "/potong") return sendDaftarPotong(chatId, null, "all", 0);
+  if (text === "/po") return sendDaftarPo(chatId, null, "aktif", 0);
+  if (text === "/alur") return sendAlurProduksi(chatId, null, 0);
+  if (text === "/pembelian") return sendPembelianKain(chatId, null, 0);
+  if (text === "/online") return sendPenjualanOnline(chatId, null, 0);
+  if (text === "/hutang") return sendRekapHutang(chatId, null, 0);
+  if (text === "/piutang") return sendPiutang(chatId, null, 0);
+  if (text === "/retur") return sendReturOnline(chatId, null, 0);
   if (text === "/riwayat") return sendRiwayatCetak(chatId);
 
   if (text === "/status") {
@@ -1163,10 +1823,58 @@ async function handleCallback(cb) {
 
   if (!chatId || !isAuthorized(chatId)) return;
 
+  if (data === "noop") return;
+
   if (data === "cancel") {
     sessions.delete(chatId);
     await editMsg(chatId, messageId, "❌ Dibatalkan. Ketik angka (misal <code>2</code>) atau <code>/menu</code>.");
     return;
+  }
+
+  if (data.startsWith("kainpg:")) {
+    return sendStokKain(chatId, messageId, Number(data.slice(7)) || 0);
+  }
+  if (data.startsWith("rolls:")) {
+    const [, kainId, flt, pg] = data.split(":");
+    return sendDetailRolls(chatId, messageId, kainId, flt || "all", Number(pg) || 0);
+  }
+  if (data.startsWith("bahanpg:")) {
+    return sendBahanPendukung(chatId, messageId, Number(data.slice(8)) || 0);
+  }
+  if (data.startsWith("cmtpg:")) {
+    return sendBebanCmt(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+  if (data.startsWith("potpg:")) {
+    const [, flt, pg] = data.split(":");
+    return sendDaftarPotong(chatId, messageId, flt || "all", Number(pg) || 0);
+  }
+  if (data.startsWith("popg:")) {
+    const [, flt, pg] = data.split(":");
+    return sendDaftarPo(chatId, messageId, flt || "aktif", Number(pg) || 0);
+  }
+  if (data.startsWith("hutpg:")) {
+    return sendRekapHutang(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+  if (data.startsWith("brgpg:")) {
+    return sendStokBarangJadi(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+  if (data.startsWith("tkpg:")) {
+    return sendTukangPotong(chatId, messageId, Number(data.slice(5)) || 0);
+  }
+  if (data.startsWith("alurpg:")) {
+    return sendAlurProduksi(chatId, messageId, Number(data.slice(7)) || 0);
+  }
+  if (data.startsWith("belipg:")) {
+    return sendPembelianKain(chatId, messageId, Number(data.slice(7)) || 0);
+  }
+  if (data.startsWith("onlpg:")) {
+    return sendPenjualanOnline(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+  if (data.startsWith("piupg:")) {
+    return sendPiutang(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+  if (data.startsWith("retpg:")) {
+    return sendReturOnline(chatId, messageId, Number(data.slice(6)) || 0);
   }
 
   if (data.startsWith("cmd:")) {
