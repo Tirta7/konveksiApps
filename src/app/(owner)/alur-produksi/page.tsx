@@ -215,10 +215,25 @@ export default function AlurProduksiPage() {
   };
 
   // Modal Atur Pembagian Warna & Model Washing
+  const [kategoriList, setKategoriList] = useState<any[]>([]);
   const [washingWarnaModal, setWashingWarnaModal] = useState<{ tf: any; po: any } | null>(null);
   const [washingWarnaRows, setWashingWarnaRows] = useState<{ warna: string; model: string; jumlah: string; catatan: string }[]>([]);
   const [washingWarnaCatatan, setWashingWarnaCatatan] = useState("");
   const [savingWashingWarna, setSavingWashingWarna] = useState(false);
+
+  const getKategoriColorsForModel = (modelName?: string): string[] => {
+    if (!modelName) return [];
+    const norm = String(modelName).trim().toUpperCase();
+    const matched = kategoriList.find((k: any) => String(k.nama || "").trim().toUpperCase() === norm);
+    if (!matched) return [];
+    if (Array.isArray(matched.template_warna) && matched.template_warna.length > 0) {
+      return matched.template_warna;
+    }
+    if (Array.isArray(matched.warna_options) && matched.warna_options.length > 0) {
+      return matched.warna_options;
+    }
+    return [];
+  };
 
   const openWashingWarnaModal = (tf: any, po: any) => {
     const existing = Array.isArray(tf.washing_warna_breakdown) ? tf.washing_warna_breakdown : [];
@@ -232,16 +247,18 @@ export default function AlurProduksiPage() {
         }))
       );
     } else {
+      const katColors = getKategoriColorsForModel(po?.model);
       const poColors = String(po?.target_warna || "")
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-      if (poColors.length > 0) {
+      const seedColors = katColors.length > 0 ? katColors : poColors;
+      if (seedColors.length > 0) {
         const total = Number(tf.jumlah_kirim || 0);
-        const base = Math.floor(total / poColors.length);
-        let rem = total - base * poColors.length;
+        const base = Math.floor(total / seedColors.length);
+        let rem = total - base * seedColors.length;
         setWashingWarnaRows(
-          poColors.map((c) => {
+          seedColors.map((c) => {
             const q = base + (rem > 0 ? 1 : 0);
             if (rem > 0) rem -= 1;
             return { warna: c, model: po?.model || "", jumlah: q > 0 ? String(q) : "", catatan: "" };
@@ -330,7 +347,7 @@ export default function AlurProduksiPage() {
   const fetchAll = async (isSilent = false) => {
     if (!isSilent) setLoading(true);
     try {
-      const [s, pp, po, v, cp, tf, cr] = await Promise.all([
+      const [s, pp, po, v, cp, tf, cr, kat] = await Promise.all([
         fetch("/api/pipeline-stages?_t=" + Date.now()).then(r => r.json()).catch(() => []),
         fetch("/api/po-pipeline?_t=" + Date.now()).then(r => r.json()).catch(() => []),
         fetch("/api/po-produksi?_t=" + Date.now()).then(r => r.json()).catch(() => []),
@@ -338,6 +355,7 @@ export default function AlurProduksiPage() {
         fetch("/api/cmt-progres?_t=" + Date.now()).then(r => r.json()).catch(() => []),
         fetch("/api/produksi-transfer?_t=" + Date.now()).then(r => r.json()).catch(() => []),
         fetch("/api/cmt-request?_t=" + Date.now()).then(r => r.json()).catch(() => []),
+        fetch("/api/kategori?_t=" + Date.now()).then(r => r.json()).catch(() => []),
       ]);
       const sorted = Array.isArray(s) ? s.filter((x: any) => x.aktif).sort((a: any, b: any) => a.urutan - b.urutan) : [];
       setStages(sorted);
@@ -348,6 +366,7 @@ export default function AlurProduksiPage() {
       setCmtProgres(Array.isArray(cp) ? cp : []);
       setTransfers(Array.isArray(tf) ? tf : []);
       setCmtRequests(Array.isArray(cr) ? cr : []);
+      setKategoriList(Array.isArray(kat) ? kat : []);
     } catch (e) {
       toast.error("Gagal memuat data alur produksi");
     } finally {
@@ -4211,6 +4230,74 @@ export default function AlurProduksiPage() {
               </div>
 
               <form onSubmit={handleSaveWashingWarna} style={{ padding: 20, overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+                {/* PILIH CEPAT VARIASI WARNA DARI MASTER KATEGORI */}
+                {(() => {
+                  const katColors = getKategoriColorsForModel(po?.model);
+                  return (
+                    <div style={{ padding: "10px 12px", borderRadius: 10, background: "#F0F9FF", border: "1px solid #BAE6FD" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: katColors.length > 0 ? 6 : 0 }}>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: "#0369A1" }}>
+                          Variasi Warna Kategori {po?.model || ""}:
+                        </span>
+                        <Link href="/kategori" style={{ fontSize: 10.5, fontWeight: 700, color: "#0284C7", textDecoration: "none" }}>
+                          ⚙️ Atur di Kategori Produk →
+                        </Link>
+                      </div>
+                      {katColors.length > 0 ? (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {katColors.map((w) => {
+                            const exists = washingWarnaRows.some((r) => r.warna.trim().toLowerCase() === w.toLowerCase());
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => {
+                                  if (exists) {
+                                    if (washingWarnaRows.length > 1) {
+                                      setWashingWarnaRows((prev) => prev.filter((r) => r.warna.trim().toLowerCase() !== w.toLowerCase()));
+                                    }
+                                  } else {
+                                    setWashingWarnaRows((prev) => {
+                                      // Replace first empty row if any, otherwise append
+                                      const emptyIdx = prev.findIndex((r) => !r.warna.trim());
+                                      if (emptyIdx !== -1) {
+                                        return prev.map((r, i) => (i === emptyIdx ? { ...r, warna: w } : r));
+                                      }
+                                      return [...prev, { warna: w, model: po?.model || "", jumlah: sisaAlloc > 0 ? String(sisaAlloc) : "", catatan: "" }];
+                                    });
+                                  }
+                                }}
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  padding: "3px 9px",
+                                  borderRadius: 999,
+                                  border: `1px solid ${exists ? "#0284C7" : "#7DD3FC"}`,
+                                  background: exists ? "#0284C7" : "#FFFFFF",
+                                  color: exists ? "#FFFFFF" : "#0369A1",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {exists ? `✓ ${w}` : `+ ${w}`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: "#0369A1", marginTop: 2 }}>
+                          Belum ada variasi warna terdaftar di Kategori <strong>{po?.model}</strong>. Ketik manual di bawah atau atur di menu Kategori Produk.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <datalist id="washing-kategori-models">
+                  {kategoriList.map((k: any) => (
+                    <option key={k.id} value={k.nama} />
+                  ))}
+                </datalist>
+
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, background: sisaAlloc < 0 ? "#FEF2F2" : sisaAlloc === 0 ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${sisaAlloc < 0 ? "#FECACA" : sisaAlloc === 0 ? "#A7F3D0" : "#FDE68A"}`, fontSize: 12 }}>
                   <div style={{ fontWeight: 800, color: sisaAlloc < 0 ? "#DC2626" : sisaAlloc === 0 ? "#047857" : "#B45309" }}>
                     Teralokasi: {totalAlloc.toLocaleString("id-ID")} / {maxKirim.toLocaleString("id-ID")} pcs
@@ -4261,6 +4348,7 @@ export default function AlurProduksiPage() {
                       />
                       <input
                         type="text"
+                        list="washing-kategori-models"
                         placeholder="Model / Pola"
                         value={row.model}
                         onChange={(e) => {

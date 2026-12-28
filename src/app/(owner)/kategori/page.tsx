@@ -42,8 +42,10 @@ export default function KategoriPage() {
   
   const [formData, setFormData] = useState({
     nama: "",
-    deskripsi: ""
+    deskripsi: "",
+    template_warna: [] as string[],
   });
+  const [newWarnaInput, setNewWarnaInput] = useState("");
 
   const presetSuggestions = [
     "PECAH POLA",
@@ -170,7 +172,8 @@ export default function KategoriPage() {
       const body = JSON.stringify({ 
         id: editingId, 
         nama: formData.nama.trim(), 
-        deskripsi: formData.deskripsi.trim() 
+        deskripsi: formData.deskripsi.trim(),
+        template_warna: formData.template_warna,
       });
 
       const res = await fetch(url, {
@@ -212,14 +215,43 @@ export default function KategoriPage() {
 
   const openAdd = () => {
     setEditingId(null);
-    setFormData({ nama: "", deskripsi: "" });
+    setFormData({ nama: "", deskripsi: "", template_warna: [] });
+    setNewWarnaInput("");
     setShowModal(true);
   };
 
   const openEdit = (item: any) => {
     setEditingId(item.id);
-    setFormData({ nama: item.nama || "", deskripsi: item.deskripsi || "" });
+    const existingColors: string[] = Array.isArray(item.template_warna) && item.template_warna.length > 0
+      ? item.template_warna
+      : Array.isArray(item.warna_options)
+        ? item.warna_options
+        : [];
+    setFormData({
+      nama: item.nama || "",
+      deskripsi: item.deskripsi || "",
+      template_warna: existingColors,
+    });
+    setNewWarnaInput("");
     setShowModal(true);
+  };
+
+  const handleAddWarnaToKategori = (rawVal: string) => {
+    const parts = String(rawVal || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    setFormData((prev) => {
+      const next = [...prev.template_warna];
+      parts.forEach((p) => {
+        if (!next.some((x) => x.toLowerCase() === p.toLowerCase())) {
+          next.push(p);
+        }
+      });
+      return { ...prev, template_warna: next };
+    });
+    setNewWarnaInput("");
   };
 
   return (
@@ -1048,6 +1080,92 @@ export default function KategoriPage() {
                   </div>
                 </div>
 
+                {/* VARIASI WARNA / WASHING MASTER PER KATEGORI */}
+                <div>
+                  <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
+                    Variasi Warna / Washing (Master Kategori)
+                  </label>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+                    <input
+                      type="text"
+                      value={newWarnaInput}
+                      onChange={(e) => setNewWarnaInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddWarnaToKategori(newWarnaInput);
+                        }
+                      }}
+                      placeholder="Ketik warna (bisa pisah koma, mis: Raw Denim Fold, Retro Fold, Light Blue)"
+                      style={{ flex: 1, padding: "8px 12px", borderRadius: 9, border: "1.5px solid #CBD5E1", fontSize: 12.5, outline: "none" }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddWarnaToKategori(newWarnaInput)}
+                      style={{ padding: "8px 14px", borderRadius: 9, border: "none", background: "#EFF6FF", color: "#1D4ED8", fontSize: 12, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                    >
+                      + Tambah
+                    </button>
+                  </div>
+
+                  {/* CHIP WARNA TERDAFTAR */}
+                  {formData.template_warna.length > 0 ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, padding: "8px 10px", borderRadius: 10, background: "#F8FAFC", border: "1px solid #E2E8F0" }}>
+                      {formData.template_warna.map((w, idx) => (
+                        <span
+                          key={idx}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 800, background: "#DBEAFE", color: "#1E40AF", padding: "3px 9px", borderRadius: 999 }}
+                        >
+                          {w}
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, template_warna: prev.template_warna.filter((_, i) => i !== idx) }))}
+                            style={{ background: "none", border: "none", color: "#1E40AF", cursor: "pointer", padding: 0, fontSize: 12, fontWeight: 900, lineHeight: 1 }}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11.5, color: "#94A3B8", marginBottom: 8, fontStyle: "italic" }}>
+                      Belum ada variasi warna. Tambahkan di atas agar otomatis muncul saat Pemotongan Kain &amp; Bagi Warna Washing.
+                    </div>
+                  )}
+
+                  {/* QUICK PRESETS */}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                    {["Retro Fold", "Raw Denim Fold", "Medium Blue", "Light Blue", "Dark Indigo", "Snow Black", "Biowash", "Bio Blitz", "Garment"].map((w) => {
+                      const active = formData.template_warna.some((x) => x.toLowerCase() === w.toLowerCase());
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              setFormData((prev) => ({ ...prev, template_warna: prev.template_warna.filter((x) => x.toLowerCase() !== w.toLowerCase()) }));
+                            } else {
+                              handleAddWarnaToKategori(w);
+                            }
+                          }}
+                          style={{
+                            fontSize: 10.5,
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            border: `1px solid ${active ? "#93C5FD" : "#E2E8F0"}`,
+                            background: active ? "#EFF6FF" : "#FFFFFF",
+                            color: active ? "#1D4ED8" : "#64748B",
+                            fontWeight: active ? 800 : 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {active ? `✓ ${w}` : `+ ${w}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* DESKRIPSI */}
                 <div>
                   <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
@@ -1057,11 +1175,11 @@ export default function KategoriPage() {
                     value={formData.deskripsi}
                     onChange={e => setFormData({ ...formData, deskripsi: e.target.value })}
                     placeholder="Contoh: Pola celana model baggy gombrong, saku depan miring, konsumsi kain rata-rata 130-140 cm..."
-                    rows={3}
+                    rows={2}
                     style={{ width: "100%", padding: "10px 14px", borderRadius: 10, border: "1.5px solid #CBD5E1", fontSize: 13, outline: "none", resize: "none", boxSizing: "border-box" }}
                   />
                   <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 4 }}>
-                    *Nama kategori pola ini akan otomatis terhubung ke formulir <strong>Pemotongan Kain</strong> dan tabel <strong>Tarif Vendor CMT</strong>.
+                    *Nama &amp; variasi warna kategori ini otomatis terhubung ke <strong>Pemotongan Kain</strong>, <strong>Pembagian Warna Washing</strong>, dan <strong>Tarif Vendor CMT</strong>.
                   </div>
                 </div>
               </div>

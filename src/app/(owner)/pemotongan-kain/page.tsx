@@ -2227,31 +2227,24 @@ export default function PemotonganKainPage() {
                         <div style={{ marginTop: 12 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
-                              Rencana Warna Washing <span style={{ fontWeight: 600, color: "#64748B" }}>(Opsional — Final diatur saat masuk Washing)</span>
+                              Rencana Warna Washing <span style={{ fontWeight: 600, color: "#64748B" }}>(Otomatis dari Kategori · Final diatur saat masuk Washing)</span>
                             </label>
-                            {form.model ? (
-                              <button
-                                type="button"
-                                onClick={handleSaveWarnaTemplate}
-                                disabled={isSavingWarnaTemplate || !String(form.target_warna || "").trim()}
-                                style={{
-                                  border: "1px solid #93C5FD",
-                                  background: "#EFF6FF",
-                                  color: "#1D4ED8",
-                                  borderRadius: 6,
-                                  padding: "2px 8px",
-                                  fontSize: 10,
-                                  fontWeight: 800,
-                                  cursor: isSavingWarnaTemplate || !String(form.target_warna || "").trim() ? "not-allowed" : "pointer",
-                                  opacity: isSavingWarnaTemplate || !String(form.target_warna || "").trim() ? 0.5 : 1,
-                                }}
-                                title={`Simpan daftar warna saat ini sebagai template otomatis saat memilih model ${form.model}`}
-                              >
-                                {isSavingWarnaTemplate ? "Menyimpan..." : `💾 Simpan Template ${form.model}`}
-                              </button>
-                            ) : (
-                              <span style={{ fontSize: 9.5, color: "#0284C7", fontWeight: 700 }}>Pilih Model untuk simpan template warna</span>
-                            )}
+                            <Link
+                              href="/kategori"
+                              style={{
+                                border: "1px solid #93C5FD",
+                                background: "#EFF6FF",
+                                color: "#1D4ED8",
+                                borderRadius: 6,
+                                padding: "2px 8px",
+                                fontSize: 10,
+                                fontWeight: 800,
+                                textDecoration: "none",
+                              }}
+                              title="Atur daftar variasi warna master langsung di halaman Kategori Produk"
+                            >
+                              ⚙️ Atur Warna di Kategori →
+                            </Link>
                           </div>
 
                           {/* Quick Preset Buttons (Multi-Select Toggle) */}
