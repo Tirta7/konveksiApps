@@ -2001,62 +2001,102 @@ export default function PemotonganKainPage() {
         };
 
         return (
-          <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.75)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "16px" }}>
-            <div style={{ background: "white", width: "98vw", maxWidth: 1600, borderRadius: 20, overflow: "hidden", boxShadow: "0 25px 80px rgba(0,0,0,0.35)", display: "flex", flexDirection: "column", maxHeight: "95vh" }}>
+          <div className="spk-modal-backdrop" style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.75)", backdropFilter: "blur(8px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}>
+            <style>{`
+              .spk-modal-backdrop { padding: 16px; }
+              .spk-modal-shell { background: white; width: 98vw; max-width: 1600px; border-radius: 20px; overflow: hidden; box-shadow: 0 25px 80px rgba(0,0,0,0.35); display: flex; flex-direction: column; max-height: 95vh; }
+              .spk-modal-header { padding: 18px 28px; display: flex; justify-content: space-between; align-items: center; gap: 14px; background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); color: white; position: relative; flex-shrink: 0; }
+              .spk-modal-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+              .spk-modal-metrics-wrap { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+              .spk-modal-metrics { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(10px); border-radius: 10px; padding: 6px 14px; }
+              .spk-modal-body { overflow-y: auto; overflow-x: hidden; flex: 1; padding: 20px 28px; background: #F1F5F9; -webkit-overflow-scrolling: touch; }
+              .spk-modal-grid { display: grid; grid-template-columns: 1.08fr 1fr 1.15fr; gap: 20px; align-items: start; }
+              .spk-modal-grid > div { min-width: 0; }
+              .spk-date-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; align-items: end; }
+              .spk-modal-footer { padding: 14px 28px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: white; border-top: 1px solid #E2E8F0; flex-shrink: 0; }
+              .spk-confirm-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+              @media (max-width: 1179px) {
+                .spk-modal-grid { grid-template-columns: 1fr 1fr; gap: 14px; }
+                .spk-modal-header { flex-direction: column; align-items: stretch; padding: 14px 18px; gap: 10px; }
+                .spk-modal-title-row { padding-right: 40px; }
+                .spk-modal-close { position: absolute !important; top: 12px; right: 12px; }
+                .spk-modal-metrics-wrap { width: 100%; }
+                .spk-modal-metrics { width: 100%; padding: 7px 10px; gap: 7px; }
+              }
+              @media (max-width: 767px) {
+                .spk-modal-backdrop { padding: 0; }
+                .spk-modal-shell { width: 100vw; max-width: 100vw; border-radius: 0; height: 100dvh; max-height: 100dvh; }
+                .spk-modal-header { padding: 12px 14px; gap: 8px; }
+                .spk-modal-header h2 { font-size: 15px !important; line-height: 1.25 !important; }
+                .spk-modal-sub { display: none; }
+                .spk-modal-icon { width: 34px !important; height: 34px !important; border-radius: 9px !important; flex-shrink: 0; }
+                .spk-modal-body { padding: 10px 10px 16px; }
+                .spk-modal-grid { grid-template-columns: 1fr; gap: 12px; }
+                .spk-modal-grid > div > div { padding: 14px 14px !important; border-radius: 14px !important; }
+                .spk-modal-footer { padding: 10px 12px; gap: 8px; }
+                .spk-modal-footer-status { font-size: 10.5px !important; line-height: 1.3; }
+                .spk-confirm-choices { grid-template-columns: 1fr; }
+              }
+              @media (max-width: 420px) {
+                .spk-date-grid { grid-template-columns: 1fr; gap: 10px; }
+              }
+            `}</style>
+            <div className="spk-modal-shell">
 
               {/* MODAL HEADER */}
-              <div style={{ padding: "18px 28px", display: "flex", justifyContent: "space-between", alignItems: "center", background: "linear-gradient(135deg, #0F172A 0%, #1E293B 100%)", color: "white" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <div style={{ width: 44, height: 44, borderRadius: 12, background: "linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%)", display: "flex", alignItems: "center", justifyContent: "center", color: "white", boxShadow: "0 4px 14px rgba(37,99,235,0.45)" }}>
-                    <Scissors size={22} />
+              <div className="spk-modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                  <div className="spk-modal-icon" style={{ width: 44, height: 44, borderRadius: 12, background: "linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%)", display: "flex", alignItems: "center", justifyContent: "center", color: "white", boxShadow: "0 4px 14px rgba(37,99,235,0.45)", flexShrink: 0 }}>
+                    <Scissors size={20} />
                   </div>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="spk-modal-title-row">
                       <h2 style={{ color: "white", margin: 0, fontSize: 18, fontWeight: 900, letterSpacing: "-0.3px" }}>
                         {form.id ? "Edit Data Pemotongan & SPK Potong" : "Form Order Pemotongan Kain & Alokasi Bahan (SPK Potong)"}
                       </h2>
-                      <span style={{ background: "rgba(59, 130, 246, 0.25)", color: "#93C5FD", padding: "2px 9px", borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: "0.5px" }}>
+                      <span style={{ background: "rgba(59, 130, 246, 0.25)", color: "#93C5FD", padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.4px", whiteSpace: "nowrap" }}>
                         {form.id ? `PO-POT-${String(form.id).padStart(4, "0")}` : "DRAFT BARU"}
                       </span>
                       <span style={{
                         background: submitStatus === "Draft" ? "rgba(245, 158, 11, 0.25)" : "rgba(16, 185, 129, 0.25)",
                         color: submitStatus === "Draft" ? "#FCD34D" : "#6EE7B7",
-                        padding: "2px 9px",
+                        padding: "2px 8px",
                         borderRadius: 6,
                         fontSize: 10,
-                        fontWeight: 800
+                        fontWeight: 800,
+                        whiteSpace: "nowrap"
                       }}>
                         {submitStatus === "Draft" ? "STATUS: DRAFT" : "STATUS: SIAP JAHIT"}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "#94A3B8", marginTop: 4 }}>
-                      Konfigurasi alokasi kain roll gudang, spesifikasi jahitan & benang/resleting, target hasil potongan, dan bahan pendukung.
+                    <div className="spk-modal-sub" style={{ fontSize: 12, color: "#94A3B8", marginTop: 4 }}>
+                      Konfigurasi alokasi kain roll gudang, spesifikasi jahitan &amp; benang/resleting, target hasil potongan, dan bahan pendukung.
                     </div>
                   </div>
                 </div>
 
                 {/* HEADER METRICS STRIP & CLOSE BUTTON */}
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, background: "rgba(255, 255, 255, 0.08)", backdropFilter: "blur(10px)", borderRadius: 10, padding: "6px 14px" }}>
-                    <div style={{ fontSize: 11, color: "#94A3B8" }}>
+                <div className="spk-modal-metrics-wrap">
+                  <div className="spk-modal-metrics">
+                    <div style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
                       Roll: <strong style={{ color: "white" }}>{form.selectedRolls.length}</strong>
                     </div>
                     <div style={{ color: "rgba(255,255,255,0.2)" }}>|</div>
-                    <div style={{ fontSize: 11, color: "#94A3B8" }}>
+                    <div style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
                       Kain: <strong style={{ color: "#60A5FA" }}>{form.meter_kain.toLocaleString("id-ID")}m</strong>
                     </div>
                     <div style={{ color: "rgba(255,255,255,0.2)" }}>|</div>
-                    <div style={{ fontSize: 11, color: "#94A3B8" }}>
+                    <div style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
                       Target: <strong style={{ color: "#34D399" }}>{totalPcs.toLocaleString("id-ID")} pcs</strong>
                     </div>
                     <div style={{ color: "rgba(255,255,255,0.2)" }}>|</div>
-                    <div style={{ fontSize: 11, color: "#94A3B8" }}>
+                    <div style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
                       Bundle: <strong style={{ color: "#FBBF24" }}>{modalActiveBundleCount} Ikat</strong>
                     </div>
                     {modalKonsumsiAktualCm > 0 && (
                       <>
                         <div style={{ color: "rgba(255,255,255,0.2)" }}>|</div>
-                        <div style={{ fontSize: 11, color: "#94A3B8" }}>
+                        <div style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>
                           Aktual: <strong style={{ color: "#F472B6" }}>{modalKonsumsiAktualCm.toFixed(1)} cm</strong>
                         </div>
                       </>
@@ -2065,20 +2105,21 @@ export default function PemotonganKainPage() {
 
                   <button
                     type="button"
+                    className="spk-modal-close"
                     onClick={() => setShowForm(false)}
-                    style={{ background: "rgba(255, 255, 255, 0.1)", border: "none", width: 34, height: 34, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white", transition: "all 0.2s" }}
+                    style={{ background: "rgba(255, 255, 255, 0.14)", border: "none", width: 34, height: 34, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "white", transition: "all 0.2s", flexShrink: 0 }}
                     onMouseOver={e => e.currentTarget.style.background = "rgba(255, 255, 255, 0.25)"}
-                    onMouseOut={e => e.currentTarget.style.background = "rgba(255, 255, 255, 0.1)"}
+                    onMouseOut={e => e.currentTarget.style.background = "rgba(255, 255, 255, 0.14)"}
                   >
                     <X size={16} />
                   </button>
                 </div>
               </div>
 
-              {/* MODAL BODY (BORDERLESS BALANCED 3-COLUMNS WORKSPACE) */}
-              <div style={{ overflowY: "auto", flex: 1, padding: "20px 28px", background: "#F1F5F9" }}>
+              {/* MODAL BODY (RESPONSIVE 3-COL DESKTOP / 2-COL TABLET / 1-COL MOBILE) */}
+              <div className="spk-modal-body">
                 <form id="form-pemotongan" onSubmit={handleSave}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1.08fr 1fr 1.15fr", gap: 20, alignItems: "start" }}>
+                  <div className="spk-modal-grid">
 
                     {/* KOLOM 1: INFORMASI ORDER & ALOKASI KAIN */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -2217,7 +2258,7 @@ export default function PemotonganKainPage() {
                           </div>
                         )}
 
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                        <div className="spk-date-grid">
                           <div>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
                               Tanggal Kirim / Potong <span style={{ color: "#EF4444" }}>*</span>
@@ -4353,30 +4394,30 @@ export default function PemotonganKainPage() {
               </div>
 
               {/* MODAL FOOTER */}
-              <div style={{ padding: "14px 28px", display: "flex", justifyContent: "space-between", alignItems: "center", background: "white" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="spk-modal-footer">
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                   <button
                     type="button"
                     onClick={() => setShowForm(false)}
                     className="btn btn-secondary"
-                    style={{ padding: "9px 18px", fontSize: 12, fontWeight: 700, border: "none", background: "#F1F5F9" }}
+                    style={{ padding: "9px 14px", fontSize: 12, fontWeight: 700, border: "none", background: "#F1F5F9", flexShrink: 0 }}
                   >
                     Batal
                   </button>
-                  <div style={{ fontSize: 11, color: "#64748B" }}>
+                  <div className="spk-modal-footer-status" style={{ fontSize: 11, color: "#64748B", minWidth: 0 }}>
                     Status: <strong style={{ color: submitStatus === "Draft" ? "#D97706" : "#059669" }}>
                       {submitStatus === "Draft" ? "DRAFT (Belum Diterbitkan ke CMT)" : "SELESAI (Siap Terbitkan SPK Jahit)"}
                     </strong>
                   </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
                   <button
                     type="submit"
                     form="form-pemotongan"
                     className="btn btn-primary"
                     disabled={isSavingForm}
-                    style={{ padding: "10px 26px", fontSize: 13, fontWeight: 800, display: "flex", alignItems: "center", gap: 8, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 3px 10px rgba(37,99,235,0.3)", border: "none", borderRadius: 10, cursor: isSavingForm ? "not-allowed" : "pointer" }}
+                    style={{ padding: "10px 22px", fontSize: 13, fontWeight: 800, display: "flex", alignItems: "center", gap: 7, background: "linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)", boxShadow: "0 3px 10px rgba(37,99,235,0.3)", border: "none", borderRadius: 10, cursor: isSavingForm ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}
                   >
                     <Save size={15} /> {isSavingForm ? "Menyimpan..." : "Simpan"}
                   </button>
@@ -4470,7 +4511,7 @@ export default function PemotonganKainPage() {
                       )}
 
                       {saveConfirmModal.step === "choose" ? (
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                        <div className="spk-confirm-choices">
                           <button
                             type="button"
                             onClick={() => setSaveConfirmModal({ step: "confirm", mode: "Draft" })}
