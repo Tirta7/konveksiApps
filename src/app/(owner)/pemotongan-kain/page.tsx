@@ -2094,13 +2094,29 @@ export default function PemotonganKainPage() {
                                             const matchedKain = item.kainNama
                                               ? dataKainList.find((k: any) => k.nama_kain === item.kainNama)
                                               : null;
+                                            const chosenModel = item.modelNama || "";
+                                            const matchedKat = chosenModel
+                                              ? kategoriList.find((k: any) => String(k.nama || "").trim().toUpperCase() === chosenModel.trim().toUpperCase())
+                                              : null;
+                                            const templateColors: string[] =
+                                              matchedKat?.template_warna?.length > 0
+                                                ? matchedKat.template_warna
+                                                : matchedKat?.warna_options || [];
                                             setForm((prev) => ({
                                               ...prev,
                                               custom_po_number: String(item.poNum),
                                               tukang_potong_id: matchedTukang ? String(matchedTukang.id) : prev.tukang_potong_id,
-                                              model: item.modelNama || prev.model,
+                                              model: matchedKat ? matchedKat.nama : (chosenModel || prev.model),
                                               nama_barang: matchedKain ? matchedKain.nama_kain : prev.nama_barang,
+                                              target_warna: templateColors.length > 0 ? templateColors.join(", ") : prev.target_warna,
+                                              jenis_jahitan: matchedKat ? (matchedKat.default_jenis_jahitan || "") : prev.jenis_jahitan,
+                                              tipe_benang: matchedKat ? (matchedKat.default_tipe_benang || "") : prev.tipe_benang,
+                                              tipe_resleting: matchedKat ? (matchedKat.default_tipe_resleting || "") : prev.tipe_resleting,
+                                              catatan_jahitan: matchedKat ? (matchedKat.default_catatan_jahitan || "") : prev.catatan_jahitan,
                                             }));
+                                            if (matchedKat) {
+                                              toast.success(`Data ${item.code} & spesifikasi kategori ${matchedKat.nama} otomatis terisi!`);
+                                            }
                                           }}
                                           style={{
                                             border: "none",
