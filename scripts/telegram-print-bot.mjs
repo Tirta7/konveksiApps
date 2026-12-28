@@ -2047,16 +2047,17 @@ async function handleVoiceMessage(msg) {
       `}\n` +
       `Aturan penting: Jika sedang_input_roll_beli tidak null dan user hanya menyebutkan angka-angka meteran roll, gunakan intent "tambah_roll_beli". Angka seperti "seratus tiga puluh koma delapan" ubah jadi 130.8.`;
 
-    const isVertexKey = cfg.geminiApiKey.startsWith("AQ.");
-    const geminiEndpoint = isVertexKey
-      ? `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cfg.geminiApiKey)}`
-      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cfg.geminiApiKey)}`;
+    // Semua key Google AI Studio Free Tier (baik format baru AQ.Ab8... maupun AIza...) memakai endpoint generativelanguage + header x-goog-api-key
+    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
 
     const gemRes = await fetchWithRetry(
       geminiEndpoint,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": cfg.geminiApiKey,
+        },
         body: JSON.stringify({
           contents: [
             {
