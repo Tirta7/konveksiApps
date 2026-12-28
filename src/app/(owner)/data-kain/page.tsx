@@ -74,6 +74,8 @@ export default function DataKainPage() {
   const [showBeli, setShowBeli] = useState(false);
   const [isSubmittingBeli, setIsSubmittingBeli] = useState(false);
   const [lastSavedPo, setLastSavedPo] = useState<{ uid: string; total: number } | null>(null);
+  const [pembelianDrafts, setPembelianDrafts] = useState<any[]>([]);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [beliForm, setBeliForm] = useState({
     tanggal: new Date().toISOString().split("T")[0],
     supplier_id: "",
@@ -82,6 +84,64 @@ export default function DataKainPage() {
     catatan: "",
     items: [{ nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [] as string[], roll_batch_text: "" }]
   });
+
+  const DRAFT_STORAGE_KEY = "konveksi_pembelian_kain_drafts_v1";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setPembelianDrafts(parsed);
+      }
+    } catch {}
+  }, []);
+
+  const persistDrafts = (next: any[]) => {
+    setPembelianDrafts(next);
+    try {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const handleSaveBeliDraft = () => {
+    const hasAnyInput = beliForm.items.some((i) => i.nama_kain.trim() || i.roll_details.length > 0 || Number(String(i.meter).replace(",", ".")) > 0);
+    if (!hasAnyInput) {
+      toast.error("Isi minimal nama kain atau panjang roll sebelum menyimpan draft.");
+      return;
+    }
+    const supName = supplierList.find((s) => String(s.id) === String(beliForm.supplier_id))?.nama_supplier || "Belum pilih supplier";
+    const id = activeDraftId || `DRF-${Date.now()}`;
+    const draftObj = {
+      id,
+      savedAt: new Date().toISOString(),
+      supplier_nama: supName,
+      totalRoll: totalRollBeli,
+      totalMeter: totalMeterBeli,
+      totalRp: totalBeli,
+      summaryKain: beliForm.items.map((i) => i.nama_kain.trim()).filter(Boolean).join(", ") || "Kain Baru",
+      form: beliForm,
+    };
+    const next = [draftObj, ...pembelianDrafts.filter((d) => d.id !== id)];
+    persistDrafts(next);
+    setActiveDraftId(null);
+    setShowBeli(false);
+    toast.success(`Draft pembelian (${totalRollBeli} Roll · ${formatMeterID(totalMeterBeli)} m) disimpan! Anda bisa melanjutkannya kapan saja.`);
+  };
+
+  const handleResumeBeliDraft = (draft: any) => {
+    setBeliForm(draft.form);
+    setActiveDraftId(draft.id);
+    setShowBeli(true);
+    setShowForm(false);
+  };
+
+  const handleDeleteBeliDraft = (draftId: string) => {
+    const next = pembelianDrafts.filter((d) => d.id !== draftId);
+    persistDrafts(next);
+    if (activeDraftId === draftId) setActiveDraftId(null);
+    toast.success("Draft pembelian dihapus.");
+  };
 
   // Modal Detail Roll Kain
   const [viewRolls, setViewRolls] = useState<any>(null);
@@ -373,6 +433,10 @@ export default function DataKainPage() {
         const resJson = await res.json().catch(() => ({}));
         const poUid = resJson?.uid || `POK-${String(resJson?.id || "").padStart(4, "0")}`;
         toast.success(`Pembelian ${poUid} berhasil disimpan! Stok kain & Buku Hutang otomatis disinkronkan.`);
+        if (activeDraftId) {
+          persistDrafts(pembelianDrafts.filter((d) => d.id !== activeDraftId));
+          setActiveDraftId(null);
+        }
         setLastSavedPo({ uid: poUid, total: Number(resJson?.total || totalBeli) });
         setShowBeli(false);
         setBeliForm({
@@ -671,6 +735,7 @@ export default function DataKainPage() {
                 className="btn btn-primary" 
                 style={{ display: "flex", alignItems: "center", gap: 6 }}
                 onClick={() => { 
+                  setActiveDraftId(null);
                   setBeliForm({
                     tanggal: new Date().toISOString().split("T")[0], supplier_id: "", metode_pembayaran: "Tempo", status: "Diterima", catatan: "",
                     items: [{ nama_kain: "", warna: "", roll: "", meter: "", harga_meter: "", subtotal: 0, roll_details: [], roll_batch_text: "" }]
@@ -1057,6 +1122,53 @@ export default function DataKainPage() {
             </div>
           )}
 
+          {/* BANNER DRAFT PEMBELIAN TERSIMPAN */}
+          {pembelianDrafts.length > 0 && !showBeli && (
+            <div style={{ marginBottom: 18, padding: "14px 18px", borderRadius: 14, background: "#FFFBEB", border: "1.5px solid #FDE68A", display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: "#92400E", display: "flex", alignItems: "center", gap: 7 }}>
+                  <AlertCircle size={16} color="#D97706" />
+                  <span>Draft Pembelian Kain Belum Selesai ({pembelianDrafts.length}) — belum masuk stok &amp; Buku Hutang</span>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {pembelianDrafts.map((d) => (
+                  <div
+                    key={d.id}
+                    style={{ background: "#FFFFFF", border: "1px solid #FDE68A", borderRadius: 10, padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>
+                        {d.summaryKain} <span style={{ fontWeight: 600, color: "#64748B" }}>· {d.supplier_nama}</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "#475569", marginTop: 2 }}>
+                        <strong>{d.totalRoll} Roll</strong> ({formatMeterID(d.totalMeter)} m) · Est. <strong>Rp {Number(d.totalRp || 0).toLocaleString("id-ID")}</strong>
+                        {d.savedAt && ` · Disimpan ${new Date(d.savedAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <button
+                        type="button"
+                        onClick={() => handleResumeBeliDraft(d)}
+                        style={{ padding: "6px 13px", borderRadius: 8, border: "none", background: "#2563EB", color: "#FFFFFF", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
+                      >
+                        Lanjutkan Input Roll
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBeliDraft(d.id)}
+                        style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #FECACA", background: "#FEF2F2", color: "#DC2626", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                        title="Hapus draft ini"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* BANNER NOTIFIKASI PO BARU TERSIMPAN */}
           {lastSavedPo && !showBeli && (
             <div style={{ marginBottom: 18, padding: "12px 18px", borderRadius: 12, background: "#ECFDF5", border: "1px solid #A7F3D0", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
@@ -1431,15 +1543,25 @@ export default function DataKainPage() {
                         Rp {totalBeli.toLocaleString("id-ID")}
                       </div>
                     </div>
-                    <div className="dk-po-footer-actions" style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                    <div className="dk-po-footer-actions" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                       <button
                         type="button"
                         className="btn btn-secondary"
-                        style={{ height: 44, padding: "0 18px", borderRadius: 12, fontWeight: 700, background: "#FFFFFF" }}
+                        style={{ height: 44, padding: "0 16px", borderRadius: 12, fontWeight: 700, background: "#FFFFFF" }}
                         onClick={() => setShowBeli(false)}
                         disabled={isSubmittingBeli}
                       >
                         Batal
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ height: 44, padding: "0 16px", borderRadius: 12, fontWeight: 800, background: "#FFFBEB", color: "#B45309", border: "1.5px solid #FCD34D" }}
+                        onClick={handleSaveBeliDraft}
+                        disabled={isSubmittingBeli}
+                        title="Simpan sementara tanpa memasukkan stok & hutang; bisa dilanjutkan nanti"
+                      >
+                        Simpan Draft
                       </button>
                       <button
                         type="submit"
