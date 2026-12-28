@@ -1263,16 +1263,36 @@ export default function DataKainPage() {
                           <button
                             type="button"
                             className="btn btn-primary"
-                            style={{ height: 38, padding: "0 16px", fontSize: 12.5, borderRadius: 10, fontWeight: 700, whiteSpace: "nowrap" }}
-                            onClick={() => handleApplyBatchRolls(idx, "replace")}
+                            disabled={item.roll_details.length > 0}
+                            title={
+                              item.roll_details.length > 0
+                                ? "Dinonaktifkan agar daftar roll yang sudah diinput tidak terhapus. Gunakan '+ Tambah ke Daftar' atau klik 'Kosongkan' terlebih dahulu."
+                                : "Terapkan daftar panjang roll"
+                            }
+                            style={{
+                              height: 38,
+                              padding: "0 16px",
+                              fontSize: 12.5,
+                              borderRadius: 10,
+                              fontWeight: 700,
+                              whiteSpace: "nowrap",
+                              opacity: item.roll_details.length > 0 ? 0.45 : 1,
+                              cursor: item.roll_details.length > 0 ? "not-allowed" : "pointer",
+                              background: item.roll_details.length > 0 ? "#94A3B8" : undefined,
+                              borderColor: item.roll_details.length > 0 ? "#94A3B8" : undefined,
+                            }}
+                            onClick={() => {
+                              if (item.roll_details.length > 0) return;
+                              handleApplyBatchRolls(idx, "replace");
+                            }}
                           >
                             Terapkan Roll
                           </button>
                           {item.roll_details.length > 0 && (
                             <button
                               type="button"
-                              className="btn btn-secondary"
-                              style={{ height: 38, padding: "0 14px", fontSize: 12.5, borderRadius: 10, fontWeight: 700, background: "white", whiteSpace: "nowrap" }}
+                              className="btn btn-primary"
+                              style={{ height: 38, padding: "0 16px", fontSize: 12.5, borderRadius: 10, fontWeight: 800, whiteSpace: "nowrap" }}
                               onClick={() => handleApplyBatchRolls(idx, "append")}
                             >
                               + Tambah ke Daftar
