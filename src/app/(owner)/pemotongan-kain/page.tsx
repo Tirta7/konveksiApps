@@ -39,6 +39,10 @@ export default function PemotonganKainPage() {
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTukang, setFilterTukang] = useState("all");
+  const [filterModel, setFilterModel] = useState("all");
+  const [filterPrint, setFilterPrint] = useState<"all" | "belum_cetak" | "sudah_cetak">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [filterStatus, setFilterStatus] = useState<"all" | "ready" | "done" | "draft" | "belum_terbit" | "sudah_terbit">("all");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "most_pcs" | "most_meter">("newest");
 
@@ -518,6 +522,18 @@ export default function PemotonganKainPage() {
     };
   }, [data]);
 
+  // Unique model list for filter dropdown
+  const uniqueModels = useMemo(() => {
+    const set = new Set<string>();
+    data.forEach((d) => {
+      if (d.model && String(d.model).trim()) set.add(String(d.model).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [data]);
+
+  const belumCetakCount = useMemo(() => data.filter((d) => Number(d.print_count || 0) === 0).length, [data]);
+  const sudahCetakCount = useMemo(() => data.filter((d) => Number(d.print_count || 0) > 0).length, [data]);
+
   // Filtered & Sorted Data
   const filteredData = useMemo(() => {
     return data.filter(item => {
@@ -544,6 +560,17 @@ export default function PemotonganKainPage() {
       );
 
       const matchTukang = filterTukang === "all" || String(item.tukang_potong_id) === String(filterTukang);
+      const matchModel = filterModel === "all" || String(item.model || "").trim() === filterModel;
+
+      const printCount = Number(item.print_count || 0);
+      const matchPrint =
+        filterPrint === "all" ||
+        (filterPrint === "belum_cetak" && printCount === 0) ||
+        (filterPrint === "sudah_cetak" && printCount > 0);
+
+      const itemDate = String(item.tanggal || "").slice(0, 10);
+      const matchDateFrom = !dateFrom || (itemDate && itemDate >= dateFrom);
+      const matchDateTo = !dateTo || (itemDate && itemDate <= dateTo);
 
       let matchStatus = true;
       if (filterStatus === "draft") {
@@ -558,14 +585,29 @@ export default function PemotonganKainPage() {
         matchStatus = (item.distribusi || []).length > 0;
       }
 
-      return matchQuery && matchTukang && matchStatus;
+      return matchQuery && matchTukang && matchModel && matchPrint && matchDateFrom && matchDateTo && matchStatus;
     }).sort((a, b) => {
       if (sortBy === "oldest") return new Date(a.tanggal).getTime() - new Date(b.tanggal).getTime();
       if (sortBy === "most_pcs") return (Number(b.total_pcs) || 0) - (Number(a.total_pcs) || 0);
       if (sortBy === "most_meter") return (Number(b.meter_kain) || 0) - (Number(a.meter_kain) || 0);
       return new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime();
     });
-  }, [data, searchQuery, filterTukang, filterStatus, sortBy]);
+  }, [data, searchQuery, filterTukang, filterModel, filterPrint, dateFrom, dateTo, filterStatus, sortBy]);
+
+  const filteredSummary = useMemo(() => {
+    const totalMeter = filteredData.reduce((s, d) => s + (Number(d.meter_kain) || 0), 0);
+    const totalRoll = filteredData.reduce((s, d) => s + (d.selectedRolls || []).length, 0);
+    const totalPcs = filteredData.reduce((s, d) => s + (Number(d.total_pcs) || 0), 0);
+    const totalSisa = filteredData.reduce((s, d) => {
+      if (d.status === "Draft") return s;
+      return s + (d.sizeBreakdown || []).reduce((ss: number, x: any) => ss + (x.sisa !== undefined ? x.sisa : (Number(x.jumlah) || 0)), 0);
+    }, 0);
+    return { totalMeter, totalRoll, totalPcs, totalSisa };
+  }, [filteredData]);
+
+  const hasActiveFilter = Boolean(
+    searchQuery || filterTukang !== "all" || filterModel !== "all" || filterPrint !== "all" || filterStatus !== "all" || dateFrom || dateTo
+  );
 
   return (
     <div style={{ padding: "32px 32px 48px 32px", background: "var(--bg-app)", minHeight: "100%", overflowY: "auto" }}>
@@ -706,102 +748,245 @@ export default function PemotonganKainPage() {
       </div>
 
       {/* TOOLBAR SEARCH & FILTERS */}
-      <div className="card" style={{ marginBottom: 20, padding: "16px 20px" }}>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+      <div className="card" style={{ marginBottom: 20, padding: "16px 20px", display: "flex", flexDirection: "column", gap: 12 }}>
+        {/* BARIS 1: SEARCH + DROPDOWN FILTER + TANGGAL */}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           {/* SEARCH INPUT */}
-          <div style={{ position: "relative", flex: "1 1 300px", minWidth: 260 }}>
-            <Search size={17} style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
+          <div style={{ position: "relative", flex: "1 1 260px", minWidth: 220 }}>
+            <Search size={16} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
             <input
               type="text"
-              className="form-control"
-              placeholder="Cari No SPK (PO-POT-...), kain, model, tukang potong..."
+              placeholder="Cari No SPK, kain, model, CMT, atau tukang potong..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ paddingLeft: 42, height: 40, borderRadius: 8, fontSize: 13 }}
+              style={{
+                width: "100%",
+                height: 38,
+                padding: "0 32px 0 36px",
+                borderRadius: 9,
+                border: "1px solid #CBD5E1",
+                background: "#F8FAFC",
+                fontSize: 13,
+                color: "#0F172A",
+                outline: "none",
+                boxSizing: "border-box",
+              }}
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
-                style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}
+                style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}
               >
-                <X size={15} />
+                <X size={14} />
               </button>
             )}
           </div>
 
-          {/* FILTER CONTROLS */}
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-            {/* TUKANG POTONG SELECT */}
-            <select
-              className="form-control"
-              value={filterTukang}
-              onChange={(e) => setFilterTukang(e.target.value)}
-              style={{ height: 40, borderRadius: 8, fontSize: 13, minWidth: 160 }}
+          {/* TUKANG POTONG SELECT */}
+          <select
+            value={filterTukang}
+            onChange={(e) => setFilterTukang(e.target.value)}
+            style={{
+              height: 38,
+              padding: "0 12px",
+              borderRadius: 9,
+              border: "1px solid #CBD5E1",
+              background: "#FFFFFF",
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: "#0F172A",
+              minWidth: 165,
+              outline: "none",
+              cursor: "pointer",
+            }}
+          >
+            <option value="all">Semua Tukang Potong</option>
+            {tukangPotong.map(tp => (
+              <option key={tp.id} value={tp.id}>{tp.nama} ({tp.kode})</option>
+            ))}
+          </select>
+
+          {/* MODEL POLA SELECT */}
+          <select
+            value={filterModel}
+            onChange={(e) => setFilterModel(e.target.value)}
+            style={{
+              height: 38,
+              padding: "0 12px",
+              borderRadius: 9,
+              border: "1px solid #CBD5E1",
+              background: "#FFFFFF",
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: "#0F172A",
+              minWidth: 145,
+              maxWidth: 210,
+              outline: "none",
+              cursor: "pointer",
+            }}
+          >
+            <option value="all">Semua Model ({uniqueModels.length})</option>
+            {uniqueModels.map(m => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+
+          {/* RENTANG TANGGAL */}
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 9, padding: "0 10px", height: 38 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>Tgl:</span>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              title="Dari Tanggal"
+              style={{ border: "none", background: "transparent", fontSize: 12, fontWeight: 600, color: "#0F172A", outline: "none" }}
+            />
+            <span style={{ fontSize: 11, color: "#94A3B8" }}>–</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              title="Sampai Tanggal"
+              style={{ border: "none", background: "transparent", fontSize: 12, fontWeight: 600, color: "#0F172A", outline: "none" }}
+            />
+          </div>
+
+          {/* SORT SELECT */}
+          <select
+            value={sortBy}
+            onChange={(e: any) => setSortBy(e.target.value)}
+            style={{
+              height: 38,
+              padding: "0 12px",
+              borderRadius: 9,
+              border: "1px solid #CBD5E1",
+              background: "#FFFFFF",
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: "#0F172A",
+              minWidth: 150,
+              outline: "none",
+              cursor: "pointer",
+            }}
+          >
+            <option value="newest">Terbaru (Tanggal)</option>
+            <option value="oldest">Terlama</option>
+            <option value="most_pcs">Pcs Terbanyak</option>
+            <option value="most_meter">Meter Terbanyak</option>
+          </select>
+        </div>
+
+        {/* BARIS 2: STATUS PO PILLS + STATUS CETAK PILLS */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          {/* STATUS FILTER PILLS */}
+          <div style={{ display: "flex", background: "#F1F5F9", padding: 3, borderRadius: 9, gap: 2, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("all")}
+              className={`btn ${filterStatus === "all" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "all" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
             >
-              <option value="all">Semua Tukang Potong</option>
-              {tukangPotong.map(tp => (
-                <option key={tp.id} value={tp.id}>{tp.nama} (Kode: {tp.kode})</option>
+              Semua ({data.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("belum_terbit")}
+              className={`btn ${filterStatus === "belum_terbit" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "belum_terbit" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
+            >
+              Belum Terbit PO ({stats.belumTerbitCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("sudah_terbit")}
+              className={`btn ${filterStatus === "sudah_terbit" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "sudah_terbit" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
+            >
+              Sudah Ada PO ({stats.sudahTerbitCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("ready")}
+              className={`btn ${filterStatus === "ready" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "ready" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
+            >
+              Siap Jahit ({data.filter(d => (d.sizeBreakdown || []).reduce((sum: number, s: any) => sum + (s.sisa !== undefined ? s.sisa : (Number(s.jumlah) || 0)), 0) > 0 && d.status !== "Draft").length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("done")}
+              className={`btn ${filterStatus === "done" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "done" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
+            >
+              Selesai Dibagi
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterStatus("draft")}
+              className={`btn ${filterStatus === "draft" ? "btn-primary" : ""}`}
+              style={{ padding: "5px 11px", fontSize: 12, borderRadius: 7, height: 32, ...(filterStatus !== "draft" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
+            >
+              Draft ({stats.draftCount})
+            </button>
+          </div>
+
+          {/* STATUS CETAK FILTER + RESET */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", background: "#F1F5F9", padding: 3, borderRadius: 9, gap: 2 }}>
+              {(
+                [
+                  ["all", "Semua Cetak"],
+                  ["belum_cetak", `Belum Dicetak (${belumCetakCount})`],
+                  ["sudah_cetak", `Sudah Dicetak (${sudahCetakCount})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilterPrint(key)}
+                  style={{
+                    border: "none",
+                    borderRadius: 7,
+                    padding: "5px 10px",
+                    height: 32,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    background: filterPrint === key ? (key === "belum_cetak" ? "#D97706" : "#0F172A") : "transparent",
+                    color: filterPrint === key ? "#FFFFFF" : "#475569",
+                  }}
+                >
+                  {label}
+                </button>
               ))}
-            </select>
-
-            {/* STATUS FILTER PILLS */}
-            <div style={{ display: "flex", background: "var(--bg-app)", padding: 3, borderRadius: 8, gap: 2, flexWrap: "wrap" }}>
-              <button
-                onClick={() => setFilterStatus("all")}
-                className={`btn ${filterStatus === "all" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "all" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Semua ({data.length})
-              </button>
-              <button
-                onClick={() => setFilterStatus("belum_terbit")}
-                className={`btn ${filterStatus === "belum_terbit" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "belum_terbit" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Belum Terbit PO ({stats.belumTerbitCount})
-              </button>
-              <button
-                onClick={() => setFilterStatus("sudah_terbit")}
-                className={`btn ${filterStatus === "sudah_terbit" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "sudah_terbit" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Sudah Ada PO ({stats.sudahTerbitCount})
-              </button>
-              <button
-                onClick={() => setFilterStatus("ready")}
-                className={`btn ${filterStatus === "ready" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "ready" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Siap Jahit ({data.filter(d => (d.sizeBreakdown || []).reduce((sum: number, s: any) => sum + (s.sisa !== undefined ? s.sisa : (Number(s.jumlah) || 0)), 0) > 0 && d.status !== "Draft").length})
-              </button>
-              <button
-                onClick={() => setFilterStatus("done")}
-                className={`btn ${filterStatus === "done" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "done" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Selesai Dibagi
-              </button>
-              <button
-                onClick={() => setFilterStatus("draft")}
-                className={`btn ${filterStatus === "draft" ? "btn-primary" : ""}`}
-                style={{ padding: "6px 12px", fontSize: 12, borderRadius: 6, height: 34, ...(filterStatus !== "draft" ? { background: "transparent", border: "none", color: "var(--text-secondary)" } : {}) }}
-              >
-                Draft ({stats.draftCount})
-              </button>
             </div>
-
-            {/* SORT SELECT */}
-            <select
-              className="form-control"
-              value={sortBy}
-              onChange={(e: any) => setSortBy(e.target.value)}
-              style={{ height: 40, borderRadius: 8, fontSize: 13, minWidth: 150 }}
-            >
-              <option value="newest">Terbaru (Tanggal)</option>
-              <option value="oldest">Terlama</option>
-              <option value="most_pcs">Pcs Terbanyak</option>
-              <option value="most_meter">Meter Terbanyak</option>
-            </select>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setFilterTukang("all");
+                  setFilterModel("all");
+                  setFilterPrint("all");
+                  setFilterStatus("all");
+                  setDateFrom("");
+                  setDateTo("");
+                }}
+                style={{
+                  border: "1px solid #FECACA",
+                  background: "#FEF2F2",
+                  color: "#DC2626",
+                  borderRadius: 8,
+                  padding: "6px 10px",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Reset Filter
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -848,18 +1033,36 @@ export default function PemotonganKainPage() {
                       }}
                     >
                       {/* NO & TANGGAL */}
-                      <td style={{ padding: "14px 16px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
-                          <span style={{ fontSize: 11, fontWeight: 800, fontFamily: "monospace", background: "#F1F5F9", color: "#334155", padding: "2px 6px", borderRadius: 4 }}>
+                      <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3 }}>
+                          <ChevronRight
+                            size={14}
+                            color="#64748B"
+                            style={{ transform: expandedId === item.id ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.15s", flexShrink: 0 }}
+                          />
+                          <span style={{ fontSize: 11, fontWeight: 800, fontFamily: "monospace", background: "#F1F5F9", color: "#334155", padding: "2px 7px", borderRadius: 5 }}>
                             {docNo}
                           </span>
                         </div>
-                        <div style={{ fontWeight: 800, color: "var(--text-primary)", fontSize: 13 }}>{item.tanggal}</div>
-                        {item.target_selesai && (
-                          <div style={{ fontSize: 11, color: "#059669", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
-                            <Clock size={11} /> Target: {item.target_selesai}
-                          </div>
-                        )}
+                        <div style={{ fontWeight: 800, color: "var(--text-primary)", fontSize: 13, paddingLeft: 20 }}>{item.tanggal}</div>
+                        {item.target_selesai && (() => {
+                          const targetTime = new Date(item.target_selesai + "T00:00:00").getTime();
+                          const todayTime = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00").getTime();
+                          const diffDays = Number.isFinite(targetTime) ? Math.round((targetTime - todayTime) / 86400000) : null;
+                          const isOverdue = !isHabis && diffDays !== null && diffDays < 0;
+                          const isNear = !isHabis && diffDays !== null && diffDays >= 0 && diffDays <= 3;
+                          return (
+                            <div style={{ fontSize: 11, color: isOverdue ? "#DC2626" : isNear ? "#D97706" : "#059669", marginTop: 3, paddingLeft: 20, display: "flex", alignItems: "center", gap: 4, whiteSpace: "nowrap", fontWeight: 700 }}>
+                              <Clock size={11} style={{ flexShrink: 0 }} />
+                              <span>Target: {item.target_selesai}</span>
+                              {!isHabis && diffDays !== null && (
+                                <span style={{ fontSize: 10, padding: "1px 5px", borderRadius: 4, background: isOverdue ? "#FEE2E2" : isNear ? "#FEF3C7" : "#ECFDF5" }}>
+                                  {diffDays < 0 ? `Lewat ${Math.abs(diffDays)} hr` : diffDays === 0 ? "Hari ini" : `${diffDays} hr`}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* TUKANG POTONG */}
@@ -868,6 +1071,16 @@ export default function PemotonganKainPage() {
                         <div style={{ display: "inline-block", fontSize: 10, fontWeight: 800, background: "#EFF6FF", color: "#2563EB", border: "1px solid #DBEAFE", padding: "2px 8px", borderRadius: 4, marginTop: 4 }}>
                           Kode: {item.tukang_potong_kode}
                         </div>
+                        {(() => {
+                          const supirObj = item.supir_nama
+                            ? { nama: item.supir_nama }
+                            : supirList.find((s: any) => String(s.id) === String(item.supir_id));
+                          return supirObj?.nama ? (
+                            <div style={{ fontSize: 11, color: "#64748B", marginTop: 4, fontWeight: 600 }}>
+                              Kurir: <strong style={{ color: "#334155" }}>{supirObj.nama}</strong>
+                            </div>
+                          ) : null;
+                        })()}
                       </td>
 
                       {/* KAIN & MODEL */}
@@ -885,9 +1098,32 @@ export default function PemotonganKainPage() {
                             ))}
                           </div>
                         )}
-                        <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-                          {Number(item.meter_kain).toFixed(2)}m • {(item.selectedRolls || []).length} Roll ({item.pemakaian_cm || 0} cm/pcs)
-                        </div>
+                        {(() => {
+                          const rollCount = (item.selectedRolls || []).length;
+                          const ikatCount = Array.isArray(item.roll_breakdown) && item.roll_breakdown.length > 0 ? item.roll_breakdown.length : 0;
+                          const cmVal = Number(item.pemakaian_cm || 0);
+                          const effStyle = cmVal <= 0
+                            ? { bg: "#F1F5F9", color: "#64748B" }
+                            : cmVal <= 115
+                              ? { bg: "#ECFDF5", color: "#047857" }
+                              : cmVal <= 130
+                                ? { bg: "#FFFBEB", color: "#B45309" }
+                                : { bg: "#FEF2F2", color: "#DC2626" };
+                          return (
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 11, color: "var(--text-secondary)", marginTop: 5 }}>
+                              <span style={{ fontWeight: 700, color: "#334155" }}>
+                                {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m
+                              </span>
+                              <span>•</span>
+                              <span>{rollCount} Roll{ikatCount > 0 ? ` (${ikatCount} Ikat)` : ""}</span>
+                              {cmVal > 0 && (
+                                <span style={{ fontSize: 10.5, fontWeight: 800, padding: "1px 6px", borderRadius: 5, background: effStyle.bg, color: effStyle.color }}>
+                                  {cmVal} cm/pcs
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* SPESIFIKASI JAHITAN */}
@@ -895,9 +1131,9 @@ export default function PemotonganKainPage() {
                         <div style={{ fontSize: 12 }}>
                           {item.jenis_jahitan ? (
                             <div style={{ color: "var(--text-primary)" }}><strong>Jahit:</strong> {item.jenis_jahitan}</div>
-                          ) : (
-                            <div style={{ color: "var(--text-muted)" }}>Jahit: Standar</div>
-                          )}
+                          ) : (!item.tipe_benang && !item.tipe_resleting && aksesorisCount === 0) ? (
+                            <div style={{ color: "var(--text-muted)" }}>Standar</div>
+                          ) : null}
                           {item.tipe_benang && (
                             <div style={{ color: "#4F46E5", marginTop: 2 }}><strong>Benang:</strong> {item.tipe_benang}</div>
                           )}
@@ -905,10 +1141,17 @@ export default function PemotonganKainPage() {
                             <div style={{ color: "#0284C7", marginTop: 2 }}><strong>Resleting:</strong> {item.tipe_resleting}</div>
                           )}
                           {aksesorisCount > 0 && (
-                            <div style={{ marginTop: 4 }}>
-                              <span style={{ fontSize: 10, background: "#ECFDF5", color: "#059669", border: "1px solid #A7F3D0", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>
-                                {aksesorisCount} Bahan Pendukung Terpakai
-                              </span>
+                            <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 4 }}>
+                              {(item.item_pendukung_used || []).slice(0, 2).map((ak: any, akIdx: number) => (
+                                <span key={akIdx} style={{ fontSize: 10.5, background: "#ECFDF5", color: "#065F46", border: "1px solid #A7F3D0", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>
+                                  {ak.nama_item} ({ak.qty} {ak.satuan || "pcs"})
+                                </span>
+                              ))}
+                              {aksesorisCount > 2 && (
+                                <span style={{ fontSize: 10, background: "#F1F5F9", color: "#475569", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>
+                                  +{aksesorisCount - 2} lainnya
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -995,6 +1238,7 @@ export default function PemotonganKainPage() {
                                   title={`No PO: ${po.noPo} - CMT: ${po.vendor_nama} (${po.jumlahTerbit} pcs)`}
                                 >
                                   <span>{po.noPo}</span>
+                                  {po.vendor_nama && <span style={{ fontWeight: 700, opacity: 0.9 }}>• {po.vendor_nama}</span>}
                                   <span style={{ opacity: 0.75 }}>({po.jumlahTerbit} pcs)</span>
                                 </Link>
                               ))}
@@ -1029,6 +1273,7 @@ export default function PemotonganKainPage() {
                                   title={`No PO: ${po.noPo} - CMT: ${po.vendor_nama} (${po.jumlahTerbit} pcs)`}
                                 >
                                   <span>{po.noPo}</span>
+                                  {po.vendor_nama && <span style={{ fontWeight: 700, opacity: 0.9 }}>• {po.vendor_nama}</span>}
                                   <span style={{ opacity: 0.75 }}>({po.jumlahTerbit} pcs)</span>
                                 </Link>
                               ))}
@@ -1038,8 +1283,8 @@ export default function PemotonganKainPage() {
                       </td>
 
                       {/* AKSI */}
-                      <td style={{ padding: "14px 16px", textAlign: "right" }}>
-                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
+                      <td style={{ padding: "14px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: 6, justifyContent: "flex-end", alignItems: "center", flexWrap: "nowrap" }} onClick={(e) => e.stopPropagation()}>
                           {/* CETAK PO DOT MATRIX 3-PLY */}
                           <Link
                             href={`/cetak-po-potongan/${item.id}`}
@@ -1055,7 +1300,8 @@ export default function PemotonganKainPage() {
                               gap: 4,
                               textDecoration: "none",
                               fontWeight: 700,
-                              borderRadius: 6
+                              borderRadius: 7,
+                              whiteSpace: "nowrap",
                             }}
                             title={
                               Number(item.print_count) > 0
@@ -1161,19 +1407,57 @@ export default function PemotonganKainPage() {
 
                             {/* RINCIAN ROLL KAIN TERPAKAI */}
                             <div style={{ marginBottom: 16, borderBottom: "1px solid var(--border-color)", paddingBottom: 14 }}>
-                              <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                                <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong:
+                              <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
+                                <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong ({(item.selectedRolls || []).length} Roll · {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m):
                               </h4>
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                                {(item.selectedRolls || []).map((r: any, idx: number) => (
-                                  <div key={idx} style={{ background: "var(--bg-app)", border: "1px solid var(--border-color)", borderRadius: 6, padding: "6px 10px", fontSize: 11 }}>
-                                    <span style={{ fontWeight: 800, color: "#2563EB" }}>Roll #{r.id || idx + 1}</span>: {Number(r.meter).toFixed(2)} Meter
-                                  </div>
-                                ))}
-                                {(item.selectedRolls || []).length === 0 && (
-                                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Data roll spesifik tidak tercatat (manual meter).</span>
-                                )}
-                              </div>
+                              {Array.isArray(item.roll_breakdown) && item.roll_breakdown.length > 0 ? (
+                                <div style={{ overflowX: "auto" }}>
+                                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                                    <thead>
+                                      <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", textAlign: "left", color: "#64748B" }}>
+                                        <th style={{ padding: "7px 10px" }}>Roll / Ikat</th>
+                                        <th style={{ padding: "7px 10px" }}>Panjang</th>
+                                        <th style={{ padding: "7px 10px" }}>Tikel</th>
+                                        <th style={{ padding: "7px 10px" }}>Hasil (pcs)</th>
+                                        <th style={{ padding: "7px 10px" }}>Rincian Size</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {item.roll_breakdown.map((rb: any, rIdx: number) => (
+                                        <tr key={rIdx} style={{ borderBottom: "1px solid #F1F5F9" }}>
+                                          <td style={{ padding: "7px 10px", fontWeight: 800, color: "#1D4ED8" }}>Roll #{rIdx + 1}</td>
+                                          <td style={{ padding: "7px 10px", fontWeight: 700 }}>{Number(rb.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</td>
+                                          <td style={{ padding: "7px 10px", color: "#475569", fontWeight: 600 }}>
+                                            {rb.tikel ? `${rb.tikel} × ${rb.pcs_per_tikel || 0}` : "-"}
+                                          </td>
+                                          <td style={{ padding: "7px 10px", fontWeight: 800, color: "#0F172A" }}>{rb.total_pcs || 0} pcs</td>
+                                          <td style={{ padding: "7px 10px" }}>
+                                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                              {Object.entries(rb.sizes || {}).filter(([, v]) => Number(v) > 0).map(([sz, qty]) => (
+                                                <span key={sz} style={{ fontSize: 11, fontWeight: 700, background: "#EFF6FF", color: "#1D4ED8", padding: "1px 6px", borderRadius: 4 }}>
+                                                  {sz}: {String(qty)}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                                  {(item.selectedRolls || []).map((r: any, idx: number) => (
+                                    <div key={idx} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 12px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                      <span style={{ fontWeight: 800, color: "#2563EB" }}>Roll #{idx + 1}</span>
+                                      <span style={{ fontWeight: 800, color: "#0F172A" }}>{Number(r.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</span>
+                                    </div>
+                                  ))}
+                                  {(item.selectedRolls || []).length === 0 && (
+                                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Data roll spesifik tidak tercatat (manual meter).</span>
+                                  )}
+                                </div>
+                              )}
                             </div>
 
                             {/* RINCIAN BAHAN PENDUKUNG */}
@@ -1252,6 +1536,32 @@ export default function PemotonganKainPage() {
                 </tr>
               )}
             </tbody>
+            {filteredData.length > 0 && (
+              <tfoot>
+                <tr style={{ background: "#F8FAFC", borderTop: "2px solid #E2E8F0", fontWeight: 800, fontSize: 12.5, color: "#0F172A" }}>
+                  <td colSpan={2} style={{ padding: "12px 16px" }}>
+                    TOTAL FILTER ({filteredData.length} Batch)
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "#2563EB" }}>
+                    {filteredSummary.totalMeter.toLocaleString("id-ID", { maximumFractionDigits: 2 })} m • {filteredSummary.totalRoll} Roll
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "#64748B", fontWeight: 600 }}>
+                    Rata-rata: {filteredSummary.totalPcs > 0 ? Math.round((filteredSummary.totalMeter * 100) / filteredSummary.totalPcs * 10) / 10 : 0} cm/pcs
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "#0F172A" }}>
+                    {filteredSummary.totalPcs.toLocaleString("id-ID")} pcs
+                    {filteredSummary.totalSisa > 0 && (
+                      <span style={{ marginLeft: 6, fontSize: 11, color: "#D97706" }}>
+                        (Sisa {filteredSummary.totalSisa.toLocaleString("id-ID")} pcs)
+                      </span>
+                    )}
+                  </td>
+                  <td colSpan={2} style={{ padding: "12px 16px", textAlign: "right", color: "#64748B", fontWeight: 600 }}>
+                    Klik baris mana saja untuk melihat detail Roll, Tikel & Distribusi CMT
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       )}
