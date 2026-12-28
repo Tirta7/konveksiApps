@@ -136,17 +136,20 @@ async function fetchWithRetry(url, init = {}, retries = 3, timeoutMs = 15000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
+      // Attempt 1 pakai HTTP Keep-Alive (tanpa TLS handshake ulang -> 3-5x lebih cepat!)
+      // Hanya pakai Connection: close saat retry jika socket lama bermasalah
+      const extraHeaders = attempt > 1 ? { Connection: "close" } : {};
       const res = await fetch(url, {
         ...init,
         signal: ctrl.signal,
         headers: {
-          Connection: "close",
+          ...extraHeaders,
           ...(init.headers || {}),
         },
       });
       clearTimeout(timer);
       if (res.status >= 502 && res.status <= 504 && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 450 * attempt));
+        await new Promise((r) => setTimeout(r, 350 * attempt));
         continue;
       }
       return res;
@@ -154,7 +157,7 @@ async function fetchWithRetry(url, init = {}, retries = 3, timeoutMs = 15000) {
       clearTimeout(timer);
       lastErr = err;
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 450 * attempt));
+        await new Promise((r) => setTimeout(r, 350 * attempt));
       }
     }
   }
@@ -187,20 +190,10 @@ async function loginToApp() {
 }
 
 const apiCache = new Map();
+const CACHE_FRESH_MS = 30000; // 30 detik super cepat instan dari RAM
+const CACHE_STALE_MS = 180000; // 3 menit SWR (langsung tampil, refresh diam-diam di background)
 
-async function apiFetch(pathname, init = {}, retried = false) {
-  const method = String(init.method || "GET").toUpperCase();
-  const baseKey = pathname.replace(/[?&]_t=\d+/g, "");
-  const forceFresh = pathname.includes("_fresh=1");
-
-  // Short-lived cache 10 detik untuk GET (membuat pagination 100% instan & anti putus)
-  if (method === "GET" && !forceFresh) {
-    const cached = apiCache.get(baseKey);
-    if (cached && Date.now() - cached.ts < 10000) {
-      return cached.data;
-    }
-  }
-
+async function apiFetchNetwork(pathname, init = {}, retried = false) {
   if (!sessionCookie && cfg.username && cfg.password) {
     await loginToApp();
   }
@@ -212,14 +205,43 @@ async function apiFetch(pathname, init = {}, retried = false) {
   if (res.status === 401 && !retried && cfg.username && cfg.password) {
     sessionCookie = "";
     await loginToApp();
-    return apiFetch(pathname, init, true);
+    return apiFetchNetwork(pathname, init, true);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error || `API ${pathname} error (${res.status})`);
   }
+  return data;
+}
+
+async function apiFetch(pathname, init = {}) {
+  const method = String(init.method || "GET").toUpperCase();
+  const baseKey = pathname.replace(/[?&](_t=\d+|_fresh=1)/g, "");
+  const forceFresh = pathname.includes("_fresh=1");
+
+  if (method === "GET" && !forceFresh) {
+    const cached = apiCache.get(baseKey);
+    if (cached) {
+      const age = Date.now() - cached.ts;
+      if (age < CACHE_FRESH_MS) {
+        return cached.data;
+      }
+      if (age < CACHE_STALE_MS) {
+        // SWR: kembalikan instan dari RAM, sambil perbarui diam-diam di background!
+        if (!cached.refreshing) {
+          cached.refreshing = true;
+          apiFetchNetwork(baseKey, { method: "GET" })
+            .then((fresh) => apiCache.set(baseKey, { ts: Date.now(), data: fresh, refreshing: false }))
+            .catch(() => { cached.refreshing = false; });
+        }
+        return cached.data;
+      }
+    }
+  }
+
+  const data = await apiFetchNetwork(pathname, init);
   if (method === "GET") {
-    apiCache.set(baseKey, { ts: Date.now(), data });
+    apiCache.set(baseKey, { ts: Date.now(), data, refreshing: false });
   }
   return data;
 }
@@ -2129,7 +2151,17 @@ async function poll() {
   console.log(`   Server App   : ${cfg.appUrl}`);
   console.log(`   Print Bridge : ${cfg.bridgeUrl}`);
   console.log(`   Whitelist    : ${cfg.allowedChatIds.length ? cfg.allowedChatIds.join(", ") : "Semua (disarankan isi allowedChatIds)"}`);
+  console.log("   Mode Cepat   : SWR Instant Cache + Background Auto-Sync");
   console.log("==========================================================");
+
+  // Pre-warm login & cache master di background begitu bot hidup (dan refresh diam-diam tiap 45 detik)
+  const warmCache = async () => {
+    try {
+      await fetchMasterData(true);
+    } catch {}
+  };
+  warmCache();
+  setInterval(warmCache, 45000);
 
   while (true) {
     try {
