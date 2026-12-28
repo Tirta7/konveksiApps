@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Printer, ArrowLeft, Layers, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle, Truck } from "lucide-react";
 import { discoverLq310Printers, lq310PrintRaw, lq310ResetQueue, lq310TestPrint } from "@/lib/lq310-client";
+import RemoteBridgeConfigButton from "@/components/RemoteBridgeConfigButton";
 
 export default function CetakPOPage() {
   const { id } = useParams();
@@ -989,6 +990,7 @@ export default function CetakPOPage() {
               >
                 <RefreshCw size={12} /> Cek Ulang
               </button>
+              <RemoteBridgeConfigButton onSaved={() => loadPrinters()} />
               <button
                 onClick={handleResetQueue}
                 disabled={isResettingQueue}

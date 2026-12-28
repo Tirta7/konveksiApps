@@ -7,6 +7,34 @@
  */
 
 export const LQ310_BRIDGE_URL = "http://127.0.0.1:9191";
+const BRIDGE_STORAGE_KEY = "konveksi_print_bridge_url";
+
+export function getPrintBridgeUrl(): string {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = String(window.localStorage.getItem(BRIDGE_STORAGE_KEY) || "").trim().replace(/\/+$/, "");
+      if (saved && /^https?:\/\//i.test(saved)) return saved;
+    } catch {}
+  }
+  return LQ310_BRIDGE_URL;
+}
+
+export function setPrintBridgeUrl(url: string) {
+  if (typeof window === "undefined") return;
+  const clean = String(url || "").trim().replace(/\/+$/, "");
+  try {
+    if (!clean || clean === LQ310_BRIDGE_URL) {
+      window.localStorage.removeItem(BRIDGE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(BRIDGE_STORAGE_KEY, clean);
+    }
+  } catch {}
+}
+
+export function isCustomRemoteBridge(): boolean {
+  const cur = getPrintBridgeUrl();
+  return cur !== LQ310_BRIDGE_URL;
+}
 
 export interface Lq310DiscoveryResult {
   mode: "server" | "bridge";
@@ -17,8 +45,28 @@ export interface Lq310DiscoveryResult {
 
 export async function discoverLq310Printers(targetPrinter?: string): Promise<Lq310DiscoveryResult> {
   const qs = targetPrinter ? `?printer=${encodeURIComponent(targetPrinter)}` : "";
+  const bridgeUrl = getPrintBridgeUrl();
 
-  // 1. Cek printer di server dulu
+  // 0. Jika pengguna mengatur Remote Print Bridge (mis. Tailscale HTTPS PC Windows), prioritaskan dulu!
+  if (isCustomRemoteBridge()) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const rRes = await fetch(`${bridgeUrl}/status${qs}`, { cache: "no-store", signal: ctrl.signal });
+      clearTimeout(timer);
+      if (rRes.ok) {
+        const rd = await rRes.json();
+        return {
+          mode: "bridge",
+          printers: Array.isArray(rd.printers) ? rd.printers : [],
+          detectedLq310: rd.detectedLq310 || null,
+          printerStatus: rd.printerStatus || null,
+        };
+      }
+    } catch {}
+  }
+
+  // 1. Cek printer di server dulu (termasuk Docker Server-to-Host Bridge)
   try {
     const res = await fetch(`/api/print-lq310${qs}`, { cache: "no-store" });
     if (res.ok) {
@@ -39,7 +87,7 @@ export async function discoverLq310Printers(targetPrinter?: string): Promise<Lq3
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);
-    const bRes = await fetch(`${LQ310_BRIDGE_URL}/status${qs}`, { cache: "no-store", signal: ctrl.signal });
+    const bRes = await fetch(`${bridgeUrl}/status${qs}`, { cache: "no-store", signal: ctrl.signal });
     clearTimeout(timer);
     if (bRes.ok) {
       const bd = await bRes.json();
@@ -57,7 +105,7 @@ export async function discoverLq310Printers(targetPrinter?: string): Promise<Lq3
 
 export async function lq310ResetQueue(mode: "server" | "bridge", printerName?: string) {
   if (mode === "bridge") {
-    const res = await fetch(`${LQ310_BRIDGE_URL}/reset-queue`, {
+    const res = await fetch(`${getPrintBridgeUrl()}/reset-queue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ printerName }),
@@ -76,7 +124,7 @@ export async function lq310ResetQueue(mode: "server" | "bridge", printerName?: s
 
 export async function lq310TestPrint(mode: "server" | "bridge", printerName?: string) {
   if (mode === "bridge") {
-    const res = await fetch(`${LQ310_BRIDGE_URL}/test-print`, {
+    const res = await fetch(`${getPrintBridgeUrl()}/test-print`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ printerName }),
@@ -109,8 +157,8 @@ export async function lq310PrintRaw(mode: "server" | "bridge", payload: any) {
       return { ok: false, data: genData };
     }
 
-    // 2. Kirim byte RAW langsung ke Bridge Lokal 127.0.0.1:9191
-    const printRes = await fetch(`${LQ310_BRIDGE_URL}/print`, {
+    // 2. Kirim byte RAW langsung ke Bridge (Lokal atau Remote PC Tailscale)
+    const printRes = await fetch(`${getPrintBridgeUrl()}/print`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -134,7 +182,7 @@ export async function lq310PrintRaw(mode: "server" | "bridge", payload: any) {
 
 /**
  * Cetak label ZPL langsung ke printer Zebra (ZD230 / ZDesigner) —
- * otomatis mendeteksi Print Bridge lokal (127.0.0.1:9191) jika berjalan di Docker/Cloud,
+ * otomatis mendeteksi Print Bridge (Remote PC Tailscale atau Lokal 127.0.0.1:9191) jika berjalan di Docker/Cloud,
  * atau jatuh kembali ke CUPS server lokal (/api/print-zebra).
  */
 export async function zebraPrintRaw(payload: {
@@ -143,12 +191,13 @@ export async function zebraPrintRaw(payload: {
   options?: Record<string, any>;
   printerName?: string;
 }) {
-  // 1. Cek apakah Local Bridge (127.0.0.1:9191) aktif dan mendeteksi printer Zebra
+  const bridgeUrl = getPrintBridgeUrl();
+  // 1. Cek apakah Bridge (Remote PC atau Lokal) aktif dan mendeteksi printer Zebra
   let bridgeZebra: string | null = null;
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3000);
-    const sRes = await fetch(`${LQ310_BRIDGE_URL}/status`, { cache: "no-store", signal: ctrl.signal });
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const sRes = await fetch(`${bridgeUrl}/status`, { cache: "no-store", signal: ctrl.signal });
     clearTimeout(timer);
     if (sRes.ok) {
       const sd = await sRes.json();
@@ -168,7 +217,7 @@ export async function zebraPrintRaw(payload: {
       return { ok: false, data: genData };
     }
 
-    const pRes = await fetch(`${LQ310_BRIDGE_URL}/print`, {
+    const pRes = await fetch(`${bridgeUrl}/print`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

@@ -3,6 +3,7 @@ import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Printer, ArrowLeft, Zap, RefreshCw, Eye, CheckCircle2, AlertCircle } from "lucide-react";
 import { discoverLq310Printers, lq310PrintRaw, lq310ResetQueue, lq310TestPrint } from "@/lib/lq310-client";
+import RemoteBridgeConfigButton from "@/components/RemoteBridgeConfigButton";
 
 const SIZE_PRESETS: Record<string, { label: string; sizes: string[] }> = {
   xs_5l: { label: "XS – 5L (Format Spreadsheet)", sizes: ["XS", "S", "M", "L", "XL", "XXL", "3XL", "4L", "5L"] },
@@ -699,6 +700,7 @@ function CetakCeklistKainInner() {
             <button onClick={() => loadPrinters(selectedPrinter || detectedLq310 || undefined)} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "#FFF", cursor: "pointer", fontSize: 10.5, fontWeight: 600, whiteSpace: "nowrap" }}>
               <RefreshCw size={11} /> Cek Ulang
             </button>
+            <RemoteBridgeConfigButton onSaved={() => loadPrinters()} />
             <button onClick={handleResetQueue} disabled={isResettingQueue} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #FDBA74", background: "#FFF7ED", cursor: "pointer", fontSize: 10.5, color: "#9A3412", fontWeight: 700, whiteSpace: "nowrap" }}>
               🧹 {isResettingQueue ? "Membersihkan..." : "Bersihkan & Aktifkan"}
             </button>
