@@ -93,7 +93,15 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { nama, deskripsi, template_warna } = await req.json();
+  const {
+    nama,
+    deskripsi,
+    template_warna,
+    default_jenis_jahitan,
+    default_tipe_benang,
+    default_tipe_resleting,
+    default_catatan_jahitan,
+  } = await req.json();
   const data = readData();
   if (!nama || !nama.trim()) {
     return NextResponse.json({ error: "Nama kategori wajib diisi" }, { status: 400 });
@@ -110,6 +118,10 @@ export async function POST(req: NextRequest) {
     nama: nama.trim().toUpperCase(), 
     deskripsi: (deskripsi || "").trim(),
     template_warna: cleanTemplateWarna,
+    default_jenis_jahitan: String(default_jenis_jahitan || "").trim(),
+    default_tipe_benang: String(default_tipe_benang || "").trim(),
+    default_tipe_resleting: String(default_tipe_resleting || "").trim(),
+    default_catatan_jahitan: String(default_catatan_jahitan || "").trim(),
     createdAt: new Date().toISOString() 
   };
   
@@ -122,7 +134,16 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { id, nama, deskripsi, template_warna } = await req.json();
+  const {
+    id,
+    nama,
+    deskripsi,
+    template_warna,
+    default_jenis_jahitan,
+    default_tipe_benang,
+    default_tipe_resleting,
+    default_catatan_jahitan,
+  } = await req.json();
   const data = readData();
   if (!id) return NextResponse.json({ error: "ID dibutuhkan" }, { status: 400 });
   
@@ -146,6 +167,10 @@ export async function PUT(req: NextRequest) {
     nama: updatedNama, 
     deskripsi: deskripsi !== undefined ? deskripsi.trim() : data.kategori_produk[idx].deskripsi,
     template_warna: updatedTemplateWarna,
+    default_jenis_jahitan: default_jenis_jahitan !== undefined ? String(default_jenis_jahitan).trim() : (data.kategori_produk[idx].default_jenis_jahitan || ""),
+    default_tipe_benang: default_tipe_benang !== undefined ? String(default_tipe_benang).trim() : (data.kategori_produk[idx].default_tipe_benang || ""),
+    default_tipe_resleting: default_tipe_resleting !== undefined ? String(default_tipe_resleting).trim() : (data.kategori_produk[idx].default_tipe_resleting || ""),
+    default_catatan_jahitan: default_catatan_jahitan !== undefined ? String(default_catatan_jahitan).trim() : (data.kategori_produk[idx].default_catatan_jahitan || ""),
   };
 
   // If name changed, optionally update vendor tarifPotongan keys

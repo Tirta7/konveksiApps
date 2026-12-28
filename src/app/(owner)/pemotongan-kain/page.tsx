@@ -2190,7 +2190,28 @@ export default function PemotonganKainPage() {
                                   ? matchedKat.template_warna
                                   : matchedKat?.warna_options || [];
                               const newTargetWarna = templateColors.length > 0 ? templateColors.join(", ") : form.target_warna;
-                              setForm({ ...form, model: chosenModel, target_warna: newTargetWarna });
+                              const nextJenisJahitan = matchedKat?.default_jenis_jahitan ? matchedKat.default_jenis_jahitan : form.jenis_jahitan;
+                              const nextTipeBenang = matchedKat?.default_tipe_benang ? matchedKat.default_tipe_benang : form.tipe_benang;
+                              const nextTipeResleting = matchedKat?.default_tipe_resleting ? matchedKat.default_tipe_resleting : form.tipe_resleting;
+                              const nextCatatanJahitan = matchedKat?.default_catatan_jahitan ? matchedKat.default_catatan_jahitan : form.catatan_jahitan;
+                              const hasAutoSpecs = Boolean(
+                                matchedKat?.default_jenis_jahitan ||
+                                matchedKat?.default_tipe_benang ||
+                                matchedKat?.default_tipe_resleting ||
+                                matchedKat?.default_catatan_jahitan
+                              );
+                              setForm({
+                                ...form,
+                                model: chosenModel,
+                                target_warna: newTargetWarna,
+                                jenis_jahitan: nextJenisJahitan,
+                                tipe_benang: nextTipeBenang,
+                                tipe_resleting: nextTipeResleting,
+                                catatan_jahitan: nextCatatanJahitan,
+                              });
+                              if (hasAutoSpecs) {
+                                toast.success(`Spesifikasi jahitan & benang kategori ${chosenModel} otomatis diterapkan!`);
+                              }
                             }}
                           >
                             <option value="">-- Pilih Model Pola --</option>

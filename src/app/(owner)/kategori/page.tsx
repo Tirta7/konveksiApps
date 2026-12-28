@@ -44,6 +44,10 @@ export default function KategoriPage() {
     nama: "",
     deskripsi: "",
     template_warna: [] as string[],
+    default_jenis_jahitan: "",
+    default_tipe_benang: "",
+    default_tipe_resleting: "",
+    default_catatan_jahitan: "",
   });
   const [newWarnaInput, setNewWarnaInput] = useState("");
 
@@ -174,6 +178,10 @@ export default function KategoriPage() {
         nama: formData.nama.trim(), 
         deskripsi: formData.deskripsi.trim(),
         template_warna: formData.template_warna,
+        default_jenis_jahitan: formData.default_jenis_jahitan.trim(),
+        default_tipe_benang: formData.default_tipe_benang.trim(),
+        default_tipe_resleting: formData.default_tipe_resleting.trim(),
+        default_catatan_jahitan: formData.default_catatan_jahitan.trim(),
       });
 
       const res = await fetch(url, {
@@ -215,7 +223,15 @@ export default function KategoriPage() {
 
   const openAdd = () => {
     setEditingId(null);
-    setFormData({ nama: "", deskripsi: "", template_warna: [] });
+    setFormData({
+      nama: "",
+      deskripsi: "",
+      template_warna: [],
+      default_jenis_jahitan: "",
+      default_tipe_benang: "",
+      default_tipe_resleting: "",
+      default_catatan_jahitan: "",
+    });
     setNewWarnaInput("");
     setShowModal(true);
   };
@@ -231,6 +247,10 @@ export default function KategoriPage() {
       nama: item.nama || "",
       deskripsi: item.deskripsi || "",
       template_warna: existingColors,
+      default_jenis_jahitan: item.default_jenis_jahitan || "",
+      default_tipe_benang: item.default_tipe_benang || "",
+      default_tipe_resleting: item.default_tipe_resleting || "",
+      default_catatan_jahitan: item.default_catatan_jahitan || "",
     });
     setNewWarnaInput("");
     setShowModal(true);
@@ -718,10 +738,23 @@ export default function KategoriPage() {
                           <div style={{ fontSize: 12.5, color: "#334155", maxWidth: 300, lineHeight: 1.4 }}>
                             {item.deskripsi}
                           </div>
-                        ) : (
+                        ) : (!item.default_jenis_jahitan && !item.default_tipe_benang && !item.default_tipe_resleting) ? (
                           <span style={{ fontSize: 12, color: "#94A3B8", fontStyle: "italic" }}>
                             Tidak ada deskripsi spesifik
                           </span>
+                        ) : null}
+                        {(item.default_jenis_jahitan || item.default_tipe_benang || item.default_tipe_resleting) && (
+                          <div style={{ marginTop: item.deskripsi ? 5 : 0, display: "flex", flexDirection: "column", gap: 2, fontSize: 11 }}>
+                            {item.default_jenis_jahitan && (
+                              <span style={{ color: "#334155" }}><strong>Jahit:</strong> {item.default_jenis_jahitan}</span>
+                            )}
+                            {item.default_tipe_benang && (
+                              <span style={{ color: "#4F46E5" }}><strong>Benang:</strong> {item.default_tipe_benang}</span>
+                            )}
+                            {item.default_tipe_resleting && (
+                              <span style={{ color: "#0284C7" }}><strong>Resleting:</strong> {item.default_tipe_resleting}</span>
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -1013,7 +1046,7 @@ export default function KategoriPage() {
       {/* MODAL TAMBAH / EDIT KATEGORI */}
       {showModal && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.7)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 20 }}>
-          <div style={{ background: "white", width: "100%", maxWidth: 540, borderRadius: 18, overflow: "hidden", boxShadow: "0 25px 60px rgba(0,0,0,0.3)", display: "flex", flexDirection: "column" }}>
+          <div style={{ background: "white", width: "100%", maxWidth: 640, maxHeight: "90vh", borderRadius: 18, overflow: "hidden", boxShadow: "0 25px 60px rgba(0,0,0,0.3)", display: "flex", flexDirection: "column" }}>
             
             {/* MODAL HEADER */}
             <div style={{ padding: "18px 24px", borderBottom: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "center", background: "linear-gradient(135deg, #F8FAFC, #EFF6FF)" }}>
@@ -1035,8 +1068,8 @@ export default function KategoriPage() {
               </button>
             </div>
             
-            <form onSubmit={handleSubmit}>
-              <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 18 }}>
+            <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
+              <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 18, overflowY: "auto", flex: 1 }}>
                 {/* NAMA KATEGORI */}
                 <div>
                   <label style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
@@ -1163,6 +1196,146 @@ export default function KategoriPage() {
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* SPESIFIKASI TEKNIS JAHITAN & BENANG (DEFAULT OTOMATIS DI SPK POTONG) */}
+                <div style={{ padding: "14px 16px", borderRadius: 12, background: "#F8FAFC", border: "1px solid #E2E8F0", display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0F172A" }}>
+                      Spesifikasi Teknis Jahitan &amp; Benang (Otomatis Terisi di SPK Potong)
+                    </div>
+                    <div style={{ fontSize: 11, color: "#64748B", marginTop: 2 }}>
+                      Saat kategori ini dipilih di Pemotongan Kain, kolom Jahitan, Benang, Resleting &amp; Catatan otomatis terisi.
+                    </div>
+                  </div>
+
+                  {/* JENIS JAHITAN */}
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                      Jenis Jahitan yang Digunakan
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.default_jenis_jahitan}
+                      onChange={(e) => setFormData({ ...formData, default_jenis_jahitan: e.target.value })}
+                      placeholder="Pilih preset di bawah atau ketik..."
+                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", boxSizing: "border-box" }}
+                    />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
+                      {["Rantai (Chainstitch)", "Obras 5 Benang", "Make-up Jeans", "Double Stitch", "Bartack", "Jarum 1", "Overdeck"].map((j) => {
+                        const parts = formData.default_jenis_jahitan.split(",").map((s) => s.trim()).filter(Boolean);
+                        const active = parts.some((p) => p.toLowerCase() === j.toLowerCase());
+                        return (
+                          <button
+                            key={j}
+                            type="button"
+                            onClick={() => {
+                              const next = active
+                                ? parts.filter((p) => p.toLowerCase() !== j.toLowerCase())
+                                : [...parts, j];
+                              setFormData({ ...formData, default_jenis_jahitan: next.join(", ") });
+                            }}
+                            style={{
+                              fontSize: 10,
+                              padding: "2px 7px",
+                              borderRadius: 6,
+                              border: `1px solid ${active ? "#93C5FD" : "#E2E8F0"}`,
+                              background: active ? "#EFF6FF" : "#FFFFFF",
+                              color: active ? "#1D4ED8" : "#64748B",
+                              fontWeight: active ? 800 : 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {active ? `✓ ${j}` : `+ ${j}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* TYPE / WARNA BENANG */}
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                      Type / Warna Benang
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.default_tipe_benang}
+                      onChange={(e) => setFormData({ ...formData, default_tipe_benang: e.target.value })}
+                      placeholder="Contoh: Astra Jeans 20/2 - Kuning Emas (Gold) / Navy"
+                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", boxSizing: "border-box" }}
+                    />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
+                      {["Jeans 20/2 (Gold / Kuning Emas)", "Jeans 20/2 (Navy Senada)", "Jeans 20/2 (Hitam Pekat)", "Jeans 20/3", "Spun 40/2 (Senada Kain)"].map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, default_tipe_benang: b })}
+                          style={{
+                            fontSize: 10,
+                            padding: "2px 7px",
+                            borderRadius: 6,
+                            border: `1px solid ${formData.default_tipe_benang === b ? "#93C5FD" : "#E2E8F0"}`,
+                            background: formData.default_tipe_benang === b ? "#EFF6FF" : "#FFFFFF",
+                            color: formData.default_tipe_benang === b ? "#1D4ED8" : "#64748B",
+                            fontWeight: formData.default_tipe_benang === b ? 800 : 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          + {b}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* TYPE RESLETING */}
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                      Type Resleting
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.default_tipe_resleting}
+                      onChange={(e) => setFormData({ ...formData, default_tipe_resleting: e.target.value })}
+                      placeholder="Contoh: YKK Metal Brass Gigi Kuningan 5 Inci"
+                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", boxSizing: "border-box" }}
+                    />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
+                      {["YKK Metal Brass No. 5 (Gigi Kuningan 5\")", "YKK Gigi Bakar No. 5 (Antique 5\")", "YKK Nylon Coil No. 5 (5\")", "Kancing Jeans Saja (Tanpa Zipper)"].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, default_tipe_resleting: r })}
+                          style={{
+                            fontSize: 10,
+                            padding: "2px 7px",
+                            borderRadius: 6,
+                            border: `1px solid ${formData.default_tipe_resleting === r ? "#93C5FD" : "#E2E8F0"}`,
+                            background: formData.default_tipe_resleting === r ? "#EFF6FF" : "#FFFFFF",
+                            color: formData.default_tipe_resleting === r ? "#1D4ED8" : "#64748B",
+                            fontWeight: formData.default_tipe_resleting === r ? 800 : 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          + {r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* CATATAN KHUSUS PENJAHITAN */}
+                  <div>
+                    <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                      Catatan Khusus Penjahitan
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={formData.default_catatan_jahitan}
+                      onChange={(e) => setFormData({ ...formData, default_catatan_jahitan: e.target.value })}
+                      placeholder="Catatan standar untuk operator potong & CMT model ini..."
+                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", resize: "none", boxSizing: "border-box" }}
+                    />
                   </div>
                 </div>
 
