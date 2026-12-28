@@ -20,6 +20,10 @@ export function isRollUsed(roll: any): boolean {
   return Boolean(roll && (roll.used === true || roll.used_in_po_id));
 }
 
+export function isRollBooked(roll: any): boolean {
+  return Boolean(roll && !isRollUsed(roll) && (roll.booked === true || roll.booked_in_po_id));
+}
+
 export function findKainIndex(dataKain: any[], namaKain: string, warna?: string): number {
   const targetName = normKey(namaKain);
   const targetWarna = normKey(warna);
@@ -99,6 +103,10 @@ export function syncAllKainAndRolls(data: any): boolean {
         delete r.used_in_po_code;
         delete r.used_at;
         delete r.used_model;
+        delete r.booked;
+        delete r.booked_in_po_id;
+        delete r.booked_in_po_code;
+        delete r.booked_model;
       }
     }
   }
@@ -162,10 +170,49 @@ export function syncAllKainAndRolls(data: any): boolean {
     }
   }
 
-  // 4. Recompute stok_meter (ONLY unused rolls), counts, and weighted average harga_beli
+  // 3B. Mark rolls booked by Draft pemotongan_kain (so they are reserved and deducted from available stock)
+  for (const p of pemotonganList) {
+    if (!p || p.status !== "Draft") continue;
+    const selectedRolls = Array.isArray(p.selectedRolls) ? p.selectedRolls : [];
+    if (selectedRolls.length === 0) continue;
+
+    const kIdx = findKainIndex(data.data_kain, p.nama_barang);
+    if (kIdx === -1) continue;
+
+    const kain = data.data_kain[kIdx];
+    const poCode = `PO-POT-${String(p.id).padStart(4, "0")}`;
+
+    for (const sr of selectedRolls) {
+      const srId = sr?.id ? String(sr.id) : "";
+      const srMeter = Math.round(parseDecimal(sr?.meter) * 1000) / 1000;
+
+      let targetRoll = srId
+        ? kain.rolls.find((r: any) => !r.used && !r.booked && String(r.id || "") === srId)
+        : null;
+      if (!targetRoll && srMeter > 0) {
+        targetRoll = kain.rolls.find(
+          (r: any) => !r.used && !r.booked && Math.abs(parseDecimal(r.meter) - srMeter) < 0.01
+        );
+      }
+
+      if (targetRoll) {
+        targetRoll.booked = true;
+        targetRoll.booked_in_po_id = p.id;
+        targetRoll.booked_in_po_code = poCode;
+        targetRoll.booked_model = p.model || "";
+        if (sr && typeof sr === "object" && targetRoll.id && sr.id !== targetRoll.id) {
+          sr.id = targetRoll.id;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // 4. Recompute stok_meter (ONLY unused & unbooked rolls), counts, and weighted average harga_beli
   for (const kain of data.data_kain) {
     const rolls = Array.isArray(kain.rolls) ? kain.rolls : [];
-    const availableRolls = rolls.filter((r: any) => !r.used && parseDecimal(r.meter) > 0);
+    const availableRolls = rolls.filter((r: any) => !r.used && !r.booked && parseDecimal(r.meter) > 0);
+    const bookedRolls = rolls.filter((r: any) => !r.used && r.booked === true);
     const usedRolls = rolls.filter((r: any) => r.used === true);
 
     if (rolls.length > 0) {
@@ -176,6 +223,7 @@ export function syncAllKainAndRolls(data: any): boolean {
       }
     }
     kain.available_rolls_count = availableRolls.length;
+    kain.booked_rolls_count = bookedRolls.length;
     kain.used_rolls_count = usedRolls.length;
     kain.total_rolls_count = rolls.length;
 

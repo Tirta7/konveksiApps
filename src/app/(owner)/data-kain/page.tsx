@@ -504,11 +504,15 @@ export default function DataKainPage() {
     }
   };
 
-  const [rollModalFilter, setRollModalFilter] = useState<"all" | "available" | "used">("all");
+  const [rollModalFilter, setRollModalFilter] = useState<"all" | "available" | "booked" | "used">("all");
   const [rollModalSearch, setRollModalSearch] = useState("");
   const totalKainMeter = data.reduce((sum, k) => sum + (Number(k.stok_meter) || 0), 0);
   const totalKainRoll = data.reduce(
-    (sum, k) => sum + (k.rolls || []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0).length,
+    (sum, k) => sum + (k.rolls || []).filter((r: any) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0).length,
+    0
+  );
+  const totalBookedRoll = data.reduce(
+    (sum, k) => sum + (k.rolls || []).filter((r: any) => !r?.used && r?.booked === true).length,
     0
   );
   const totalUsedRoll = data.reduce(
@@ -718,7 +722,9 @@ export default function DataKainPage() {
             {formatMeterID(totalKainMeter)} <span style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>Meter</span>
           </div>
           <div style={{ fontSize: 12, color: "#059669", fontWeight: 700, marginTop: 4 }}>
-            {totalKainRoll} Roll Tersedia{totalUsedRoll > 0 ? ` · ${totalUsedRoll} Roll Terpakai` : " di Gudang"}
+            {totalKainRoll} Roll Tersedia
+            {totalBookedRoll > 0 ? <span style={{ color: "#7C3AED" }}> · {totalBookedRoll} Booked (Draft)</span> : ""}
+            {totalUsedRoll > 0 ? <span style={{ color: "#B45309" }}> · {totalUsedRoll} Terpakai</span> : " di Gudang"}
           </div>
         </div>
 
@@ -832,18 +838,22 @@ export default function DataKainPage() {
                   ) : (
                     (() => {
                       const allR = Array.isArray(viewRolls.rolls) ? viewRolls.rolls : [];
-                      const availR = allR.filter((r: any) => !r?.used && Number(typeof r === "object" ? (r.meter || 0) : (r || 0)) > 0);
+                      const availR = allR.filter((r: any) => !r?.used && !r?.booked && Number(typeof r === "object" ? (r.meter || 0) : (r || 0)) > 0);
+                      const bookedR = allR.filter((r: any) => !r?.used && r?.booked === true);
                       const usedR = allR.filter((r: any) => r?.used === true);
                       const availMeter = Math.round(availR.reduce((s: number, r: any) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100) / 100;
+                      const bookedMeter = Math.round(bookedR.reduce((s: number, r: any) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100) / 100;
                       const usedMeter = Math.round(usedR.reduce((s: number, r: any) => s + Number(typeof r === "object" ? (r.meter || 0) : (r || 0)), 0) * 100) / 100;
                       const indexed: { r: any; idx: number }[] = allR.map((r: any, i: number) => ({ r, idx: i }));
 
                       const statusFiltered =
                         rollModalFilter === "available"
-                          ? indexed.filter(({ r }) => !r?.used)
-                          : rollModalFilter === "used"
-                            ? indexed.filter(({ r }) => r?.used === true)
-                            : indexed;
+                          ? indexed.filter(({ r }) => !r?.used && !r?.booked)
+                          : rollModalFilter === "booked"
+                            ? indexed.filter(({ r }) => !r?.used && r?.booked === true)
+                            : rollModalFilter === "used"
+                              ? indexed.filter(({ r }) => r?.used === true)
+                              : indexed;
 
                       const qRaw = rollModalSearch.trim().toLowerCase();
                       const qDot = qRaw.replace(",", ".");
@@ -856,7 +866,9 @@ export default function DataKainPage() {
                             const meterComma = meterStr.replace(".", ",");
                             const rollNo = String(idx + 1);
                             const poCut = String(r?.used_in_po_code || "").toLowerCase();
+                            const poBooked = String(r?.booked_in_po_code || "").toLowerCase();
                             const poBuy = String(r?.po_uid || "").toLowerCase();
+                            const isBk = Boolean(r && !r.used && r.booked);
                             return (
                               rollNo === qNoHash ||
                               `#${rollNo}` === qRaw ||
@@ -864,7 +876,9 @@ export default function DataKainPage() {
                               meterStr.includes(qDot) ||
                               meterComma.includes(qRaw) ||
                               poCut.includes(qRaw) ||
-                              poBuy.includes(qRaw)
+                              poBooked.includes(qRaw) ||
+                              poBuy.includes(qRaw) ||
+                              (isBk && ("booked".includes(qRaw) || "draft".includes(qRaw)))
                             );
                           });
 
@@ -881,6 +895,11 @@ export default function DataKainPage() {
                                 <span style={{ fontSize: 12, fontWeight: 800, color: "#059669", background: "#D1FAE5", padding: "4px 10px", borderRadius: 8 }}>
                                   Tersedia: {availR.length} Roll ({formatMeterID(availMeter)} m)
                                 </span>
+                                {bookedR.length > 0 && (
+                                  <span style={{ fontSize: 12, fontWeight: 800, color: "#6D28D9", background: "#EDE9FE", padding: "4px 10px", borderRadius: 8 }}>
+                                    Booked (Draft): {bookedR.length} Roll ({formatMeterID(bookedMeter)} m)
+                                  </span>
+                                )}
                                 <span style={{ fontSize: 12, fontWeight: 800, color: "#B45309", background: "#FEF3C7", padding: "4px 10px", borderRadius: 8 }}>
                                   Terpakai: {usedR.length} Roll ({formatMeterID(usedMeter)} m)
                                 </span>
@@ -890,6 +909,7 @@ export default function DataKainPage() {
                                   [
                                     ["all", `Semua (${allR.length})`],
                                     ["available", `Tersedia (${availR.length})`],
+                                    ["booked", `Booked (${bookedR.length})`],
                                     ["used", `Terpakai (${usedR.length})`],
                                   ] as const
                                 ).map(([key, label]) => (
@@ -904,7 +924,7 @@ export default function DataKainPage() {
                                       fontSize: 11.5,
                                       fontWeight: 800,
                                       cursor: "pointer",
-                                      background: rollModalFilter === key ? "#0F172A" : "transparent",
+                                      background: rollModalFilter === key ? (key === "booked" ? "#6D28D9" : "#0F172A") : "transparent",
                                       color: rollModalFilter === key ? "#FFFFFF" : "#475569",
                                       transition: "all 0.15s",
                                     }}
@@ -963,32 +983,40 @@ export default function DataKainPage() {
                               {visible.map(({ r, idx }) => {
                                 const meter = typeof r === "object" ? (r.meter || 0) : (r || 0);
                                 const isUsed = Boolean(r && typeof r === "object" && r.used === true);
+                                const isBooked = Boolean(!isUsed && r && typeof r === "object" && r.booked === true);
                                 const poCut = r && typeof r === "object" ? r.used_in_po_code : "";
+                                const poBooked = r && typeof r === "object" ? r.booked_in_po_code : "";
                                 const poBuy = r && typeof r === "object" ? r.po_uid : "";
                                 return (
                                   <div
                                     key={r?.id || idx}
-                                    title={isUsed ? `Roll #${idx + 1} (${meter} m) — Terpakai di ${poCut || "Pemotongan"}` : `Roll #${idx + 1} (${meter} m) — Tersedia${poBuy ? ` (${poBuy})` : ""}`}
+                                    title={
+                                      isUsed
+                                        ? `Roll #${idx + 1} (${meter} m) — Terpakai di ${poCut || "Pemotongan"}`
+                                        : isBooked
+                                          ? `Roll #${idx + 1} (${meter} m) — Dibooked Draft di ${poBooked || "Draft PO"}`
+                                          : `Roll #${idx + 1} (${meter} m) — Tersedia${poBuy ? ` (${poBuy})` : ""}`
+                                    }
                                     style={{
-                                      background: isUsed ? "#FFFBEB" : "#FFFFFF",
+                                      background: isUsed ? "#FFFBEB" : isBooked ? "#F5F3FF" : "#FFFFFF",
                                       borderRadius: 10,
-                                      border: isUsed ? "1px dashed #F59E0B" : "1px solid #E2E8F0",
+                                      border: isUsed ? "1px dashed #F59E0B" : isBooked ? "1.5px dashed #8B5CF6" : "1px solid #E2E8F0",
                                       padding: "7px 10px",
                                       display: "flex",
                                       flexDirection: "column",
                                       gap: 3,
-                                      boxShadow: isUsed ? "none" : "0 1px 2px rgba(15,23,42,0.03)",
+                                      boxShadow: isUsed || isBooked ? "none" : "0 1px 2px rgba(15,23,42,0.03)",
                                     }}
                                   >
                                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                                      <span style={{ fontSize: 11, fontWeight: 800, color: isUsed ? "#B45309" : "#64748B", flexShrink: 0 }}>
+                                      <span style={{ fontSize: 11, fontWeight: 800, color: isUsed ? "#B45309" : isBooked ? "#6D28D9" : "#64748B", flexShrink: 0 }}>
                                         #{idx + 1}
                                       </span>
                                       <span
                                         style={{
                                           fontSize: 14,
                                           fontWeight: 900,
-                                          color: isUsed ? "#94A3B8" : "#0F172A",
+                                          color: isUsed ? "#94A3B8" : isBooked ? "#5B21B6" : "#0F172A",
                                           textDecoration: isUsed ? "line-through" : "none",
                                           flex: 1,
                                           textAlign: "left",
@@ -1001,13 +1029,17 @@ export default function DataKainPage() {
                                         <span style={{ fontSize: 9, fontWeight: 900, color: "#B45309", background: "#FEF3C7", padding: "1px 5px", borderRadius: 4, flexShrink: 0 }}>
                                           HABIS
                                         </span>
+                                      ) : isBooked ? (
+                                        <span style={{ fontSize: 9, fontWeight: 900, color: "#6D28D9", background: "#EDE9FE", padding: "1px 5px", borderRadius: 4, flexShrink: 0 }}>
+                                          BOOKED
+                                        </span>
                                       ) : (
                                         <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#10B981", flexShrink: 0 }} />
                                       )}
                                     </div>
-                                    {(isUsed || poBuy) && (
-                                      <div style={{ fontSize: 10, fontWeight: 700, color: isUsed ? "#B45309" : "#64748B", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {isUsed ? `✓ ${poCut || "Sudah Dipotong"}` : poBuy}
+                                    {(isUsed || isBooked || poBuy) && (
+                                      <div style={{ fontSize: 10, fontWeight: 700, color: isUsed ? "#B45309" : isBooked ? "#6D28D9" : "#64748B", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {isUsed ? `✓ ${poCut || "Sudah Dipotong"}` : isBooked ? `📌 ${poBooked || "Draft"} (Draft)` : poBuy}
                                       </div>
                                     )}
                                   </div>
@@ -1493,7 +1525,8 @@ export default function DataKainPage() {
                     <td>
                       {(() => {
                         const allR = Array.isArray(item.rolls) ? item.rolls : [];
-                        const availCount = allR.filter((r: any) => !r?.used && Number(r?.meter || 0) > 0).length;
+                        const availCount = allR.filter((r: any) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0).length;
+                        const bookedCount = allR.filter((r: any) => !r?.used && r?.booked === true).length;
                         const usedCount = allR.filter((r: any) => r?.used === true).length;
                         return (
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1503,6 +1536,11 @@ export default function DataKainPage() {
                             {allR.length > 0 && (
                               <span style={{ fontSize: 12, color: "#334155", fontWeight: 700 }}>
                                 ({availCount} Roll Tersedia)
+                              </span>
+                            )}
+                            {bookedCount > 0 && (
+                              <span style={{ fontSize: 11, color: "#6D28D9", background: "#EDE9FE", border: "1px solid #C4B5FD", padding: "2px 7px", borderRadius: 999, fontWeight: 800 }}>
+                                {bookedCount} Booked (Draft)
                               </span>
                             )}
                             {usedCount > 0 && (

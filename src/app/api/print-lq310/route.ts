@@ -727,7 +727,7 @@ function buildEscpCeklistKain(payload: {
   const allRolls: { kain: string; meter: number }[] = [];
   activeKains.forEach((k: any) => {
     const kName = cleanAscii(k.nama_kain || "-");
-    const rolls = (Array.isArray(k.rolls) ? k.rolls : []).filter((r: any) => !r?.used && Number(r?.meter || 0) > 0);
+    const rolls = (Array.isArray(k.rolls) ? k.rolls : []).filter((r: any) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0);
     rolls.forEach((r: any) => {
       allRolls.push({ kain: kName, meter: Number(r.meter || 0) });
     });
