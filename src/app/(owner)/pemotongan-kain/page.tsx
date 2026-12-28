@@ -262,10 +262,10 @@ export default function PemotonganKainPage() {
           prev.map((k) =>
             k.id === matchedKat.id
               ? {
-                  ...k,
-                  template_warna: colors,
-                  warna_options: Array.from(new Set([...colors, ...(k.warna_options || [])])),
-                }
+                ...k,
+                template_warna: colors,
+                warna_options: Array.from(new Set([...colors, ...(k.warna_options || [])])),
+              }
               : k
           )
         );
@@ -2250,15 +2250,12 @@ export default function PemotonganKainPage() {
                                   ? matchedKat.template_warna
                                   : matchedKat?.warna_options || [];
                               const newTargetWarna = templateColors.length > 0 ? templateColors.join(", ") : form.target_warna;
-                              const nextJenisJahitan = matchedKat?.default_jenis_jahitan ? matchedKat.default_jenis_jahitan : form.jenis_jahitan;
-                              const nextTipeBenang = matchedKat?.default_tipe_benang ? matchedKat.default_tipe_benang : form.tipe_benang;
-                              const nextTipeResleting = matchedKat?.default_tipe_resleting ? matchedKat.default_tipe_resleting : form.tipe_resleting;
-                              const nextCatatanJahitan = matchedKat?.default_catatan_jahitan ? matchedKat.default_catatan_jahitan : form.catatan_jahitan;
+                              const nextJenisJahitan = matchedKat?.default_jenis_jahitan || "";
+                              const nextTipeBenang = matchedKat?.default_tipe_benang || "";
+                              const nextTipeResleting = matchedKat?.default_tipe_resleting || "";
+                              const nextCatatanJahitan = matchedKat?.default_catatan_jahitan || "";
                               const hasAutoSpecs = Boolean(
-                                matchedKat?.default_jenis_jahitan ||
-                                matchedKat?.default_tipe_benang ||
-                                matchedKat?.default_tipe_resleting ||
-                                matchedKat?.default_catatan_jahitan
+                                nextJenisJahitan || nextTipeBenang || nextTipeResleting || nextCatatanJahitan
                               );
                               setForm({
                                 ...form,
@@ -2726,18 +2723,18 @@ export default function PemotonganKainPage() {
                               const filteredRolls = q
                                 ? isBatchMode
                                   ? nonEmptyRolls.filter(({ rollMeter }) =>
-                                      batchTargets.some(t => Math.abs(rollMeter - t) < 0.01)
-                                    )
+                                    batchTargets.some(t => Math.abs(rollMeter - t) < 0.01)
+                                  )
                                   : nonEmptyRolls.filter(({ roll, idx, rollMeter }) => {
-                                      const numStr = String(idx + 1);
-                                      const meterStr = String(rollMeter);
-                                      const labelStr = `roll #${numStr} ${meterStr}m ${roll?.id || ""}`.toLowerCase();
-                                      return (
-                                        labelStr.includes(qDot) ||
-                                        meterStr.includes(qDot.replace(/m$/i, "")) ||
-                                        numStr === q.replace(/^#/, "")
-                                      );
-                                    })
+                                    const numStr = String(idx + 1);
+                                    const meterStr = String(rollMeter);
+                                    const labelStr = `roll #${numStr} ${meterStr}m ${roll?.id || ""}`.toLowerCase();
+                                    return (
+                                      labelStr.includes(qDot) ||
+                                      meterStr.includes(qDot.replace(/m$/i, "")) ||
+                                      numStr === q.replace(/^#/, "")
+                                    );
+                                  })
                                 : nonEmptyRolls;
 
                               return (
@@ -2988,182 +2985,182 @@ export default function PemotonganKainPage() {
                     {/* KOLOM 2: SPESIFIKASI JAHITAN & AKSESORIS */}
                     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
 
-                      {/* CARD 3: SPESIFIKASI TEKNIS JAHITAN & BENANG */}
-                      <div style={{ background: "white", padding: "20px 22px", borderRadius: 16, border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.04)" }}>
-                        <div style={{ fontSize: 12, fontWeight: 900, color: "#1E293B", textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 14, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#6366F1" }}></span>
-                            3. Spesifikasi Teknis Jahitan & Benang
-                          </div>
-                          <span style={{ fontSize: 10, background: "#EEF2FF", color: "#6366F1", padding: "2px 8px", borderRadius: 6, fontWeight: 700 }}>
-                            Langkah 3/6
-                          </span>
-                        </div>
+                      {/* CARD 3: SPESIFIKASI TEKNIS JAHITAN & BENANG (HANYA DARI KATEGORI TERPILIH) */}
+                      {(() => {
+                        const matchedKatSpec = kategoriList.find((k: any) => k.nama === form.model);
+                        const katJahitanOpts = String(matchedKatSpec?.default_jenis_jahitan || "").split(",").map((s) => s.trim()).filter(Boolean);
+                        const katBenangOpts = String(matchedKatSpec?.default_tipe_benang || "").split(",").map((s) => s.trim()).filter(Boolean);
+                        const katResletingOpts = String(matchedKatSpec?.default_tipe_resleting || "").split(",").map((s) => s.trim()).filter(Boolean);
 
-                        {/* JENIS JAHITAN */}
-                        <div style={{ marginBottom: 12 }}>
-                          <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
-                            Jenis Jahitan yang Digunakan
-                          </label>
-                          <input
-                            type="text"
-                            className="form-control"
-                            style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: 6, border: "1px solid #CBD5E1" }}
-                            value={form.jenis_jahitan}
-                            onChange={e => setForm({ ...form, jenis_jahitan: e.target.value })}
-                            placeholder="Pilih preset di bawah atau ketik..."
-                          />
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                            {jahitanPresets.map((j, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => {
-                                  const current = form.jenis_jahitan ? form.jenis_jahitan.split(", ").map(s => s.trim()) : [];
-                                  if (!current.includes(j)) {
-                                    setForm({ ...form, jenis_jahitan: current.length ? `${form.jenis_jahitan}, ${j}` : j });
-                                  }
-                                }}
-                                style={{
-                                  fontSize: 10,
-                                  padding: "3px 8px",
-                                  borderRadius: 6,
-                                  border: "none",
-                                  background: "#F1F5F9",
-                                  cursor: "pointer",
-                                  color: "#475569",
-                                  fontWeight: 600
-                                }}
+                        const toggleFieldChip = (field: "jenis_jahitan" | "tipe_benang" | "tipe_resleting", val: string) => {
+                          const cur = String(form[field] || "").split(",").map((s) => s.trim()).filter(Boolean);
+                          const exists = cur.some((s) => s.toLowerCase() === val.toLowerCase());
+                          const next = exists ? cur.filter((s) => s.toLowerCase() !== val.toLowerCase()) : [...cur, val];
+                          setForm({ ...form, [field]: next.join(", ") });
+                        };
+
+                        return (
+                          <div style={{ background: "white", padding: "20px 22px", borderRadius: 16, border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.04)" }}>
+                            <div style={{ fontSize: 12, fontWeight: 900, color: "#1E293B", textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#6366F1" }}></span>
+                                3. Spesifikasi Teknis Jahitan &amp; Benang
+                              </div>
+                              <Link
+                                href="/kategori"
+                                style={{ fontSize: 10, background: "#EEF2FF", color: "#4F46E5", padding: "2px 8px", borderRadius: 6, fontWeight: 800, textDecoration: "none" }}
+                                title="Atur standar Jahitan, Benang & Resleting di Kategori Produk"
                               >
-                                + {j}
-                              </button>
-                            ))}
+                                ⚙️ Atur di Kategori →
+                              </Link>
+                            </div>
+
+                            {!form.model && (
+                              <div style={{ marginBottom: 10, padding: "7px 10px", borderRadius: 8, background: "#F8FAFC", border: "1px dashed #CBD5E1", fontSize: 11, color: "#64748B" }}>
+                                Pilih <strong>Model Pola / Kategori</strong> di Langkah 1 agar standar jahitan, benang &amp; resleting kategori tersebut otomatis tampil di sini.
+                              </div>
+                            )}
+
+                            {/* JENIS JAHITAN */}
+                            <div style={{ marginBottom: 12 }}>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
+                                Jenis Jahitan yang Digunakan
+                              </label>
+                              <input
+                                type="text"
+                                className="form-control"
+                                style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: katJahitanOpts.length > 0 ? 6 : 0, border: "1px solid #CBD5E1" }}
+                                value={form.jenis_jahitan}
+                                onChange={e => setForm({ ...form, jenis_jahitan: e.target.value })}
+                                placeholder="Otomatis dari kategori (atau ketik manual)..."
+                              />
+                              {katJahitanOpts.length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                  {katJahitanOpts.map((j, idx) => {
+                                    const active = String(form.jenis_jahitan || "").split(",").map((s) => s.trim().toLowerCase()).includes(j.toLowerCase());
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => toggleFieldChip("jenis_jahitan", j)}
+                                        style={{
+                                          fontSize: 10,
+                                          padding: "3px 8px",
+                                          borderRadius: 6,
+                                          border: active ? "1px solid #818CF8" : "1px solid #E2E8F0",
+                                          background: active ? "#EEF2FF" : "#F8FAFC",
+                                          cursor: "pointer",
+                                          color: active ? "#4338CA" : "#475569",
+                                          fontWeight: active ? 800 : 600
+                                        }}
+                                      >
+                                        {active ? "✓ " : "+ "}{j}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* TIPE BENANG */}
+                            <div style={{ marginBottom: 12 }}>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
+                                Type / Warna Benang
+                              </label>
+                              <input
+                                type="text"
+                                className="form-control"
+                                style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: katBenangOpts.length > 0 ? 6 : 0, border: "1px solid #CBD5E1" }}
+                                value={form.tipe_benang}
+                                onChange={e => setForm({ ...form, tipe_benang: e.target.value })}
+                                placeholder="Otomatis dari kategori (atau ketik manual)..."
+                              />
+                              {katBenangOpts.length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                  {katBenangOpts.map((b, idx) => {
+                                    const active = String(form.tipe_benang || "").split(",").map((s) => s.trim().toLowerCase()).includes(b.toLowerCase());
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => toggleFieldChip("tipe_benang", b)}
+                                        style={{
+                                          fontSize: 10,
+                                          padding: "3px 8px",
+                                          borderRadius: 6,
+                                          border: active ? "1px solid #818CF8" : "1px solid #E2E8F0",
+                                          background: active ? "#EEF2FF" : "#F8FAFC",
+                                          cursor: "pointer",
+                                          color: active ? "#4338CA" : "#475569",
+                                          fontWeight: active ? 800 : 600
+                                        }}
+                                      >
+                                        {active ? "✓ " : "+ "}{b}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* TIPE RESLETING */}
+                            <div style={{ marginBottom: 12 }}>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
+                                Type Resleting
+                              </label>
+                              <input
+                                type="text"
+                                className="form-control"
+                                style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: katResletingOpts.length > 0 ? 6 : 0, border: "1px solid #CBD5E1" }}
+                                value={form.tipe_resleting}
+                                onChange={e => setForm({ ...form, tipe_resleting: e.target.value })}
+                                placeholder="Otomatis dari kategori (atau ketik manual)..."
+                              />
+                              {katResletingOpts.length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                  {katResletingOpts.map((r, idx) => {
+                                    const active = String(form.tipe_resleting || "").split(",").map((s) => s.trim().toLowerCase()).includes(r.toLowerCase());
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => toggleFieldChip("tipe_resleting", r)}
+                                        style={{
+                                          fontSize: 10,
+                                          padding: "3px 8px",
+                                          borderRadius: 6,
+                                          border: active ? "1px solid #38BDF8" : "1px solid #E2E8F0",
+                                          background: active ? "#F0F9FF" : "#F8FAFC",
+                                          cursor: "pointer",
+                                          color: active ? "#0369A1" : "#475569",
+                                          fontWeight: active ? 800 : 600
+                                        }}
+                                      >
+                                        {active ? "✓ " : "+ "}{r}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* CATATAN JAHIT */}
+                            <div>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
+                                Catatan Khusus Penjahitan
+                              </label>
+                              <textarea
+                                className="form-control"
+                                rows={2}
+                                style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, border: "1px solid #CBD5E1" }}
+                                value={form.catatan_jahitan}
+                                onChange={e => setForm({ ...form, catatan_jahitan: e.target.value })}
+                                placeholder="Catatan untuk operator potong & CMT..."
+                              />
+                            </div>
                           </div>
-                        </div>
-
-                        {/* TIPE BENANG (MULTI-SELECT & DINAMIS DARI GUDANG AKSESORIS) */}
-                        <div style={{ marginBottom: 12 }}>
-                          <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
-                            Type / Warna Benang <span style={{ fontWeight: 500, color: "#94A3B8" }}>(bisa pilih lebih dari 1)</span>
-                          </label>
-                          <input
-                            type="text"
-                            className="form-control"
-                            style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: 6, border: "1px solid #CBD5E1" }}
-                            value={form.tipe_benang}
-                            onChange={e => setForm({ ...form, tipe_benang: e.target.value })}
-                            placeholder="Ketik bebas (pisah koma) atau klik pilihan di bawah..."
-                          />
-                          {(() => {
-                            const selected = String(form.tipe_benang || "").split(",").map(s => s.trim()).filter(Boolean);
-                            const fromGudang = itemPendukungList
-                              .filter((ip: any) => /benang/i.test(String(ip.kategori || ip.nama || "")))
-                              .map((ip: any) => [ip.nama, ip.warna].filter(Boolean).join(" - ").trim())
-                              .filter(Boolean);
-                            const allBenang = Array.from(new Set([...fromGudang, ...benangPresets]));
-                            return (
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                                {allBenang.map((b, idx) => {
-                                  const active = selected.some(s => s.toLowerCase() === b.toLowerCase());
-                                  return (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      onClick={() => {
-                                        const next = active
-                                          ? selected.filter(s => s.toLowerCase() !== b.toLowerCase())
-                                          : [...selected, b];
-                                        setForm({ ...form, tipe_benang: next.join(", ") });
-                                      }}
-                                      style={{
-                                        fontSize: 10,
-                                        padding: "3px 8px",
-                                        borderRadius: 6,
-                                        border: active ? "1px solid #818CF8" : "none",
-                                        background: active ? "#EEF2FF" : "#F1F5F9",
-                                        cursor: "pointer",
-                                        color: active ? "#4338CA" : "#475569",
-                                        fontWeight: active ? 800 : 600
-                                      }}
-                                    >
-                                      {active ? "✓ " : "+ "}{b.replace("Benang Astra ", "")}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })()}
-                        </div>
-
-                        {/* TIPE RESLETING (MULTI-SELECT & DINAMIS DARI GUDANG AKSESORIS) */}
-                        <div style={{ marginBottom: 12 }}>
-                          <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
-                            Type Resleting <span style={{ fontWeight: 500, color: "#94A3B8" }}>(bisa pilih lebih dari 1)</span>
-                          </label>
-                          <input
-                            type="text"
-                            className="form-control"
-                            style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, marginBottom: 6, border: "1px solid #CBD5E1" }}
-                            value={form.tipe_resleting}
-                            onChange={e => setForm({ ...form, tipe_resleting: e.target.value })}
-                            placeholder="Ketik bebas (pisah koma) atau klik pilihan di bawah..."
-                          />
-                          {(() => {
-                            const selected = String(form.tipe_resleting || "").split(",").map(s => s.trim()).filter(Boolean);
-                            const fromGudang = itemPendukungList
-                              .filter((ip: any) => /resleting|zipper/i.test(String(ip.kategori || ip.nama || "")))
-                              .map((ip: any) => String(ip.nama || "").trim())
-                              .filter(Boolean);
-                            const allResleting = Array.from(new Set([...fromGudang, ...resletingPresets]));
-                            return (
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                                {allResleting.map((r, idx) => {
-                                  const active = selected.some(s => s.toLowerCase() === r.toLowerCase());
-                                  return (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      onClick={() => {
-                                        const next = active
-                                          ? selected.filter(s => s.toLowerCase() !== r.toLowerCase())
-                                          : [...selected, r];
-                                        setForm({ ...form, tipe_resleting: next.join(", ") });
-                                      }}
-                                      style={{
-                                        fontSize: 10,
-                                        padding: "3px 8px",
-                                        borderRadius: 6,
-                                        border: active ? "1px solid #38BDF8" : "none",
-                                        background: active ? "#F0F9FF" : "#F1F5F9",
-                                        cursor: "pointer",
-                                        color: active ? "#0369A1" : "#475569",
-                                        fontWeight: active ? 800 : 600
-                                      }}
-                                    >
-                                      {active ? "✓ " : "+ "}{r}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })()}
-                        </div>
-
-                        {/* CATATAN JAHIT */}
-                        <div>
-                          <label className="label" style={{ fontWeight: 700, fontSize: 11, marginBottom: 5, color: "#475569" }}>
-                            Catatan Khusus Penjahitan
-                          </label>
-                          <textarea
-                            className="form-control"
-                            rows={2}
-                            style={{ padding: "8px 12px", fontSize: 12, borderRadius: 8, border: "1px solid #CBD5E1" }}
-                            value={form.catatan_jahitan}
-                            onChange={e => setForm({ ...form, catatan_jahitan: e.target.value })}
-                            placeholder="Catatan untuk operator potong & CMT..."
-                          />
-                        </div>
-                      </div>
+                        );
+                      })()}
 
                       {/* CARD 4: ALOKASI BAHAN PENDUKUNG & AKSESORIS */}
                       <div style={{ background: "white", padding: "20px 22px", borderRadius: 16, border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.04)" }}>
@@ -3210,84 +3207,84 @@ export default function PemotonganKainPage() {
                                       ))}
                                     </select>
 
-                                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                        <input
-                                          type="number"
-                                          className="form-control"
-                                          placeholder={sumber === "cmt" ? "Catat" : "Jml"}
-                                          style={{ fontSize: 11, padding: "5px 6px", width: "100%", fontWeight: 700, border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1", background: "#FFF" }}
-                                          value={it.qty}
-                                          onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
-                                        />
-                                        <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
-                                      </div>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemoveItemPendukung(idx)}
-                                        style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-                                      >
-                                        <X size={15} />
-                                      </button>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                      <input
+                                        type="number"
+                                        className="form-control"
+                                        placeholder={sumber === "cmt" ? "Catat" : "Jml"}
+                                        style={{ fontSize: 11, padding: "5px 6px", width: "100%", fontWeight: 700, border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1", background: "#FFF" }}
+                                        value={it.qty}
+                                        onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
+                                      />
+                                      <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
                                     </div>
 
-                                    {/* PERKALIAN CEPAT PER CELANA (mis. ×2 resleting, ×6 rivet) */}
-                                    {totalPcs > 0 && (() => {
-                                      const qtyNum = Number(it.qty) || 0;
-                                      const currentMult = totalPcs > 0 && qtyNum > 0 && qtyNum % totalPcs === 0 ? qtyNum / totalPcs : null;
-                                      return (
-                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 5, marginTop: 6, padding: "4px 7px", borderRadius: 6, background: "#FFFFFF", border: "1px dashed #CBD5E1" }}>
-                                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                                            <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>
-                                              Kali ({totalPcs} pcs):
-                                            </span>
-                                            {[1, 2, 3, 4, 6].map((mult) => {
-                                              const isActive = currentMult === mult;
-                                              return (
-                                                <button
-                                                  key={mult}
-                                                  type="button"
-                                                  title={`${mult} × ${totalPcs} pcs = ${mult * totalPcs} ${it.satuan}`}
-                                                  onClick={() => handleItemPendukungChange(idx, "qty", String(mult * totalPcs))}
-                                                  style={{
-                                                    fontSize: 10,
-                                                    fontWeight: 800,
-                                                    padding: "2px 6px",
-                                                    borderRadius: 5,
-                                                    border: `1px solid ${isActive ? "#2563EB" : "#CBD5E1"}`,
-                                                    background: isActive ? "#2563EB" : "#F8FAFC",
-                                                    color: isActive ? "#FFFFFF" : "#334155",
-                                                    cursor: "pointer",
-                                                  }}
-                                                >
-                                                  ×{mult}
-                                                </button>
-                                              );
-                                            })}
-                                            <div style={{ display: "inline-flex", alignItems: "center", gap: 2, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 5, padding: "1px 5px" }} title="Ketik angka pengali custom per celana (mis. 5 atau 8)">
-                                              <span style={{ fontSize: 9.5, fontWeight: 800, color: "#64748B" }}>×</span>
-                                              <input
-                                                type="number"
-                                                min={1}
-                                                step="any"
-                                                placeholder=".."
-                                                value={currentMult && ![1, 2, 3, 4, 6].includes(currentMult) ? currentMult : ""}
-                                                onChange={(e) => {
-                                                  const m = Number(e.target.value);
-                                                  if (m > 0) handleItemPendukungChange(idx, "qty", String(Math.round(m * totalPcs)));
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveItemPendukung(idx)}
+                                      style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+                                    >
+                                      <X size={15} />
+                                    </button>
+                                  </div>
+
+                                  {/* PERKALIAN CEPAT PER CELANA (mis. ×2 resleting, ×6 rivet) */}
+                                  {totalPcs > 0 && (() => {
+                                    const qtyNum = Number(it.qty) || 0;
+                                    const currentMult = totalPcs > 0 && qtyNum > 0 && qtyNum % totalPcs === 0 ? qtyNum / totalPcs : null;
+                                    return (
+                                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 5, marginTop: 6, padding: "4px 7px", borderRadius: 6, background: "#FFFFFF", border: "1px dashed #CBD5E1" }}>
+                                        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                                          <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>
+                                            Kali ({totalPcs} pcs):
+                                          </span>
+                                          {[1, 2, 3, 4, 6].map((mult) => {
+                                            const isActive = currentMult === mult;
+                                            return (
+                                              <button
+                                                key={mult}
+                                                type="button"
+                                                title={`${mult} × ${totalPcs} pcs = ${mult * totalPcs} ${it.satuan}`}
+                                                onClick={() => handleItemPendukungChange(idx, "qty", String(mult * totalPcs))}
+                                                style={{
+                                                  fontSize: 10,
+                                                  fontWeight: 800,
+                                                  padding: "2px 6px",
+                                                  borderRadius: 5,
+                                                  border: `1px solid ${isActive ? "#2563EB" : "#CBD5E1"}`,
+                                                  background: isActive ? "#2563EB" : "#F8FAFC",
+                                                  color: isActive ? "#FFFFFF" : "#334155",
+                                                  cursor: "pointer",
                                                 }}
-                                                style={{ width: 28, border: "none", outline: "none", background: "transparent", fontSize: 10, fontWeight: 800, color: "#1D4ED8", textAlign: "center" }}
-                                              />
-                                            </div>
+                                              >
+                                                ×{mult}
+                                              </button>
+                                            );
+                                          })}
+                                          <div style={{ display: "inline-flex", alignItems: "center", gap: 2, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 5, padding: "1px 5px" }} title="Ketik angka pengali custom per celana (mis. 5 atau 8)">
+                                            <span style={{ fontSize: 9.5, fontWeight: 800, color: "#64748B" }}>×</span>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              step="any"
+                                              placeholder=".."
+                                              value={currentMult && ![1, 2, 3, 4, 6].includes(currentMult) ? currentMult : ""}
+                                              onChange={(e) => {
+                                                const m = Number(e.target.value);
+                                                if (m > 0) handleItemPendukungChange(idx, "qty", String(Math.round(m * totalPcs)));
+                                              }}
+                                              style={{ width: 28, border: "none", outline: "none", background: "transparent", fontSize: 10, fontWeight: 800, color: "#1D4ED8", textAlign: "center" }}
+                                            />
                                           </div>
-                                          {currentMult && (
-                                            <span style={{ fontSize: 9.5, fontWeight: 800, color: "#059669" }}>
-                                              = {currentMult} × {totalPcs} ({qtyNum.toLocaleString("id-ID")} {it.satuan})
-                                            </span>
-                                          )}
                                         </div>
-                                      );
-                                    })()}
+                                        {currentMult && (
+                                          <span style={{ fontSize: 9.5, fontWeight: 800, color: "#059669" }}>
+                                            = {currentMult} × {totalPcs} ({qtyNum.toLocaleString("id-ID")} {it.satuan})
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 5 }}>
                                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                                       {[
@@ -3737,268 +3734,268 @@ export default function PemotonganKainPage() {
                         {/* MODE B: MANUAL PER SIZE + ESTIMASI OTOMATIS (@20) */}
                         {ikatMode === "per_size" && (
                           <>
-                        {/* PANEL REKOMENDASI CERDAS PEMBAGIAN UKURAN DARI ROLL & KONSUMSI */}
-                        {modalPotensiPcsTeoritis > 0 && (
-                          <div style={{ background: "linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%)", border: "1px solid #C7D2FE", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
-                              <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
-                                ✨ Estimasi Otomatis: <span style={{ color: "#2563EB" }}>{modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs</span>{" "}
-                                <span style={{ fontWeight: 600, color: "#475569" }}>
-                                  ({modalMeterKain.toLocaleString("id-ID")}m ÷ {modalEstimasiCm}cm ≈ {Math.floor(modalPotensiPcsTeoritis / modalIsiPerBundle)} ikat)
-                                </span>
-                              </div>
-                              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#3730A3", cursor: "pointer" }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={roundSmartToBundle}
-                                    onChange={(e) => setRoundSmartToBundle(e.target.checked)}
-                                  />
-                                  Bulatkan per Ikat (@{modalIsiPerBundle})
-                                </label>
-                                <label
-                                  title="Saat Anda mengubah 1 ukuran (misal L jadi 550), ukuran lain otomatis menghitung ulang dari sisa kapasitas kain"
-                                  style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#047857", cursor: "pointer" }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={autoRebalanceSizes}
-                                    onChange={(e) => setAutoRebalanceSizes(e.target.checked)}
-                                  />
-                                  ⚖️ Auto-Seimbangkan Ukuran Lain
-                                </label>
-                              </div>
-                            </div>
+                            {/* PANEL REKOMENDASI CERDAS PEMBAGIAN UKURAN DARI ROLL & KONSUMSI */}
+                            {modalPotensiPcsTeoritis > 0 && (
+                              <div style={{ background: "linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%)", border: "1px solid #C7D2FE", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                                  <div style={{ fontSize: 11, fontWeight: 800, color: "#1E3A8A" }}>
+                                    ✨ Estimasi Otomatis: <span style={{ color: "#2563EB" }}>{modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs</span>{" "}
+                                    <span style={{ fontWeight: 600, color: "#475569" }}>
+                                      ({modalMeterKain.toLocaleString("id-ID")}m ÷ {modalEstimasiCm}cm ≈ {Math.floor(modalPotensiPcsTeoritis / modalIsiPerBundle)} ikat)
+                                    </span>
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#3730A3", cursor: "pointer" }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={roundSmartToBundle}
+                                        onChange={(e) => setRoundSmartToBundle(e.target.checked)}
+                                      />
+                                      Bulatkan per Ikat (@{modalIsiPerBundle})
+                                    </label>
+                                    <label
+                                      title="Saat Anda mengubah 1 ukuran (misal L jadi 550), ukuran lain otomatis menghitung ulang dari sisa kapasitas kain"
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: "#047857", cursor: "pointer" }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={autoRebalanceSizes}
+                                        onChange={(e) => setAutoRebalanceSizes(e.target.checked)}
+                                      />
+                                      ⚖️ Auto-Seimbangkan Ukuran Lain
+                                    </label>
+                                  </div>
+                                </div>
 
-                            {smartPreviewLaris.length > 0 && (
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
-                                {smartPreviewLaris.map((item, i) => (
-                                  <span
-                                    key={i}
+                                {smartPreviewLaris.length > 0 && (
+                                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+                                    {smartPreviewLaris.map((item, i) => (
+                                      <span
+                                        key={i}
+                                        style={{
+                                          fontSize: 10.5,
+                                          fontWeight: 700,
+                                          background: "white",
+                                          color: "#0F172A",
+                                          border: "1px solid #CBD5E1",
+                                          padding: "2px 7px",
+                                          borderRadius: 6,
+                                        }}
+                                      >
+                                        {item.size || `#${i + 1}`}: <strong style={{ color: "#2563EB" }}>{item.jumlah}</strong>{" "}
+                                        <span style={{ color: "#64748B", fontWeight: 600 }}>({Math.floor(item.jumlah / modalIsiPerBundle)} ikt)</span>
+                                      </span>
+                                    ))}
+                                    <span style={{ fontSize: 10.5, fontWeight: 800, color: "#059669", padding: "2px 4px" }}>
+                                      = {smartPreviewLarisTotal.toLocaleString("id-ID")} pcs
+                                      {modalPotensiPcsTeoritis - smartPreviewLarisTotal > 0 && (
+                                        <span style={{ color: "#64748B", fontWeight: 600 }}> (cadangan {modalPotensiPcsTeoritis - smartPreviewLarisTotal} pcs)</span>
+                                      )}
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => applySmartDistribution("laris")}
                                     style={{
-                                      fontSize: 10.5,
-                                      fontWeight: 700,
-                                      background: "white",
-                                      color: "#0F172A",
-                                      border: "1px solid #CBD5E1",
-                                      padding: "2px 7px",
-                                      borderRadius: 6,
+                                      flex: 1,
+                                      padding: "6px 10px",
+                                      borderRadius: 7,
+                                      border: "none",
+                                      background: "#2563EB",
+                                      color: "white",
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      cursor: "pointer",
                                     }}
                                   >
-                                    {item.size || `#${i + 1}`}: <strong style={{ color: "#2563EB" }}>{item.jumlah}</strong>{" "}
-                                    <span style={{ color: "#64748B", fontWeight: 600 }}>({Math.floor(item.jumlah / modalIsiPerBundle)} ikt)</span>
-                                  </span>
-                                ))}
-                                <span style={{ fontSize: 10.5, fontWeight: 800, color: "#059669", padding: "2px 4px" }}>
-                                  = {smartPreviewLarisTotal.toLocaleString("id-ID")} pcs
-                                  {modalPotensiPcsTeoritis - smartPreviewLarisTotal > 0 && (
-                                    <span style={{ color: "#64748B", fontWeight: 600 }}> (cadangan {modalPotensiPcsTeoritis - smartPreviewLarisTotal} pcs)</span>
-                                  )}
-                                </span>
+                                    ✨ Terapkan Proporsi Laris
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => applySmartDistribution("rata")}
+                                    style={{
+                                      padding: "6px 12px",
+                                      borderRadius: 7,
+                                      border: "1px solid #93C5FD",
+                                      background: "white",
+                                      color: "#1D4ED8",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    ⚖️ Bagi Rata
+                                  </button>
+                                </div>
                               </div>
                             )}
 
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                onClick={() => applySmartDistribution("laris")}
-                                style={{
-                                  flex: 1,
-                                  padding: "6px 10px",
-                                  borderRadius: 7,
-                                  border: "none",
-                                  background: "#2563EB",
-                                  color: "white",
-                                  fontSize: 11,
-                                  fontWeight: 800,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                ✨ Terapkan Proporsi Laris
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => applySmartDistribution("rata")}
-                                style={{
-                                  padding: "6px 12px",
-                                  borderRadius: 7,
-                                  border: "1px solid #93C5FD",
-                                  background: "white",
-                                  color: "#1D4ED8",
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                ⚖️ Bagi Rata
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10, maxHeight: 220, overflowY: "auto", paddingRight: 4 }}>
-                          {form.sizeBreakdown.map((row, idx) => {
-                            const rowQty = Number(row.jumlah) || 0;
-                            const rowIkat = modalIsiPerBundle > 0 ? Math.floor(rowQty / modalIsiPerBundle) : 0;
-                            const rowSisa = modalIsiPerBundle > 0 ? rowQty % modalIsiPerBundle : 0;
-                            const rowPct = totalPcs > 0 ? Math.round((rowQty / totalPcs) * 100) : 0;
-                            return (
-                              <div key={idx} style={{ display: "grid", gridTemplateColumns: "0.55fr 2.1fr 22px", gap: 8, alignItems: "center" }}>
-                                <input
-                                  type="text"
-                                  className="form-control"
-                                  placeholder="Size"
-                                  style={{ padding: "6px 8px", fontSize: 12, fontWeight: 800, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
-                                  value={row.size}
-                                  onChange={e => {
-                                    const updated = [...form.sizeBreakdown];
-                                    updated[idx].size = e.target.value;
-                                    setForm({ ...form, sizeBreakdown: updated });
-                                  }}
-                                />
-                                <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                  <input
-                                    type="number"
-                                    className="form-control"
-                                    placeholder="Jumlah Pcs"
-                                    style={{
-                                      padding: "6px 8px",
-                                      fontSize: 12,
-                                      fontWeight: 800,
-                                      borderRadius: 6,
-                                      border: pinnedSizes[idx] ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
-                                      background: pinnedSizes[idx] ? "#EFF6FF" : "#FFF",
-                                      flex: 1,
-                                      minWidth: 64,
-                                    }}
-                                    value={row.jumlah}
-                                    onChange={e => handleSizeQtyChange(idx, e.target.value)}
-                                  />
-                                  <span style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>pcs</span>
-                                  {/* Input Custom Jumlah Ikat per Size (opsional; kosong = hitung otomatis dari isi_per_bundle) */}
-                                  <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 5px" }} title="Jumlah ikat custom khusus ukuran ini (kosongkan untuk otomatis)">
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10, maxHeight: 220, overflowY: "auto", paddingRight: 4 }}>
+                              {form.sizeBreakdown.map((row, idx) => {
+                                const rowQty = Number(row.jumlah) || 0;
+                                const rowIkat = modalIsiPerBundle > 0 ? Math.floor(rowQty / modalIsiPerBundle) : 0;
+                                const rowSisa = modalIsiPerBundle > 0 ? rowQty % modalIsiPerBundle : 0;
+                                const rowPct = totalPcs > 0 ? Math.round((rowQty / totalPcs) * 100) : 0;
+                                return (
+                                  <div key={idx} style={{ display: "grid", gridTemplateColumns: "0.55fr 2.1fr 22px", gap: 8, alignItems: "center" }}>
                                     <input
-                                      type="number"
-                                      min={1}
-                                      placeholder={rowQty > 0 ? String(Math.ceil(rowQty / modalIsiPerBundle)) : "Ikt"}
-                                      value={row.jumlah_ikat ?? ""}
-                                      onChange={(e) => {
-                                        const val = e.target.value.replace(/[^0-9]/g, "");
+                                      type="text"
+                                      className="form-control"
+                                      placeholder="Size"
+                                      style={{ padding: "6px 8px", fontSize: 12, fontWeight: 800, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
+                                      value={row.size}
+                                      onChange={e => {
                                         const updated = [...form.sizeBreakdown];
-                                        updated[idx] = { ...updated[idx], jumlah_ikat: val === "" ? "" : Number(val) };
+                                        updated[idx].size = e.target.value;
                                         setForm({ ...form, sizeBreakdown: updated });
                                       }}
-                                      style={{ width: 38, border: "none", outline: "none", background: "transparent", fontSize: 11, fontWeight: 800, textAlign: "center", color: "#0F172A" }}
                                     />
-                                    <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>ikt</span>
-                                  </div>
-                                  {rowQty > 0 && (
-                                    <span
-                                      style={{
-                                        fontSize: 10,
-                                        fontWeight: 700,
-                                        color: "#334155",
-                                        background: "#F1F5F9",
-                                        padding: "2px 6px",
-                                        borderRadius: 5,
-                                        whiteSpace: "nowrap",
-                                      }}
-                                    >
-                                      {rowPct}%
-                                    </span>
-                                  )}
-                                  {autoRebalanceSizes && modalPotensiPcsTeoritis > 0 && (
+                                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                      <input
+                                        type="number"
+                                        className="form-control"
+                                        placeholder="Jumlah Pcs"
+                                        style={{
+                                          padding: "6px 8px",
+                                          fontSize: 12,
+                                          fontWeight: 800,
+                                          borderRadius: 6,
+                                          border: pinnedSizes[idx] ? "1.5px solid #2563EB" : "1px solid #CBD5E1",
+                                          background: pinnedSizes[idx] ? "#EFF6FF" : "#FFF",
+                                          flex: 1,
+                                          minWidth: 64,
+                                        }}
+                                        value={row.jumlah}
+                                        onChange={e => handleSizeQtyChange(idx, e.target.value)}
+                                      />
+                                      <span style={{ fontSize: 10.5, color: "#64748B", whiteSpace: "nowrap" }}>pcs</span>
+                                      {/* Input Custom Jumlah Ikat per Size (opsional; kosong = hitung otomatis dari isi_per_bundle) */}
+                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 6, padding: "2px 5px" }} title="Jumlah ikat custom khusus ukuran ini (kosongkan untuk otomatis)">
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          placeholder={rowQty > 0 ? String(Math.ceil(rowQty / modalIsiPerBundle)) : "Ikt"}
+                                          value={row.jumlah_ikat ?? ""}
+                                          onChange={(e) => {
+                                            const val = e.target.value.replace(/[^0-9]/g, "");
+                                            const updated = [...form.sizeBreakdown];
+                                            updated[idx] = { ...updated[idx], jumlah_ikat: val === "" ? "" : Number(val) };
+                                            setForm({ ...form, sizeBreakdown: updated });
+                                          }}
+                                          style={{ width: 38, border: "none", outline: "none", background: "transparent", fontSize: 11, fontWeight: 800, textAlign: "center", color: "#0F172A" }}
+                                        />
+                                        <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>ikt</span>
+                                      </div>
+                                      {rowQty > 0 && (
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            fontWeight: 700,
+                                            color: "#334155",
+                                            background: "#F1F5F9",
+                                            padding: "2px 6px",
+                                            borderRadius: 5,
+                                            whiteSpace: "nowrap",
+                                          }}
+                                        >
+                                          {rowPct}%
+                                        </span>
+                                      )}
+                                      {autoRebalanceSizes && modalPotensiPcsTeoritis > 0 && (
+                                        <button
+                                          type="button"
+                                          title={pinnedSizes[idx] ? "Buka kunci ukuran ini agar ikut diseimbangkan" : "Kunci jumlah ukuran ini agar tidak berubah saat ukuran lain diedit"}
+                                          onClick={() => setPinnedSizes((prev) => ({ ...prev, [idx]: !prev[idx] }))}
+                                          style={{
+                                            border: "none",
+                                            background: pinnedSizes[idx] ? "#DBEAFE" : "transparent",
+                                            borderRadius: 5,
+                                            padding: "2px 4px",
+                                            cursor: "pointer",
+                                            fontSize: 11,
+                                          }}
+                                        >
+                                          {pinnedSizes[idx] ? "🔒" : "🔓"}
+                                        </button>
+                                      )}
+                                    </div>
                                     <button
                                       type="button"
-                                      title={pinnedSizes[idx] ? "Buka kunci ukuran ini agar ikut diseimbangkan" : "Kunci jumlah ukuran ini agar tidak berubah saat ukuran lain diedit"}
-                                      onClick={() => setPinnedSizes((prev) => ({ ...prev, [idx]: !prev[idx] }))}
-                                      style={{
-                                        border: "none",
-                                        background: pinnedSizes[idx] ? "#DBEAFE" : "transparent",
-                                        borderRadius: 5,
-                                        padding: "2px 4px",
-                                        cursor: "pointer",
-                                        fontSize: 11,
+                                      onClick={() => {
+                                        const updated = form.sizeBreakdown.filter((_, i) => i !== idx);
+                                        setForm({ ...form, sizeBreakdown: updated });
                                       }}
+                                      style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
                                     >
-                                      {pinnedSizes[idx] ? "🔒" : "🔓"}
+                                      <X size={15} />
                                     </button>
-                                  )}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const updated = form.sizeBreakdown.filter((_, i) => i !== idx);
-                                    setForm({ ...form, sizeBreakdown: updated });
-                                  }}
-                                  style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-                                >
-                                  <X size={15} />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-                          <button
-                            type="button"
-                            onClick={() => setForm({ ...form, sizeBreakdown: [...form.sizeBreakdown, { size: "", jumlah: "" }] })}
-                            className="btn btn-secondary"
-                            style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, display: "flex", alignItems: "center", gap: 4, border: "none", background: "#F1F5F9" }}
-                          >
-                            <Plus size={12} /> Tambah Baris
-                          </button>
-
-                          <div style={{ background: "#F1F5F9", padding: "5px 12px", borderRadius: 6, fontSize: 11, fontWeight: 800, color: "#0F172A" }}>
-                            Subtotal Rincian Ukuran: <span style={{ color: "#059669" }}>{totalPcs.toLocaleString("id-ID")} pcs</span>
-                          </div>
-                        </div>
-
-                        {/* INDIKATOR SISA / KELEBIHAN ALOKASI KAIN LIVE */}
-                        {modalPotensiPcsTeoritis > 0 && totalPcs > 0 && (() => {
-                          const diff = modalPotensiPcsTeoritis - totalPcs;
-                          const isOver = diff < 0;
-                          const isFit = diff >= 0 && diff <= modalIsiPerBundle;
-                          return (
-                            <div
-                              style={{
-                                marginBottom: 10,
-                                padding: "6px 10px",
-                                borderRadius: 7,
-                                fontSize: 11,
-                                fontWeight: 700,
-                                background: isOver ? "#FEF2F2" : isFit ? "#ECFDF5" : "#FFFBEB",
-                                border: `1px solid ${isOver ? "#FECACA" : isFit ? "#A7F3D0" : "#FDE68A"}`,
-                                color: isOver ? "#B91C1C" : isFit ? "#065F46" : "#92400E",
-                              }}
-                            >
-                              {isOver
-                                ? `⚠️ Melebihi potensi kain (+${Math.abs(diff).toLocaleString("id-ID")} pcs di atas estimasi ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs)`
-                                : isFit
-                                  ? `✓ Pas dengan potensi kain (${totalPcs.toLocaleString("id-ID")} / ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs · cadangan susut ${diff} pcs)`
-                                  : `💡 Masih ada sisa potensi kain +${diff.toLocaleString("id-ID")} pcs (~${Math.floor(diff / modalIsiPerBundle)} ikat belum teralokasi)`}
+                                  </div>
+                                );
+                              })}
                             </div>
-                          );
-                        })()}
 
-                        {/* ISI PER BUNDLE */}
-                        <div style={{ background: "#F8FAFC", padding: "10px 14px", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                          <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
-                            Isi Per Ikat / Bundle (Kodi):
-                          </label>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <input
-                              type="number"
-                              className="form-control"
-                              style={{ padding: "4px 8px", fontSize: 11, width: 70, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
-                              value={form.isi_per_bundle}
-                              onChange={e => setForm({ ...form, isi_per_bundle: Number(e.target.value) || 20 })}
-                              placeholder="20"
-                            />
-                            <span style={{ fontSize: 10, color: "#64748B" }}>pcs/ikat</span>
-                          </div>
-                        </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                              <button
+                                type="button"
+                                onClick={() => setForm({ ...form, sizeBreakdown: [...form.sizeBreakdown, { size: "", jumlah: "" }] })}
+                                className="btn btn-secondary"
+                                style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, display: "flex", alignItems: "center", gap: 4, border: "none", background: "#F1F5F9" }}
+                              >
+                                <Plus size={12} /> Tambah Baris
+                              </button>
+
+                              <div style={{ background: "#F1F5F9", padding: "5px 12px", borderRadius: 6, fontSize: 11, fontWeight: 800, color: "#0F172A" }}>
+                                Subtotal Rincian Ukuran: <span style={{ color: "#059669" }}>{totalPcs.toLocaleString("id-ID")} pcs</span>
+                              </div>
+                            </div>
+
+                            {/* INDIKATOR SISA / KELEBIHAN ALOKASI KAIN LIVE */}
+                            {modalPotensiPcsTeoritis > 0 && totalPcs > 0 && (() => {
+                              const diff = modalPotensiPcsTeoritis - totalPcs;
+                              const isOver = diff < 0;
+                              const isFit = diff >= 0 && diff <= modalIsiPerBundle;
+                              return (
+                                <div
+                                  style={{
+                                    marginBottom: 10,
+                                    padding: "6px 10px",
+                                    borderRadius: 7,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: isOver ? "#FEF2F2" : isFit ? "#ECFDF5" : "#FFFBEB",
+                                    border: `1px solid ${isOver ? "#FECACA" : isFit ? "#A7F3D0" : "#FDE68A"}`,
+                                    color: isOver ? "#B91C1C" : isFit ? "#065F46" : "#92400E",
+                                  }}
+                                >
+                                  {isOver
+                                    ? `⚠️ Melebihi potensi kain (+${Math.abs(diff).toLocaleString("id-ID")} pcs di atas estimasi ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs)`
+                                    : isFit
+                                      ? `✓ Pas dengan potensi kain (${totalPcs.toLocaleString("id-ID")} / ${modalPotensiPcsTeoritis.toLocaleString("id-ID")} pcs · cadangan susut ${diff} pcs)`
+                                      : `💡 Masih ada sisa potensi kain +${diff.toLocaleString("id-ID")} pcs (~${Math.floor(diff / modalIsiPerBundle)} ikat belum teralokasi)`}
+                                </div>
+                              );
+                            })()}
+
+                            {/* ISI PER BUNDLE */}
+                            <div style={{ background: "#F8FAFC", padding: "10px 14px", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                              <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
+                                Isi Per Ikat / Bundle (Kodi):
+                              </label>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <input
+                                  type="number"
+                                  className="form-control"
+                                  style={{ padding: "4px 8px", fontSize: 11, width: 70, textAlign: "center", borderRadius: 6, border: "1px solid #CBD5E1" }}
+                                  value={form.isi_per_bundle}
+                                  onChange={e => setForm({ ...form, isi_per_bundle: Number(e.target.value) || 20 })}
+                                  placeholder="20"
+                                />
+                                <span style={{ fontSize: 10, color: "#64748B" }}>pcs/ikat</span>
+                              </div>
+                            </div>
                           </>
                         )}
                       </div>
