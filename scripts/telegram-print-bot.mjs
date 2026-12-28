@@ -50,6 +50,7 @@ function loadConfig() {
           .filter(Boolean),
     paperSize: fileCfg.paperSize === "full" ? "full" : "half",
     tearOffMm: Math.max(0, Math.min(60, Number(fileCfg.tearOffMm) || 0)),
+    geminiApiKey: String(process.env.GEMINI_API_KEY || fileCfg.geminiApiKey || "").trim(),
   };
 }
 
@@ -293,6 +294,7 @@ async function registerBotCommands() {
     commands: [
       { command: "menu", description: "Buka menu utama & tombol cepat" },
       { command: "cetak", description: "Cetak Ceklist Potong LQ-310" },
+      { command: "beli", description: "Input Pembelian Kain Masuk & Roll (Preview + Konfirmasi)" },
       { command: "ringkasan", description: "Ringkasan operasional harian" },
       { command: "kain", description: "Semua stok kain & detail roll (Tersedia/Draft/Terpakai)" },
       { command: "bahan", description: "Semua stok bahan pendukung & aksesoris" },
@@ -330,11 +332,12 @@ async function fetchMasterData(forceFresh = false) {
   }
   const q = forceFresh ? `?_fresh=1&_t=${Date.now()}` : "";
 
-  // Ambil dalam 2 batch kecil (3 + 4) agar tidak membebani Cloudflare Tunnel / socket Windows
-  const [kainRes, tukangRes, katRes] = await Promise.all([
+  // Ambil dalam 2 batch kecil (4 + 4) agar tidak membebani Cloudflare Tunnel / socket Windows
+  const [kainRes, tukangRes, katRes, queueRes] = await Promise.all([
     apiFetch(`/api/kain${q}`),
     apiFetch(`/api/tukang-potong${q}`),
     apiFetch(`/api/kategori${q}`),
+    apiFetch(`/api/nota-potong-queue${q}`).catch(() => ({ lastPrintedNum: 0, queue: [] })),
   ]);
   const [vendorRes, potRes, poRes, pengRes] = await Promise.all([
     apiFetch(`/api/vendors${q}`),
@@ -372,7 +375,8 @@ async function fetchMasterData(forceFresh = false) {
   }
 
   const maxDbId = potList.reduce((mx, p) => Math.max(mx, Number(p.id) || 0), 0);
-  const nextSeq = Math.max(maxDbId, readLastSeq()) + 1;
+  const serverLastPrinted = Number(queueRes?.lastPrintedNum || 0);
+  const nextSeq = Math.max(maxDbId, serverLastPrinted, readLastSeq()) + 1;
 
   return {
     allKain,
@@ -384,6 +388,7 @@ async function fetchMasterData(forceFresh = false) {
     poList,
     cmtLoadMap,
     pengaturan: pengRes || {},
+    notaQueue: Array.isArray(queueRes?.queue) ? queueRes.queue : [],
     nextSeq,
   };
 }
@@ -469,35 +474,38 @@ function buildMainMenuKeyboard() {
         { text: "🖨️ 3 Ceklist", callback_data: "qty:3" },
       ],
       [
+        { text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" },
         { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
+      ],
+      [
         { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
-      ],
-      [
         { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+      ],
+      [
         { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
-      ],
-      [
         { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
+      ],
+      [
         { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
-      ],
-      [
         { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
+      ],
+      [
         { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
-      ],
-      [
         { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
+      ],
+      [
         { text: "🛒 Pembelian Kain", callback_data: "belipg:0" },
-      ],
-      [
         { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
+      ],
+      [
         { text: "↩️ Retur Online", callback_data: "retpg:0" },
-      ],
-      [
         { text: "💰 Buku Hutang", callback_data: "hutpg:0" },
-        { text: "💳 Buku Piutang", callback_data: "piupg:0" },
       ],
       [
+        { text: "💳 Buku Piutang", callback_data: "piupg:0" },
         { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
+      ],
+      [
         { text: "🖨️ Status Printer", callback_data: "cmd:status" },
       ],
     ],
@@ -633,6 +641,8 @@ async function startWizard(chatId, qty, preselectKainId = null) {
       qty: Math.max(1, Math.min(20, Number(qty) || 1)),
       startSeq: master.nextSeq,
       master,
+      tukangId: null,
+      tukangKode: "",
       tukangNama: "",
       kain: preKain,
       modelNama: "",
@@ -677,7 +687,8 @@ async function executePrintCeklist(chatId, messageId, st) {
   try {
     for (let i = 0; i < st.qty; i++) {
       const seqNum = st.startSeq + i;
-      const noPotong = formatPoNo(seqNum);
+      const paddedSeq = String(Math.max(1, Number(seqNum) || 1)).padStart(4, "0");
+      const noPotong = st.tukangKode ? `${st.tukangKode}-${paddedSeq}` : formatPoNo(seqNum);
 
       const gen = await apiFetch("/api/print-lq310", {
         method: "POST",
@@ -718,10 +729,26 @@ async function executePrintCeklist(chatId, messageId, st) {
         throw new Error(pData?.error || `Print Bridge gagal mencetak ${noPotong}`);
       }
 
+      // SINKRON REAL-TIME KE WEB: catat ke /api/nota-potong-queue agar langsung muncul di Form Order Pemotongan Kain!
+      await apiFetch("/api/nota-potong-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "record",
+          poNum: seqNum,
+          code: noPotong,
+          tukangId: st.tukangId || null,
+          tukangNama: st.tukangNama || "",
+          modelNama: st.modelNama || "",
+          kainNama: st.kain?.nama_kain || "",
+        }),
+      }).catch((e) => console.error("Sync nota-potong-queue err:", e.message));
+
       printedNos.push(noPotong);
       saveLastSeq(seqNum);
       if (i < st.qty - 1) await new Promise((r) => setTimeout(r, 1200));
     }
+    apiCache.delete("/api/nota-potong-queue");
 
     pushHistory({
       type: "Ceklist Potong",
@@ -1765,10 +1792,418 @@ async function sendMainMenu(chatId) {
   );
 }
 
+// ── Smart Roll Parser (identik dengan Web: pisah desimal 130,8 vs pemisah roll ", ") ──
+function parseSmartRolls(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  // Pisah pada: spasi, baris baru, titik koma, garis miring, atau koma yang diikuti spasi
+  const tokens = s
+    .replace(/(\d+)\s+koma\s+(\d+)/gi, "$1.$2")
+    .split(/(?:,\s+|\s+|;|\n|\|)+/)
+    .map((t) => t.replace(/^,+|,+$/g, "").replace(",", ".").trim())
+    .filter(Boolean);
+  const out = [];
+  for (const tok of tokens) {
+    const n = Number(tok);
+    if (Number.isFinite(n) && n > 0 && n <= 2000) {
+      out.push(Math.round(n * 100) / 100);
+    }
+  }
+  return out;
+}
+
+// ── State Input Pembelian Kain Masuk (Multi-Batch + Preview + Konfirmasi 2-Tahap) ──
+const beliSessions = new Map();
+
+async function startBeliWizard(chatId, messageId = null) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat daftar Supplier & Katalog Kain...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const [supRes, kainRes] = await Promise.all([apiFetch("/api/supplier"), apiFetch("/api/kain")]);
+    const suppliers = Array.isArray(supRes) ? supRes : [];
+    const kains = Array.isArray(kainRes) ? kainRes : [];
+    const today = new Date().toISOString().slice(0, 10);
+    const bst = {
+      step: "supplier",
+      tanggal: today,
+      supplier_id: null,
+      supplier_nama: "",
+      nama_kain: "",
+      warna: "",
+      harga_meter: 0,
+      metode_pembayaran: "Tempo",
+      status: "Diterima",
+      rolls: [],
+      catatan: "Input via Bot Telegram",
+      suppliers,
+      kains,
+      awaitingText: null,
+    };
+    beliSessions.set(chatId, bst);
+
+    const rows = suppliers.slice(0, 14).map((s) => [
+      { text: `🏢 ${s.nama_supplier}`, callback_data: `bsup:${s.id}` },
+    ]);
+    rows.push([{ text: "❌ Batal", callback_data: "beli:cancel" }]);
+
+    const text =
+      `📥 <b>INPUT PEMBELIAN KAIN MASUK &amp; ROLL</b>\n` +
+      `<i>Semua data akan ditampilkan Preview &amp; Konfirmasi 2-Tahap sebelum masuk ke aplikasi.</i>\n\n` +
+      `<b>1/3 · Pilih Supplier:</b>`;
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: rows });
+    else await sendMsg(chatId, text, { inline_keyboard: rows });
+  } catch (e) {
+    const err = `❌ Gagal memuat data supplier: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function renderBeliPreview(chatId, messageId, bst, finalConfirm = false) {
+  const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+  const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
+  const rollPreview =
+    bst.rolls.length > 0
+      ? bst.rolls
+          .map((m, i) => `#${i + 1}: <code>${m.toLocaleString("id-ID")}m</code>`)
+          .join("  ")
+      : "<i>Belum ada roll dimasukkan</i>";
+
+  const header = finalConfirm
+    ? `⚠️ <b>KONFIRMASI AKHIR — SIMPAN PERMANEN KE APLIKASI?</b>`
+    : `📋 <b>PREVIEW INPUT PEMBELIAN KAIN MASUK</b>`;
+
+  const text =
+    `${header}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• <b>Tanggal</b>     : ${escHtml(bst.tanggal)}\n` +
+    `• <b>Supplier</b>    : <b>${escHtml(bst.supplier_nama || "-")}</b>\n` +
+    `• <b>Nama Kain</b>   : <b>${escHtml(bst.nama_kain || "-")}</b> (${escHtml(bst.warna || "-")})\n` +
+    `• <b>Harga / m</b>   : <b>${fmtRp(bst.harga_meter)}</b>\n` +
+    `• <b>Pembayaran</b>  : <b>${escHtml(bst.metode_pembayaran)}</b> · ${escHtml(bst.status)}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🧵 <b>Daftar Roll (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m):</b>\n` +
+    `${rollPreview.slice(0, 1800)}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `💰 <b>TOTAL TAGIHAN: ${fmtRp(totalRp)}</b>\n` +
+    `📌 <i>Dampak: +${bst.rolls.length} Roll (${totalMeter.toLocaleString("id-ID")} m) ke Katalog ${escHtml(bst.nama_kain)}` +
+    (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama)}` : ` (Tunai / Lunas)`) +
+    `</i>`;
+
+  const kb = finalConfirm
+    ? {
+        inline_keyboard: [
+          [{ text: "✅ YA, SIMPAN PERMANEN SEKARANG", callback_data: "beli:commit" }],
+          [{ text: "⬅️ TIDAK (Kembali ke Preview)", callback_data: "beli:preview" }],
+          [{ text: "❌ Batalkan Semua", callback_data: "beli:cancel" }],
+        ],
+      }
+    : {
+        inline_keyboard: [
+          ...(bst.rolls.length > 0 && bst.supplier_id && bst.nama_kain && bst.harga_meter > 0
+            ? [[{ text: "✅ SETUJU & LANJUT SIMPAN", callback_data: "beli:askconfirm" }]]
+            : []),
+          [
+            { text: "➕ Tambah Roll (Ketik / VN)", callback_data: "beli:addroll" },
+            { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
+          ],
+          [
+            { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
+            { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
+          ],
+          [{ text: "❌ Batal", callback_data: "beli:cancel" }],
+        ],
+      };
+
+  if (messageId) await editMsg(chatId, messageId, text, kb);
+  else await sendMsg(chatId, text, kb);
+}
+
+async function commitBeliToServer(chatId, messageId, bst) {
+  await editMsg(chatId, messageId, "⏳ Menyimpan PO Pembelian Kain & menyinkronkan Gudang + Buku Hutang...");
+  try {
+    const payload = {
+      tanggal: bst.tanggal,
+      supplier_id: Number(bst.supplier_id),
+      status: bst.status || "Diterima",
+      metode_pembayaran: bst.metode_pembayaran || "Tempo",
+      catatan: bst.catatan || "Input via Bot Telegram",
+      items: [
+        {
+          nama_kain: bst.nama_kain,
+          warna: bst.warna || "-",
+          harga_meter: Number(bst.harga_meter) || 0,
+          roll_details: bst.rolls.map((v) => String(v)),
+        },
+      ],
+    };
+    const res = await apiFetch("/api/pembelian", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    // Bersihkan cache agar data web & Telegram langsung sinkron real-time!
+    apiCache.delete("/api/kain");
+    apiCache.delete("/api/pembelian");
+    apiCache.delete("/api/hutang");
+    apiCache.delete("/api/hutang?includeUpah=true");
+
+    const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+    const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
+    const uid = res?.uid || res?.po?.uid || "POK-BARU";
+
+    beliSessions.delete(chatId);
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>PEMBELIAN KAIN BERHASIL DISIMPAN KE APLIKASI!</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>No PO</b>       : <code>${escHtml(uid)}</code>\n` +
+        `• <b>Supplier</b>    : ${escHtml(bst.supplier_nama)}\n` +
+        `• <b>Kain</b>        : ${escHtml(bst.nama_kain)} (${escHtml(bst.warna || "-")})\n` +
+        `• <b>Roll Masuk</b>  : <b>${bst.rolls.length} Roll</b> (${totalMeter.toLocaleString("id-ID")} m)\n` +
+        `• <b>Total</b>       : <b>${fmtRp(totalRp)}</b> (${escHtml(bst.metode_pembayaran)})\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Stok Gudang Kain &amp; Buku Hutang sudah otomatis diperbarui real-time!`,
+      {
+        inline_keyboard: [
+          [
+            { text: "🧵 Cek Stok Kain", callback_data: "kainpg:0" },
+            { text: "📥 Input Pembelian Lagi", callback_data: "beli:start" },
+          ],
+          [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal menyimpan pembelian kain: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+// ── Mesin Voice Note (VN) AI Gemini (Multimodal Audio Native + Wajib Konfirmasi!) ──
+async function handleVoiceMessage(msg) {
+  const chatId = msg.chat?.id;
+  if (!chatId || !isAuthorized(chatId)) return;
+
+  if (!cfg.geminiApiKey) {
+    await sendMsg(
+      chatId,
+      `🎙️ <b>Fitur Voice Note (VN) AI Siap Diaktifkan!</b>\n\n` +
+        `Untuk mengaktifkan perintah suara (input roll kain, cetak PO-SJ, rekap laporan, dll.), cukup tambahkan <code>"geminiApiKey"</code> gratis dari Google AI Studio (<code>aistudio.google.com/apikey</code>) ke file <code>telegram-bot-config.json</code> di PC Windows lalu restart bot.`
+    );
+    return;
+  }
+
+  const waitMsg = await sendMsg(chatId, "🎙️ <i>Mendengarkan Voice Note &amp; mencocokkan dengan data aplikasi...</i>");
+  const waitId = waitMsg?.result?.message_id;
+
+  try {
+    // 1. Unduh file audio .ogg dari Telegram
+    const fileInfo = await tgCall("getFile", { file_id: msg.voice.file_id });
+    const filePath = fileInfo?.result?.file_path;
+    if (!filePath) throw new Error("Gagal mengambil file Voice Note dari Telegram");
+    const audioRes = await fetchWithRetry(`https://api.telegram.org/file/bot${cfg.botToken}/${filePath}`);
+    const audioBuf = Buffer.from(await audioRes.arrayBuffer());
+    const audioBase64 = audioBuf.toString("base64");
+
+    // 2. Ambil konteks master (dari SWR cache instan!)
+    const [master, supRes] = await Promise.all([fetchMasterData(), apiFetch("/api/supplier").catch(() => [])]);
+    const suppliers = Array.isArray(supRes) ? supRes : [];
+    const activeBeli = beliSessions.get(chatId);
+
+    const sysContext = {
+      sedang_input_roll_beli: activeBeli
+        ? { supplier: activeBeli.supplier_nama, kain: activeBeli.nama_kain, roll_saat_ini: activeBeli.rolls.length }
+        : null,
+      suppliers: suppliers.map((s) => ({ id: s.id, nama: s.nama_supplier })),
+      kains: master.allKain.map((k) => ({ id: k.id, nama: k.nama_kain, warna: k.warna, harga: k.harga_beli })),
+      tukang_potong: master.tukangList.map((t) => ({ id: t.id, kode: t.kode, nama: t.nama })),
+      models: master.kategoriList.map((c) => c.nama),
+      contoh_po_potong: master.potList.slice(-15).map((p) => ({ id: p.id, no: formatPoNo(p.id), tukang: p.tukang_potong_nama, model: p.model })),
+      contoh_po_jahit: master.poList.slice(-15).map((p) => ({ id: p.id, noPo: p.noPo, vendor: p.vendor_nama, model: p.model })),
+    };
+
+    const prompt =
+      `Kamu adalah asisten ERP Konveksi Jeans Indonesia. Dengarkan rekaman suara pemilik konveksi ini dengan teliti.\n` +
+      `Cocokkan nama supplier, kain, tukang potong, model, atau nomor PO dengan data master berikut:\n${JSON.stringify(sysContext)}\n\n` +
+      `Kembalikan HANYA JSON valid (tanpa markdown) dengan format:\n` +
+      `{\n` +
+      `  "transcript": "transkrip teks apa yang diucapkan",\n` +
+      `  "intent": "tambah_roll_beli" | "input_beli_kain" | "cetak_po_potong" | "cetak_po_jahit" | "cetak_ceklist" | "buka_menu" | "unknown",\n` +
+      `  "menu": "ringkasan" | "kain" | "bahan" | "barang" | "tukang" | "cmt" | "potong" | "po" | "alur" | "pembelian" | "online" | "hutang" | "piutang" | "retur" | null,\n` +
+      `  "supplier_id": number | null,\n` +
+      `  "kain_id": number | null,\n` +
+      `  "nama_kain": string | null,\n` +
+      `  "harga_meter": number | null,\n` +
+      `  "metode_pembayaran": "Tempo" | "Tunai" | null,\n` +
+      `  "rolls": number[],\n` +
+      `  "po_number": string | null,\n` +
+      `  "qty_ceklist": number | null,\n` +
+      `  "tukang_id": number | null,\n` +
+      `  "model_nama": string | null\n` +
+      `}\n` +
+      `Aturan penting: Jika sedang_input_roll_beli tidak null dan user hanya menyebutkan angka-angka meteran roll, gunakan intent "tambah_roll_beli". Angka seperti "seratus tiga puluh koma delapan" ubah jadi 130.8.`;
+
+    const gemRes = await fetchWithRetry(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cfg.geminiApiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: "audio/ogg", data: audioBase64 } },
+              ],
+            },
+          ],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+        }),
+      },
+      2,
+      25000
+    );
+    const gemData = await gemRes.json().catch(() => ({}));
+    const rawJson = gemData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    if (!rawJson) throw new Error(gemData?.error?.message || "AI tidak mengembalikan hasil");
+    const parsed = JSON.parse(rawJson);
+
+    const transcriptLine = `🎙️ <i>"${escHtml(parsed.transcript || "-")}"</i>\n\n`;
+
+    // 1. Tambah roll ke sesi pembelian kain yang sedang aktif
+    if (parsed.intent === "tambah_roll_beli" && activeBeli && Array.isArray(parsed.rolls) && parsed.rolls.length > 0) {
+      activeBeli.rolls.push(...parsed.rolls.map((n) => Math.round(Number(n) * 100) / 100).filter((n) => n > 0));
+      activeBeli.awaitingText = null;
+      await editMsg(chatId, waitId, `${transcriptLine}✅ Menambahkan <b>+${parsed.rolls.length} Roll</b> dari Voice Note.`);
+      await renderBeliPreview(chatId, null, activeBeli, false);
+      return;
+    }
+
+    // 2. Input Pembelian Kain Masuk baru dari VN (WAJIB Preview, tidak langsung simpan!)
+    if (parsed.intent === "input_beli_kain") {
+      const sup = suppliers.find((s) => Number(s.id) === Number(parsed.supplier_id)) || suppliers[0];
+      const kain = master.allKain.find((k) => Number(k.id) === Number(parsed.kain_id));
+      const bst = {
+        step: "preview",
+        tanggal: new Date().toISOString().slice(0, 10),
+        supplier_id: sup?.id || null,
+        supplier_nama: sup?.nama_supplier || "",
+        nama_kain: kain?.nama_kain || parsed.nama_kain || "",
+        warna: kain?.warna || "-",
+        harga_meter: Number(parsed.harga_meter) || Number(kain?.harga_beli || 0),
+        metode_pembayaran: parsed.metode_pembayaran === "Tunai" ? "Tunai" : "Tempo",
+        status: "Diterima",
+        rolls: (Array.isArray(parsed.rolls) ? parsed.rolls : []).map((n) => Math.round(Number(n) * 100) / 100).filter((n) => n > 0),
+        catatan: `VN Telegram: ${String(parsed.transcript || "").slice(0, 120)}`,
+        suppliers,
+        kains: master.allKain,
+        awaitingText: null,
+      };
+      beliSessions.set(chatId, bst);
+      await editMsg(chatId, waitId, `${transcriptLine}📋 <b>Preview berhasil disusun dari Voice Note. Periksa sebelum simpan:</b>`);
+      await renderBeliPreview(chatId, null, bst, false);
+      return;
+    }
+
+    // 3. Cetak SPK Potong / PO Jahit by nomor (misal "PO-SJ 0533" / "0542")
+    if (parsed.intent === "cetak_po_potong" || parsed.intent === "cetak_po_jahit") {
+      const digits = String(parsed.po_number || parsed.transcript || "").replace(/[^0-9]/g, "");
+      const numId = Number(digits);
+      const hitPo = master.poList.find(
+        (p) => (digits && String(p.noPo || "").includes(digits)) || (numId > 0 && Number(p.id) === numId)
+      );
+      const hitPot = master.potList.find((p) => numId > 0 && Number(p.id) === numId);
+
+      if (parsed.intent === "cetak_po_jahit" && hitPo) {
+        const tot = Number(hitPo.jumlahTerbit || 0);
+        await editMsg(
+          chatId,
+          waitId,
+          `${transcriptLine}📋 <b>PREVIEW CETAK PO JAHIT</b>\n• No PO: <code>${escHtml(hitPo.noPo || `PO-${hitPo.id}`)}</code>\n• CMT: <b>${escHtml(hitPo.vendor_nama || "-")}</b>\n• Model: ${escHtml(hitPo.model || "-")} (${fmtNum(tot)} pcs)\n\nKonfirmasi cetak ke Epson LQ-310?`,
+          { inline_keyboard: [[{ text: `🖨️ CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo:${hitPo.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+        );
+        return;
+      }
+      if (hitPot) {
+        const tot = (hitPot.sizeBreakdown || []).reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
+        await editMsg(
+          chatId,
+          waitId,
+          `${transcriptLine}✂️ <b>PREVIEW CETAK SPK POTONG</b>\n• No: <code>${formatPoNo(hitPot.id)}</code>\n• Tukang: <b>${escHtml(hitPot.tukang_potong_nama || "-")}</b>\n• Kain: ${escHtml(hitPot.nama_barang || "-")} · Model: ${escHtml(hitPot.model || "-")}\n• Total: <b>${fmtNum(tot)} pcs</b>\n\nKonfirmasi cetak ke Epson LQ-310?`,
+          { inline_keyboard: [[{ text: `🖨️ CETAK ${formatPoNo(hitPot.id)}`, callback_data: `printpot:${hitPot.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+        );
+        return;
+      }
+      if (hitPo) {
+        const tot = Number(hitPo.jumlahTerbit || 0);
+        await editMsg(
+          chatId,
+          waitId,
+          `${transcriptLine}📋 <b>PREVIEW CETAK PO JAHIT</b>\n• No PO: <code>${escHtml(hitPo.noPo || `PO-${hitPo.id}`)}</code>\n• CMT: <b>${escHtml(hitPo.vendor_nama || "-")}</b>\n• Model: ${escHtml(hitPo.model || "-")} (${fmtNum(tot)} pcs)\n\nKonfirmasi cetak ke Epson LQ-310?`,
+          { inline_keyboard: [[{ text: `🖨️ CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo:${hitPo.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+        );
+        return;
+      }
+      await editMsg(chatId, waitId, `${transcriptLine}⚠️ Nomor PO <code>${escHtml(parsed.po_number || digits || "-")}</code> tidak ditemukan.`);
+      return;
+    }
+
+    // 4. Cetak Ceklist Potong dari VN
+    if (parsed.intent === "cetak_ceklist") {
+      const tukang = master.tukangList.find((t) => Number(t.id) === Number(parsed.tukang_id));
+      const kain = master.kainList.find((k) => Number(k.id) === Number(parsed.kain_id)) || master.kainList[0];
+      const st = {
+        step: "confirm",
+        qty: Math.max(1, Math.min(20, Number(parsed.qty_ceklist) || 1)),
+        startSeq: master.nextSeq,
+        master,
+        tukangId: tukang?.id || null,
+        tukangKode: tukang?.kode ? String(tukang.kode).trim().toUpperCase() : "",
+        tukangNama: tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : "",
+        kain,
+        modelNama: parsed.model_nama || "",
+        cmtNama: "",
+        sizePreset: SIZE_PRESETS[0],
+        paperSize: cfg.paperSize,
+        tearOffMm: cfg.tearOffMm,
+        awaitingText: null,
+      };
+      sessions.set(chatId, st);
+      await editMsg(chatId, waitId, `${transcriptLine}📋 <b>Konfirmasi Cetak Ceklist dari Voice Note:</b>`);
+      await renderSummary(chatId, null, st);
+      return;
+    }
+
+    // 5. Minta Rekap / Laporan dari VN
+    if (parsed.intent === "buka_menu" && parsed.menu) {
+      await editMsg(chatId, waitId, `${transcriptLine}📊 Membuka <code>/${parsed.menu}</code>...`);
+      await handleMessage({ chat: { id: chatId }, text: `/${parsed.menu}` });
+      return;
+    }
+
+    await editMsg(
+      chatId,
+      waitId,
+      `${transcriptLine}🤔 Maaf, perintah suara belum jelas. Contoh:\n• <i>"Input kain masuk dari HW Textile, Indigo Hitam, roll 120, 130 koma 8, 110 koma 2"</i>\n• <i>"Cetakkan PO-SJ 0542"</i>\n• <i>"Cek beban CMT"</i> / <i>"Rekap hutang"</i>`
+    );
+  } catch (e) {
+    await editMsg(chatId, waitId, `❌ Gagal memproses Voice Note: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
 // ── Message & Callback Handlers ──
 async function handleMessage(msg) {
   const chatId = msg.chat?.id;
   if (!chatId) return;
+
+  if (msg.voice) {
+    return handleVoiceMessage(msg);
+  }
+
   const text = String(msg.text || "").trim();
 
   if (text === "/id") {
@@ -1780,6 +2215,40 @@ async function handleMessage(msg) {
     await sendMsg(
       chatId,
       `🔒 Akses ditolak. Tambahkan Chat ID <code>${chatId}</code> ke <code>allowedChatIds</code> di PC Windows jika ingin mengizinkan akun ini.`
+    );
+    return;
+  }
+
+  const bst = beliSessions.get(chatId);
+  if (bst?.awaitingText === "rolls") {
+    const parsedRolls = parseSmartRolls(text);
+    if (parsedRolls.length === 0) {
+      await sendMsg(chatId, "⚠️ Tidak ada angka roll valid. Contoh ketik: <code>120, 130,8, 110,2, 95,5</code> (atau kirim Voice Note).");
+      return;
+    }
+    bst.rolls.push(...parsedRolls);
+    bst.awaitingText = null;
+    await renderBeliPreview(chatId, null, bst, false);
+    return;
+  }
+  if (bst?.awaitingText === "harga") {
+    const h = Number(text.replace(/[^0-9]/g, ""));
+    if (h > 0) {
+      bst.harga_meter = h;
+      bst.awaitingText = null;
+      await renderBeliPreview(chatId, null, bst, false);
+      return;
+    }
+    await sendMsg(chatId, "⚠️ Ketik angka harga per meter yang valid (contoh: <code>33000</code>).");
+    return;
+  }
+  if (bst?.awaitingText === "newkain") {
+    bst.nama_kain = text.toUpperCase();
+    bst.warna = "-";
+    bst.awaitingText = "rolls";
+    await sendMsg(
+      chatId,
+      `🧵 Kain baru: <b>${escHtml(bst.nama_kain)}</b>\n\n<b>3/3 · Ketik atau kirim Voice Note daftar panjang roll</b> (contoh: <code>120, 130,8, 110,2</code>):`
     );
     return;
   }
@@ -1812,6 +2281,7 @@ async function handleMessage(msg) {
     await sendMainMenu(chatId);
     return;
   }
+  if (text === "/beli") return startBeliWizard(chatId, null);
   if (text === "/ringkasan") return sendRingkasan(chatId);
   if (text === "/kain") return sendStokKain(chatId, null, 0);
   if (text === "/bahan") return sendBahanPendukung(chatId, null, 0);
@@ -1916,6 +2386,105 @@ async function handleCallback(cb) {
     return;
   }
 
+  if (data === "beli:start") {
+    return startBeliWizard(chatId, messageId);
+  }
+  if (data === "beli:cancel") {
+    beliSessions.delete(chatId);
+    await editMsg(chatId, messageId, "❌ Input pembelian kain dibatalkan. Tidak ada data yang disimpan ke aplikasi.");
+    return;
+  }
+  if (data.startsWith("bsup:")) {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const sup = bst.suppliers.find((s) => String(s.id) === data.slice(5));
+    if (!sup) return;
+    bst.supplier_id = sup.id;
+    bst.supplier_nama = sup.nama_supplier;
+    bst.step = "kain";
+    const rows = bst.kains.slice(0, 14).map((k) => [
+      { text: `🧵 ${k.nama_kain} (${k.warna || "-"}) · ${fmtRp(k.harga_beli || 0)}/m`, callback_data: `bkain:${k.id}` },
+    ]);
+    rows.push([{ text: "➕ Ketik Nama Kain Baru", callback_data: "bkain:new" }]);
+    rows.push([{ text: "❌ Batal", callback_data: "beli:cancel" }]);
+    await editMsg(
+      chatId,
+      messageId,
+      `📥 <b>Input Pembelian Kain</b> · Supplier: <b>${escHtml(sup.nama_supplier)}</b>\n\n<b>2/3 · Pilih Jenis Kain (otomatis isi warna &amp; harga terakhir):</b>`,
+      { inline_keyboard: rows }
+    );
+    return;
+  }
+  if (data.startsWith("bkain:")) {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const key = data.slice(6);
+    if (key === "new") {
+      bst.awaitingText = "newkain";
+      await editMsg(chatId, messageId, `✏️ Ketik <b>Nama Kain Baru</b> yang masuk (misal: <code>MK 1299 SST</code>):`);
+      return;
+    }
+    const k = bst.kains.find((x) => String(x.id) === key);
+    if (!k) return;
+    bst.nama_kain = k.nama_kain;
+    bst.warna = k.warna || "-";
+    bst.harga_meter = Number(k.harga_beli || 0);
+    bst.awaitingText = "rolls";
+    await editMsg(
+      chatId,
+      messageId,
+      `📥 <b>Input Roll Masuk</b>\n• Supplier: <b>${escHtml(bst.supplier_nama)}</b>\n• Kain: <b>${escHtml(bst.nama_kain)}</b> (${escHtml(bst.warna)}) · ${fmtRp(bst.harga_meter)}/m\n\n<b>3/3 · Ketik atau kirim Voice Note (VN) daftar panjang roll:</b>\nContoh: <code>120, 130,8, 110,2, 95,5</code>`,
+      { inline_keyboard: [[{ text: "❌ Batal", callback_data: "beli:cancel" }]] }
+    );
+    return;
+  }
+  if (data === "beli:addroll") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.awaitingText = "rolls";
+    await sendMsg(chatId, `➕ Ketik atau kirim <b>Voice Note (VN)</b> tambahan roll berikutnya (contoh: <code>118,5, 122, 115,4</code>):`);
+    return;
+  }
+  if (data === "beli:poproll") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.rolls.pop();
+    await renderBeliPreview(chatId, messageId, bst, false);
+    return;
+  }
+  if (data === "beli:editharga") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.awaitingText = "harga";
+    await sendMsg(chatId, `💵 Ketik <b>Harga per Meter (Rp)</b> baru (saat ini ${fmtRp(bst.harga_meter)}):`);
+    return;
+  }
+  if (data === "beli:togglepay") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.metode_pembayaran = bst.metode_pembayaran === "Tempo" ? "Tunai" : "Tempo";
+    await renderBeliPreview(chatId, messageId, bst, false);
+    return;
+  }
+  if (data === "beli:preview") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await renderBeliPreview(chatId, messageId, bst, false);
+    return;
+  }
+  if (data === "beli:askconfirm") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await renderBeliPreview(chatId, messageId, bst, true);
+    return;
+  }
+  if (data === "beli:commit") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    await commitBeliToServer(chatId, messageId, bst);
+    return;
+  }
+
   if (data.startsWith("kainpg:")) {
     return sendStokKain(chatId, messageId, Number(data.slice(7)) || 0);
   }
@@ -1999,9 +2568,13 @@ async function handleCallback(cb) {
   if (data.startsWith("tk:")) {
     const id = data.slice(3);
     if (id === "none") {
+      st.tukangId = null;
+      st.tukangKode = "";
       st.tukangNama = "";
     } else {
       const t = st.master.tukangList.find((x) => String(x.id) === id);
+      st.tukangId = t ? t.id : null;
+      st.tukangKode = t?.kode ? String(t.kode).trim().toUpperCase() : "";
       st.tukangNama = t ? `${t.nama}${t.kode ? ` [${t.kode}]` : ""}` : "";
     }
     if (st.kain) {

@@ -6,5 +6,6 @@
   "bridgeUrl": "http://127.0.0.1:9191",
   "allowedChatIds": [],
   "paperSize": "half",
-  "tearOffMm": 0
+  "tearOffMm": 0,
+  "geminiApiKey": ""
 }
