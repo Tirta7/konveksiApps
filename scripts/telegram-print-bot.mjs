@@ -2048,7 +2048,7 @@ async function handleVoiceMessage(msg) {
       `Aturan penting: Jika sedang_input_roll_beli tidak null dan user hanya menyebutkan angka-angka meteran roll, gunakan intent "tambah_roll_beli". Angka seperti "seratus tiga puluh koma delapan" ubah jadi 130.8.`;
 
     // Semua key Google AI Studio Free Tier (baik format baru AQ.Ab8... maupun AIza...) memakai endpoint generativelanguage + header x-goog-api-key
-    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
+    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`;
 
     const gemRes = await fetchWithRetry(
       geminiEndpoint,
@@ -2071,7 +2071,6 @@ async function handleVoiceMessage(msg) {
           generationConfig: {
             responseMimeType: "application/json",
             temperature: 0.1,
-            thinkingConfig: { thinkingBudget: 0 },
           },
         }),
       },
