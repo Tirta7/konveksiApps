@@ -14,11 +14,14 @@ export async function GET() {
     const totalMeter = listSpk.reduce((s: number, p: any) => s + (Number(p.meter_kain) || 0), 0);
     const totalPcs = listSpk.reduce((s: number, p: any) => s + (Number(p.total_pcs) || 0), 0);
 
+    const tarifPerPcs = Number(tp.tarif_per_pcs || 0);
     return {
       ...tp,
+      tarif_per_pcs: tarifPerPcs,
       total_spk: totalSpk,
       total_meter: Math.round(totalMeter * 10) / 10,
       total_pcs: totalPcs,
+      total_upah: Math.round(totalPcs * tarifPerPcs),
     };
   });
 
@@ -30,19 +33,26 @@ export async function POST(req: Request) {
   const data = readData();
   if (!data.tukang_potong) data.tukang_potong = [];
   
-  const { id, nama, kode, kontak } = body;
+  const { id, nama, kode, kontak, tarif_per_pcs } = body;
 
   if (!nama || !kode) {
     return NextResponse.json({ error: "Nama dan Kode wajib diisi" }, { status: 400 });
   }
 
   const kodeUpper = kode.trim().toUpperCase();
+  const cleanTarif = Math.max(0, Math.round(Number(String(tarif_per_pcs ?? 0).replace(/[^\d]/g, "")) || 0));
 
   if (id) {
     // Edit
     const index = data.tukang_potong.findIndex((v: any) => v.id === id);
     if (index === -1) return NextResponse.json({ error: "Tukang potong tidak ditemukan" }, { status: 404 });
-    data.tukang_potong[index] = { ...data.tukang_potong[index], nama: nama.trim(), kode: kodeUpper, kontak: (kontak || "").trim() };
+    data.tukang_potong[index] = {
+      ...data.tukang_potong[index],
+      nama: nama.trim(),
+      kode: kodeUpper,
+      kontak: (kontak || "").trim(),
+      tarif_per_pcs: cleanTarif,
+    };
   } else {
     // Check unique code
     const duplicate = data.tukang_potong.some((v: any) => (v.kode || "").toUpperCase() === kodeUpper);
@@ -55,7 +65,8 @@ export async function POST(req: Request) {
       id: newId,
       nama: nama.trim(),
       kode: kodeUpper,
-      kontak: (kontak || "").trim()
+      kontak: (kontak || "").trim(),
+      tarif_per_pcs: cleanTarif,
     });
   }
 

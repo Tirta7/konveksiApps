@@ -32,6 +32,7 @@ export default function PemotonganKainPage() {
   const [dataKainList, setDataKainList] = useState<any[]>([]);
   const [kategoriList, setKategoriList] = useState<any[]>([]);
   const [itemPendukungList, setItemPendukungList] = useState<any[]>([]);
+  const [vendorList, setVendorList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -155,13 +156,14 @@ export default function PemotonganKainPage() {
 
   const fetchData = async () => {
     try {
-      const [resPemotongan, resTukang, resKain, resKategori, resPendukung, resSupir] = await Promise.all([
+      const [resPemotongan, resTukang, resKain, resKategori, resPendukung, resSupir, resVendors] = await Promise.all([
         fetch("/api/pemotongan").then(r => r.json()),
         fetch("/api/tukang-potong").then(r => r.json()),
         fetch("/api/kain").then(r => r.json()),
         fetch("/api/kategori").then(r => r.json()),
         fetch("/api/item-pendukung").then(r => r.json()),
-        fetch("/api/supir").then(r => r.json()).catch(() => [])
+        fetch("/api/supir").then(r => r.json()).catch(() => []),
+        fetch("/api/vendors").then(r => r.json()).catch(() => [])
       ]);
       setData(Array.isArray(resPemotongan) ? resPemotongan : []);
       setTukangPotong(Array.isArray(resTukang) ? resTukang : []);
@@ -169,11 +171,36 @@ export default function PemotonganKainPage() {
       setKategoriList(Array.isArray(resKategori) ? resKategori : []);
       setItemPendukungList(Array.isArray(resPendukung) ? resPendukung : []);
       setSupirList(Array.isArray(resSupir) ? resSupir : []);
+      setVendorList(Array.isArray(resVendors) ? resVendors : []);
     } catch (e) {
       toast.error("Gagal mengambil data");
     } finally {
       setLoading(false);
     }
+  };
+
+  // Helper hitung estimasi tarif CMT & Washing per pcs secara dinamis dari data vendor
+  const getStageTariffPerPcs = (modelName: string, tipe: "cmt" | "washing", preferredVendorNama?: string): { tarif: number; label: string } => {
+    const modelNorm = String(modelName || "").trim().toUpperCase();
+    const activeVendors = vendorList.filter((v: any) => v.aktif !== false && String(v.tipe || "").toLowerCase() === tipe);
+    const getVendorRate = (v: any): number => {
+      if (modelNorm && v.tarifPotongan && typeof v.tarifPotongan === "object") {
+        const key = Object.keys(v.tarifPotongan).find((k) => k.trim().toUpperCase() === modelNorm);
+        if (key && Number(v.tarifPotongan[key]) > 0) return Number(v.tarifPotongan[key]);
+      }
+      return Number(v.hargaPerPcs || 0);
+    };
+    if (preferredVendorNama) {
+      const pref = activeVendors.find((v: any) => String(v.nama || "").trim().toLowerCase() === preferredVendorNama.trim().toLowerCase());
+      if (pref) {
+        const r = getVendorRate(pref);
+        if (r > 0) return { tarif: r, label: pref.nama };
+      }
+    }
+    const rates = activeVendors.map((v: any) => getVendorRate(v)).filter((r: number) => r > 0);
+    if (rates.length === 0) return { tarif: 0, label: "" };
+    const avg = Math.round(rates.reduce((a: number, b: number) => a + b, 0) / rates.length);
+    return { tarif: avg, label: rates.length === 1 ? activeVendors.find((v: any) => getVendorRate(v) > 0)?.nama || "" : `Rata-rata ${rates.length} vendor` };
   };
 
   useEffect(() => {
@@ -1474,7 +1501,7 @@ export default function PemotonganKainPage() {
                         <td colSpan={7} style={{ padding: "16px 20px" }}>
                           <div style={{ background: "white", borderRadius: 12, padding: "20px 24px", border: "1px solid var(--border-color)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
 
-                            {/* RINCIAN ROLL KAIN TERPAKAI & ESTIMASI HPP BAHAN (KAIN + AKSESORIS) */}
+                            {/* RINCIAN ROLL KAIN TERPAKAI & ESTIMASI HPP FULL (KAIN + AKSESORIS + POTONG + CMT + WASHING) */}
                             {(() => {
                               const matchedKain = dataKainList.find(
                                 (k: any) => String(k.nama_kain || "").trim().toLowerCase() === String(item.nama_barang || "").trim().toLowerCase()
@@ -1487,19 +1514,35 @@ export default function PemotonganKainPage() {
                                 const h = Number(master?.harga_beli || ak.harga_beli || 0);
                                 return sum + Math.round(h * (Number(ak.qty) || 0));
                               }, 0);
-                              const totalModalBahan = totalNilaiKain + totalBiayaPendukung;
-                              const hppBahanPerPcs = totalModalBahan > 0 && Number(item.total_pcs) > 0 ? Math.round(totalModalBahan / Number(item.total_pcs)) : 0;
+                              const pcsItem = Number(item.total_pcs || 0);
+                              const hppKainPcs = totalNilaiKain > 0 && pcsItem > 0 ? Math.round(totalNilaiKain / pcsItem) : 0;
+                              const hppAksPcs = totalBiayaPendukung > 0 && pcsItem > 0 ? Math.round(totalBiayaPendukung / pcsItem) : 0;
+                              const matchedTp = tukangPotong.find((t: any) => Number(t.id) === Number(item.tukang_potong_id));
+                              const upahPotongPcs = Number(matchedTp?.tarif_per_pcs || 0);
+                              const firstCmtNama = Array.isArray(item.distribusi) && item.distribusi[0]?.vendor_nama ? item.distribusi[0].vendor_nama : undefined;
+                              const cmtEst = getStageTariffPerPcs(item.model, "cmt", firstCmtNama);
+                              const washEst = getStageTariffPerPcs(item.model, "washing");
+                              const hppFullPerPcs = hppKainPcs + hppAksPcs + upahPotongPcs + cmtEst.tarif + washEst.tarif;
+                              const totalModalFull = pcsItem > 0 ? hppFullPerPcs * pcsItem : totalNilaiKain + totalBiayaPendukung;
                               return (
                                 <div style={{ marginBottom: 16, borderBottom: "1px solid var(--border-color)", paddingBottom: 14 }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                                     <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
                                       <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong ({(item.selectedRolls || []).length} Roll · {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m):
                                     </h4>
-                                    {totalModalBahan > 0 && (
-                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11.5, background: "#F0FDF4", border: "1px solid #BBF7D0", color: "#065F46", padding: "4px 10px", borderRadius: 8, fontWeight: 700 }}>
-                                        <span>Modal Bahan: <strong>Rp {totalModalBahan.toLocaleString("id-ID")}</strong>{totalBiayaPendukung > 0 ? ` (Aksesoris Rp ${totalBiayaPendukung.toLocaleString("id-ID")})` : ""}</span>
+                                    {hppFullPerPcs > 0 && (
+                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11, background: "#F0FDF4", border: "1px solid #BBF7D0", color: "#065F46", padding: "5px 11px", borderRadius: 8, fontWeight: 700 }}>
+                                        <span>Est. HPP Full: <strong style={{ fontSize: 12, color: "#047857" }}>Rp {hppFullPerPcs.toLocaleString("id-ID")}/pcs</strong></span>
                                         <span style={{ opacity: 0.4 }}>|</span>
-                                        <span>Est. HPP Bahan: <strong>Rp {hppBahanPerPcs.toLocaleString("id-ID")}/pcs</strong></span>
+                                        <span style={{ color: "#334155", fontWeight: 600 }}>
+                                          Kain Rp {hppKainPcs.toLocaleString("id-ID")}
+                                          {hppAksPcs > 0 ? ` + Aks Rp ${hppAksPcs.toLocaleString("id-ID")}` : ""}
+                                          {upahPotongPcs > 0 ? ` + Potong Rp ${upahPotongPcs.toLocaleString("id-ID")}` : ""}
+                                          {cmtEst.tarif > 0 ? ` + CMT Rp ${cmtEst.tarif.toLocaleString("id-ID")}` : ""}
+                                          {washEst.tarif > 0 ? ` + Wash Rp ${washEst.tarif.toLocaleString("id-ID")}` : ""}
+                                        </span>
+                                        <span style={{ opacity: 0.4 }}>|</span>
+                                        <span>Total: <strong>Rp {totalModalFull.toLocaleString("id-ID")}</strong></span>
                                       </div>
                                     )}
                                   </div>
@@ -1742,6 +1785,19 @@ export default function PemotonganKainPage() {
         const modalHppKainPerPcs = modalTotalNilaiKain > 0 && totalPcs > 0 ? Math.round(modalTotalNilaiKain / totalPcs) : 0;
         const modalHppPendukungPerPcs = modalBiayaPendukung > 0 && totalPcs > 0 ? Math.round(modalBiayaPendukung / totalPcs) : 0;
         const modalHppBahanPerPcs = modalTotalModalBahan > 0 && totalPcs > 0 ? Math.round(modalTotalModalBahan / totalPcs) : 0;
+
+        // Upah Tukang Potong, CMT, & Washing untuk Full HPP per Pcs
+        const modalTukangObj = tukangPotong.find((t: any) => String(t.id) === String(form.tukang_potong_id));
+        const modalUpahPotongPcs = Number(modalTukangObj?.tarif_per_pcs || 0);
+        const modalUpahPotongTotal = totalPcs > 0 ? modalUpahPotongPcs * totalPcs : 0;
+        const editingRecord = form.id ? data.find((d: any) => Number(d.id) === Number(form.id)) : null;
+        const editingCmtNama = editingRecord?.distribusi?.[0]?.vendor_nama;
+        const modalCmtEst = getStageTariffPerPcs(form.model, "cmt", editingCmtNama);
+        const modalWashEst = getStageTariffPerPcs(form.model, "washing");
+        const modalFullHppPerPcs = modalHppKainPerPcs + modalHppPendukungPerPcs + modalUpahPotongPcs + modalCmtEst.tarif + modalWashEst.tarif;
+        const modalTotalBiayaFull = totalPcs > 0
+          ? modalTotalModalBahan + modalUpahPotongTotal + (modalCmtEst.tarif * totalPcs) + (modalWashEst.tarif * totalPcs)
+          : modalTotalModalBahan;
 
         const modalIsiPerBundle = Number(form.isi_per_bundle) || 20;
         const modalTotalBundle = Math.floor(totalPcs / modalIsiPerBundle);
@@ -3974,32 +4030,50 @@ export default function PemotonganKainPage() {
                           </div>
                         </div>
 
-                        {/* ESTIMASI NILAI KAIN + BAHAN PENDUKUNG & HPP BAHAN / PCS */}
-                        {modalTotalModalBahan > 0 && (
+                        {/* ESTIMASI FULL HPP PRODUKSI (KAIN + AKSESORIS + POTONG + CMT + WASHING) */}
+                        {(modalTotalModalBahan > 0 || modalFullHppPerPcs > 0) && (
                           <div style={{ marginBottom: 10 }}>
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                               <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "9px 11px", borderRadius: 10 }}>
-                                <div style={{ fontSize: 10, color: "#047857", fontWeight: 700 }}>Total Modal Bahan (Kain + Aksesoris)</div>
+                                <div style={{ fontSize: 10, color: "#047857", fontWeight: 700 }}>Estimasi Total Biaya Produksi</div>
                                 <div style={{ fontSize: 13.5, fontWeight: 900, color: "#065F46", marginTop: 2 }}>
-                                  Rp {modalTotalModalBahan.toLocaleString("id-ID")}
+                                  Rp {modalTotalBiayaFull.toLocaleString("id-ID")}
                                 </div>
                                 <div style={{ fontSize: 9, color: "#059669", marginTop: 2 }}>
-                                  Kain Rp {modalTotalNilaiKain.toLocaleString("id-ID")}
-                                  {modalBiayaPendukung > 0 ? ` + Aksesoris Rp ${modalBiayaPendukung.toLocaleString("id-ID")}` : ""}
+                                  Bahan Rp {modalTotalModalBahan.toLocaleString("id-ID")} + Jasa Rp {(modalTotalBiayaFull - modalTotalModalBahan).toLocaleString("id-ID")}
                                 </div>
                               </div>
                               <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "9px 11px", borderRadius: 10 }}>
-                                <div style={{ fontSize: 10, color: "#1D4ED8", fontWeight: 700 }}>Estimasi HPP Bahan / Pcs</div>
-                                <div style={{ fontSize: 13.5, fontWeight: 900, color: "#1E3A8A", marginTop: 2 }}>
-                                  {modalHppBahanPerPcs > 0 ? `Rp ${modalHppBahanPerPcs.toLocaleString("id-ID")}` : "-"}
+                                <div style={{ fontSize: 10, color: "#1D4ED8", fontWeight: 700 }}>Estimasi Full HPP / Pcs</div>
+                                <div style={{ fontSize: 14, fontWeight: 900, color: "#1E3A8A", marginTop: 2 }}>
+                                  {modalFullHppPerPcs > 0 ? `Rp ${modalFullHppPerPcs.toLocaleString("id-ID")}` : "-"}
                                   <span style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", marginLeft: 3 }}>/ pcs</span>
                                 </div>
                                 <div style={{ fontSize: 9, color: "#2563EB", marginTop: 2 }}>
-                                  Kain Rp {modalHppKainPerPcs.toLocaleString("id-ID")}
-                                  {modalHppPendukungPerPcs > 0 ? ` + Aksesoris Rp ${modalHppPendukungPerPcs.toLocaleString("id-ID")}` : ""}
+                                  Termasuk Bahan + Potong + CMT + Washing
                                 </div>
                               </div>
                             </div>
+
+                            {/* RINCIAN KOMPONEN HPP PER PCS */}
+                            <div style={{ marginTop: 6, padding: "7px 10px", borderRadius: 8, background: "#F8FAFC", border: "1px solid #E2E8F0", display: "flex", flexWrap: "wrap", gap: 5, fontSize: 10 }}>
+                              <span style={{ background: "white", border: "1px solid #E2E8F0", borderRadius: 5, padding: "2px 6px", fontWeight: 700, color: "#334155" }}>
+                                Kain: Rp {modalHppKainPerPcs.toLocaleString("id-ID")}
+                              </span>
+                              <span style={{ background: "white", border: "1px solid #E2E8F0", borderRadius: 5, padding: "2px 6px", fontWeight: 700, color: "#334155" }}>
+                                Aksesoris: Rp {modalHppPendukungPerPcs.toLocaleString("id-ID")}
+                              </span>
+                              <span style={{ background: modalUpahPotongPcs > 0 ? "#ECFDF5" : "#FEF2F2", border: `1px solid ${modalUpahPotongPcs > 0 ? "#A7F3D0" : "#FECACA"}`, borderRadius: 5, padding: "2px 6px", fontWeight: 700, color: modalUpahPotongPcs > 0 ? "#047857" : "#B91C1C" }}>
+                                Potong: Rp {modalUpahPotongPcs.toLocaleString("id-ID")}{modalUpahPotongPcs === 0 ? " (belum diatur)" : ""}
+                              </span>
+                              <span style={{ background: "white", border: "1px solid #BFDBFE", borderRadius: 5, padding: "2px 6px", fontWeight: 700, color: "#1D4ED8" }} title={modalCmtEst.label || "Tarif CMT"}>
+                                CMT: Rp {modalCmtEst.tarif.toLocaleString("id-ID")}
+                              </span>
+                              <span style={{ background: "white", border: "1px solid #BAE6FD", borderRadius: 5, padding: "2px 6px", fontWeight: 700, color: "#0369A1" }} title={modalWashEst.label || "Tarif Washing"}>
+                                Washing: Rp {modalWashEst.tarif.toLocaleString("id-ID")}
+                              </span>
+                            </div>
+
                             {modalBiayaBeliOrder > 0 && (
                               <div style={{ marginTop: 6, padding: "6px 10px", borderRadius: 8, background: "#FFFBEB", border: "1px solid #FDE68A", fontSize: 10, color: "#92400E", fontWeight: 700 }}>
                                 🛒 Estimasi Beli Order Aksesoris: <strong>Rp {modalBiayaBeliOrder.toLocaleString("id-ID")}</strong> (dicatat sebagai beban belanja bahan pendukung; belum otomatis masuk Buku Hutang Supplier).

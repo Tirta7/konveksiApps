@@ -35,8 +35,14 @@ export default function AturTukangPotongPage() {
     id: 0,
     nama: "",
     kode: "",
-    kontak: ""
+    kontak: "",
+    tarif_per_pcs: ""
   });
+
+  const formatRpInput = (val: string | number) => {
+    const digits = String(val ?? "").replace(/[^\d]/g, "");
+    return digits ? Number(digits).toLocaleString("id-ID") : "";
+  };
 
   const fetchData = async () => {
     if (!_bgRefresh.current) setLoading(true);
@@ -111,7 +117,7 @@ export default function AturTukangPotongPage() {
   };
 
   const openAdd = () => {
-    setForm({ id: 0, nama: "", kode: "", kontak: "" });
+    setForm({ id: 0, nama: "", kode: "", kontak: "", tarif_per_pcs: "" });
     setShowModal(true);
   };
 
@@ -120,7 +126,8 @@ export default function AturTukangPotongPage() {
       id: item.id,
       nama: item.nama || "",
       kode: item.kode || "",
-      kontak: item.kontak || ""
+      kontak: item.kontak || "",
+      tarif_per_pcs: item.tarif_per_pcs ? String(item.tarif_per_pcs) : ""
     });
     setShowModal(true);
   };
@@ -444,6 +451,11 @@ export default function AturTukangPotongPage() {
                     </div>
                     <div style={{ fontSize: 11, color: "rgba(255,255,255,0.75)", fontWeight: 600, marginTop: 2 }}>
                       Format No. PO: <strong style={{ color: "#BFDBFE", fontFamily: "monospace" }}>{item.kode}-01</strong>
+                      {Number(item.tarif_per_pcs || 0) > 0 && (
+                        <span style={{ marginLeft: 8, background: "rgba(16,185,129,0.22)", color: "#A7F3D0", padding: "1px 7px", borderRadius: 999, fontSize: 10.5, fontWeight: 800 }}>
+                          Upah Rp {Number(item.tarif_per_pcs).toLocaleString("id-ID")}/pcs
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -806,6 +818,41 @@ export default function AturTukangPotongPage() {
                       boxSizing: "border-box"
                     }}
                   />
+                </div>
+
+                {/* Gaji / Upah Potong per Pcs */}
+                <div>
+                  <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 5 }}>
+                    Upah / Gaji Potong per Pcs (Rp)
+                  </label>
+                  <div style={{ position: "relative" }}>
+                    <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 12.5, fontWeight: 800, color: "#64748B", pointerEvents: "none" }}>
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Contoh: 1.000"
+                      value={formatRpInput(form.tarif_per_pcs)}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^\d]/g, "");
+                        setForm({ ...form, tarif_per_pcs: digits });
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px 9px 34px",
+                        borderRadius: 8,
+                        border: "1.5px solid #CBD5E1",
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: "#0F172A",
+                        boxSizing: "border-box"
+                      }}
+                    />
+                  </div>
+                  <div style={{ fontSize: 11, color: "#64748B", marginTop: 4 }}>
+                    Otomatis dihitung masuk ke <strong>HPP Produksi per Pcs</strong> saat membuat/edit SPK Potong.
+                  </div>
                 </div>
               </div>
 
