@@ -126,29 +126,81 @@ function escHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-// ── Auth Session Cookie untuk API KonveksiApps ──
+// ── Auth Session Cookie (Single-Flight Login Lock + Auto-Retry Anti fetch failed) ──
 let sessionCookie = "";
+let loginInFlight = null;
 
-async function loginToApp() {
-  if (!cfg.username || !cfg.password) {
-    throw new Error("Username & password login aplikasi belum diisi di telegram-bot-config.json");
+async function fetchWithRetry(url, init = {}, retries = 3, timeoutMs = 15000) {
+  let lastErr;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: ctrl.signal,
+        headers: {
+          Connection: "close",
+          ...(init.headers || {}),
+        },
+      });
+      clearTimeout(timer);
+      if (res.status >= 502 && res.status <= 504 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 450 * attempt));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 450 * attempt));
+      }
+    }
   }
-  const res = await fetch(`${cfg.appUrl}/api/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "user", username: cfg.username, password: cfg.password }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.success) {
-    throw new Error(data?.error || `Login gagal (HTTP ${res.status})`);
-  }
-  const setCookie = res.headers.get("set-cookie") || "";
-  const match = setCookie.match(/([^;\s]+=[^;\s]+)/);
-  if (match) sessionCookie = match[1];
-  return true;
+  throw lastErr || new Error("Koneksi ke server terputus");
 }
 
+async function loginToApp() {
+  if (loginInFlight) return loginInFlight;
+  loginInFlight = (async () => {
+    if (!cfg.username || !cfg.password) {
+      throw new Error("Username & password login aplikasi belum diisi di telegram-bot-config.json");
+    }
+    const res = await fetchWithRetry(`${cfg.appUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "user", username: cfg.username, password: cfg.password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || `Login gagal (HTTP ${res.status})`);
+    }
+    const setCookie = res.headers.get("set-cookie") || "";
+    const match = setCookie.match(/([^;\s]+=[^;\s]+)/);
+    if (match) sessionCookie = match[1];
+    return true;
+  })().finally(() => {
+    loginInFlight = null;
+  });
+  return loginInFlight;
+}
+
+const apiCache = new Map();
+
 async function apiFetch(pathname, init = {}, retried = false) {
+  const method = String(init.method || "GET").toUpperCase();
+  const baseKey = pathname.replace(/[?&]_t=\d+/g, "");
+  const forceFresh = pathname.includes("_fresh=1");
+
+  // Short-lived cache 10 detik untuk GET (membuat pagination 100% instan & anti putus)
+  if (method === "GET" && !forceFresh) {
+    const cached = apiCache.get(baseKey);
+    if (cached && Date.now() - cached.ts < 10000) {
+      return cached.data;
+    }
+  }
+
   if (!sessionCookie && cfg.username && cfg.password) {
     await loginToApp();
   }
@@ -156,7 +208,7 @@ async function apiFetch(pathname, init = {}, retried = false) {
     ...(init.headers || {}),
     ...(sessionCookie ? { Cookie: sessionCookie } : {}),
   };
-  const res = await fetch(`${cfg.appUrl}${pathname}`, { ...init, headers });
+  const res = await fetchWithRetry(`${cfg.appUrl}${pathname}`, { ...init, headers });
   if (res.status === 401 && !retried && cfg.username && cfg.password) {
     sessionCookie = "";
     await loginToApp();
@@ -165,6 +217,9 @@ async function apiFetch(pathname, init = {}, retried = false) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error || `API ${pathname} error (${res.status})`);
+  }
+  if (method === "GET") {
+    apiCache.set(baseKey, { ts: Date.now(), data });
   }
   return data;
 }
@@ -245,17 +300,25 @@ function isPoActive(p) {
   return !p.cmt_selesai && cmtSt !== "selesai" && st !== "closed" && st !== "selesai" && st !== "batal" && st !== "draft";
 }
 
-// ── Ambil Data Master Real-Time & Hitung Beban CMT (Identik dengan Web) ──
-async function fetchMasterData() {
-  const ts = Date.now();
-  const [kainRes, tukangRes, katRes, vendorRes, potRes, poRes, pengRes] = await Promise.all([
-    apiFetch(`/api/kain?_t=${ts}`),
-    apiFetch(`/api/tukang-potong?_t=${ts}`),
-    apiFetch(`/api/kategori?_t=${ts}`),
-    apiFetch(`/api/vendors?_t=${ts}`),
-    apiFetch(`/api/pemotongan?_t=${ts}`),
-    apiFetch(`/api/po-produksi?_t=${ts}`).catch(() => []),
-    apiFetch(`/api/pengaturan?_t=${ts}`).catch(() => ({})),
+// ── Ambil Data Master Real-Time & Hitung Beban CMT (Bertahap + Login Lock agar Anti fetch failed) ──
+async function fetchMasterData(forceFresh = false) {
+  // Pastikan sudah login dulu sebelum menembak API lain
+  if (!sessionCookie && cfg.username && cfg.password) {
+    await loginToApp();
+  }
+  const q = forceFresh ? `?_fresh=1&_t=${Date.now()}` : "";
+
+  // Ambil dalam 2 batch kecil (3 + 4) agar tidak membebani Cloudflare Tunnel / socket Windows
+  const [kainRes, tukangRes, katRes] = await Promise.all([
+    apiFetch(`/api/kain${q}`),
+    apiFetch(`/api/tukang-potong${q}`),
+    apiFetch(`/api/kategori${q}`),
+  ]);
+  const [vendorRes, potRes, poRes, pengRes] = await Promise.all([
+    apiFetch(`/api/vendors${q}`),
+    apiFetch(`/api/pemotongan${q}`),
+    apiFetch(`/api/po-produksi${q}`).catch(() => []),
+    apiFetch(`/api/pengaturan${q}`).catch(() => ({})),
   ]);
 
   const allKain = Array.isArray(kainRes) ? kainRes : [];
