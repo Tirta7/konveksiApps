@@ -66,7 +66,18 @@ export async function POST(req: Request) {
     if (!data._counters) data._counters = {};
     data._counters["pemotongan_kain"] = Math.max(Number(data._counters["pemotongan_kain"] || 0), customNum);
   } else {
-    newId = nextId(data, "pemotongan_kain" as any);
+    const lastPrinted = Number((data as any)._last_printed_po_num || 0);
+    const baseNext = nextId(data, "pemotongan_kain" as any);
+    newId = Math.max(baseNext, lastPrinted + 1);
+    if (!data._counters) data._counters = {};
+    data._counters["pemotongan_kain"] = Math.max(Number(data._counters["pemotongan_kain"] || 0), newId);
+  }
+  // Sinkronkan _last_printed_po_num & bersihkan antrean nota tercetak untuk nomor yang baru terpakai
+  (data as any)._last_printed_po_num = Math.max(Number((data as any)._last_printed_po_num || 0), newId);
+  if (Array.isArray((data as any).nota_potong_queue)) {
+    (data as any).nota_potong_queue = (data as any).nota_potong_queue.filter(
+      (x: any) => Number(x?.poNum) !== Number(newId)
+    );
   }
   const newPemotongan = {
     id: newId,

@@ -61,6 +61,7 @@ export default function PemotonganKainPage() {
   const [printedNotaQueue, setPrintedNotaQueue] = useState<
     { poNum: number; code: string; tukangId: number | null; tukangNama: string; modelNama: string; kainNama: string; printedAt: string }[]
   >([]);
+  const [serverLastPrintedNum, setServerLastPrintedNum] = useState<number>(0);
 
   const loadPrintedQueue = async (existingData: any[] = data) => {
     const usedIds = new Set((existingData || []).map((p: any) => Number(p.id)));
@@ -70,6 +71,9 @@ export default function PemotonganKainPage() {
       if (res.ok) {
         const qd = await res.json();
         if (Array.isArray(qd?.queue)) serverList = qd.queue;
+        if (Number(qd?.lastPrintedNum || 0) > 0) {
+          setServerLastPrintedNum(Number(qd.lastPrintedNum));
+        }
       }
     } catch { }
 
@@ -212,6 +216,12 @@ export default function PemotonganKainPage() {
     const interval = setInterval(() => { if (!document.hidden) fetchData(); }, 30000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (showForm && !form.id) {
+      loadPrintedQueue();
+    }
+  }, [showForm]);
 
   const totalPcs = form.sizeBreakdown.reduce((sum, item) => sum + (Number(item.jumlah) || 0), 0);
 
@@ -2150,7 +2160,14 @@ export default function PemotonganKainPage() {
                               </div>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ fontSize: 11.5, fontWeight: 900, fontFamily: "monospace", color: "#1E40AF", background: "#DBEAFE", padding: "5px 8px", borderRadius: 6 }}>
-                                  PO-POT-{String(Number(form.custom_po_number) > 0 ? Number(form.custom_po_number) : (data.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0) + 1)).padStart(4, "0")}
+                                  PO-POT-{String(
+                                    Number(form.custom_po_number) > 0
+                                      ? Number(form.custom_po_number)
+                                      : (Math.max(
+                                          data.reduce((mx: number, p: any) => Math.max(mx, Number(p.id) || 0), 0),
+                                          serverLastPrintedNum
+                                        ) + 1)
+                                  ).padStart(4, "0")}
                                 </span>
                                 <input
                                   type="number"
@@ -2160,6 +2177,14 @@ export default function PemotonganKainPage() {
                                   onChange={(e) => setForm({ ...form, custom_po_number: e.target.value.replace(/[^0-9]/g, "") })}
                                   style={{ width: 80, padding: "6px 8px", fontSize: 12, fontWeight: 800, borderRadius: 7, border: "1px solid #93C5FD", background: "white", textAlign: "center", fontFamily: "monospace" }}
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => loadPrintedQueue()}
+                                  title="Sinkronkan ulang antrean nota cetak dari Cetak Kain & Bot Telegram"
+                                  style={{ padding: "5px 8px", fontSize: 11, fontWeight: 800, borderRadius: 7, border: "1px solid #93C5FD", background: "white", color: "#1D4ED8", cursor: "pointer" }}
+                                >
+                                  ↻
+                                </button>
                               </div>
                             </div>
 
