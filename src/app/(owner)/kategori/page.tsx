@@ -28,6 +28,7 @@ import Link from "next/link";
 
 export default function KategoriPage() {
   const [data, setData] = useState<any[]>([]);
+  const [itemPendukung, setItemPendukung] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -50,6 +51,8 @@ export default function KategoriPage() {
     default_catatan_jahitan: "",
   });
   const [newWarnaInput, setNewWarnaInput] = useState("");
+  const [newBenangInput, setNewBenangInput] = useState("");
+  const [newResletingInput, setNewResletingInput] = useState("");
 
   const presetSuggestions = [
     "PECAH POLA",
@@ -65,14 +68,63 @@ export default function KategoriPage() {
 
   const fetchData = async () => {
     try {
-      const res = await fetch("/api/kategori");
-      const json = await res.json();
-      setData(Array.isArray(json) ? json : []);
+      const [resKat, resIp] = await Promise.all([
+        fetch("/api/kategori").then(r => r.json()).catch(() => []),
+        fetch("/api/item-pendukung").then(r => r.json()).catch(() => []),
+      ]);
+      setData(Array.isArray(resKat) ? resKat : []);
+      setItemPendukung(Array.isArray(resIp) ? resIp : []);
     } catch (err) {
       toast.error("Gagal mengambil data kategori");
     } finally {
       setLoading(false);
     }
+  };
+
+  // Opsi Benang & Resleting dinamis dari Gudang Aksesoris + preset umum
+  const dynamicBenangOptions = useMemo(() => {
+    const fromGudang = itemPendukung
+      .filter((ip: any) => /benang/i.test(String(ip.kategori || ip.nama || "")))
+      .map((ip: any) => [ip.nama, ip.warna].filter(Boolean).join(" - ").trim())
+      .filter(Boolean);
+    const defaults = [
+      "Jeans 20/2 (Gold / Kuning Emas)",
+      "Jeans 20/2 (Navy Senada)",
+      "Jeans 20/2 (Hitam Pekat)",
+      "Jeans 20/3 (Gold Heavy)",
+      "Spun 40/2 (Senada Kain)",
+    ];
+    return Array.from(new Set([...fromGudang, ...defaults]));
+  }, [itemPendukung]);
+
+  const dynamicResletingOptions = useMemo(() => {
+    const fromGudang = itemPendukung
+      .filter((ip: any) => /resleting|zipper/i.test(String(ip.kategori || ip.nama || "")))
+      .map((ip: any) => String(ip.nama || "").trim())
+      .filter(Boolean);
+    const defaults = [
+      "YKK Metal Brass No. 5 (Gigi Kuningan 5\")",
+      "YKK Gigi Bakar No. 5 (Antique 5\")",
+      "YKK Nylon Coil No. 5 (5\")",
+      "Kancing Jeans Saja (Tanpa Zipper)",
+    ];
+    return Array.from(new Set([...fromGudang, ...defaults]));
+  }, [itemPendukung]);
+
+  const toggleCommaItem = (current: string, val: string): string => {
+    const parts = String(current || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const exists = parts.some((p) => p.toLowerCase() === val.toLowerCase());
+    const next = exists ? parts.filter((p) => p.toLowerCase() !== val.toLowerCase()) : [...parts, val];
+    return next.join(", ");
+  };
+
+  const addCommaItems = (current: string, raw: string): string => {
+    const parts = String(current || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const incoming = String(raw || "").split(",").map((s) => s.trim()).filter(Boolean);
+    incoming.forEach((v) => {
+      if (!parts.some((p) => p.toLowerCase() === v.toLowerCase())) parts.push(v);
+    });
+    return parts.join(", ");
   };
 
   const handleSyncMarketplace = async () => {
@@ -1254,74 +1306,168 @@ export default function KategoriPage() {
                     </div>
                   </div>
 
-                  {/* TYPE / WARNA BENANG */}
+                  {/* TYPE / WARNA BENANG (MULTI-SELECT & DINAMIS) */}
                   <div>
                     <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
-                      Type / Warna Benang
+                      Type / Warna Benang <span style={{ fontWeight: 500, color: "#64748B" }}>(Bisa pilih lebih dari 1)</span>
                     </label>
-                    <input
-                      type="text"
-                      value={formData.default_tipe_benang}
-                      onChange={(e) => setFormData({ ...formData, default_tipe_benang: e.target.value })}
-                      placeholder="Contoh: Astra Jeans 20/2 - Kuning Emas (Gold) / Navy"
-                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", boxSizing: "border-box" }}
-                    />
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
-                      {["Jeans 20/2 (Gold / Kuning Emas)", "Jeans 20/2 (Navy Senada)", "Jeans 20/2 (Hitam Pekat)", "Jeans 20/3", "Spun 40/2 (Senada Kain)"].map((b) => (
-                        <button
-                          key={b}
-                          type="button"
-                          onClick={() => setFormData({ ...formData, default_tipe_benang: b })}
-                          style={{
-                            fontSize: 10,
-                            padding: "2px 7px",
-                            borderRadius: 6,
-                            border: `1px solid ${formData.default_tipe_benang === b ? "#93C5FD" : "#E2E8F0"}`,
-                            background: formData.default_tipe_benang === b ? "#EFF6FF" : "#FFFFFF",
-                            color: formData.default_tipe_benang === b ? "#1D4ED8" : "#64748B",
-                            fontWeight: formData.default_tipe_benang === b ? 800 : 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          + {b}
-                        </button>
-                      ))}
+                    <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                      <input
+                        type="text"
+                        value={newBenangInput}
+                        onChange={(e) => setNewBenangInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (!newBenangInput.trim()) return;
+                            setFormData((prev) => ({ ...prev, default_tipe_benang: addCommaItems(prev.default_tipe_benang, newBenangInput) }));
+                            setNewBenangInput("");
+                          }
+                        }}
+                        placeholder="Ketik type/warna benang custom (Enter untuk tambah)..."
+                        style={{ flex: 1, padding: "7px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12, outline: "none" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newBenangInput.trim()) return;
+                          setFormData((prev) => ({ ...prev, default_tipe_benang: addCommaItems(prev.default_tipe_benang, newBenangInput) }));
+                          setNewBenangInput("");
+                        }}
+                        style={{ padding: "7px 11px", borderRadius: 8, border: "none", background: "#EEF2FF", color: "#4F46E5", fontSize: 11.5, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                      >
+                        + Tambah
+                      </button>
                     </div>
+                    {(() => {
+                      const selectedList = String(formData.default_tipe_benang || "").split(",").map((s) => s.trim()).filter(Boolean);
+                      return (
+                        <>
+                          {selectedList.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6, padding: "6px 8px", borderRadius: 8, background: "#FFFFFF", border: "1px solid #E2E8F0" }}>
+                              {selectedList.map((item, idx) => (
+                                <span key={idx} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 800, background: "#EEF2FF", color: "#4338CA", padding: "2px 8px", borderRadius: 999 }}>
+                                  {item}
+                                  <button
+                                    type="button"
+                                    onClick={() => setFormData((prev) => ({ ...prev, default_tipe_benang: toggleCommaItem(prev.default_tipe_benang, item) }))}
+                                    style={{ background: "none", border: "none", color: "#4338CA", cursor: "pointer", padding: 0, fontSize: 12, fontWeight: 900, lineHeight: 1 }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {dynamicBenangOptions.map((b) => {
+                              const active = selectedList.some((p) => p.toLowerCase() === b.toLowerCase());
+                              return (
+                                <button
+                                  key={b}
+                                  type="button"
+                                  onClick={() => setFormData((prev) => ({ ...prev, default_tipe_benang: toggleCommaItem(prev.default_tipe_benang, b) }))}
+                                  style={{
+                                    fontSize: 10,
+                                    padding: "2px 7px",
+                                    borderRadius: 6,
+                                    border: `1px solid ${active ? "#818CF8" : "#E2E8F0"}`,
+                                    background: active ? "#EEF2FF" : "#FFFFFF",
+                                    color: active ? "#4338CA" : "#64748B",
+                                    fontWeight: active ? 800 : 600,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {active ? `✓ ${b}` : `+ ${b}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
-                  {/* TYPE RESLETING */}
+                  {/* TYPE RESLETING (MULTI-SELECT & DINAMIS) */}
                   <div>
                     <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
-                      Type Resleting
+                      Type Resleting <span style={{ fontWeight: 500, color: "#64748B" }}>(Bisa pilih lebih dari 1)</span>
                     </label>
-                    <input
-                      type="text"
-                      value={formData.default_tipe_resleting}
-                      onChange={(e) => setFormData({ ...formData, default_tipe_resleting: e.target.value })}
-                      placeholder="Contoh: YKK Metal Brass Gigi Kuningan 5 Inci"
-                      style={{ width: "100%", padding: "8px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12.5, outline: "none", boxSizing: "border-box" }}
-                    />
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
-                      {["YKK Metal Brass No. 5 (Gigi Kuningan 5\")", "YKK Gigi Bakar No. 5 (Antique 5\")", "YKK Nylon Coil No. 5 (5\")", "Kancing Jeans Saja (Tanpa Zipper)"].map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => setFormData({ ...formData, default_tipe_resleting: r })}
-                          style={{
-                            fontSize: 10,
-                            padding: "2px 7px",
-                            borderRadius: 6,
-                            border: `1px solid ${formData.default_tipe_resleting === r ? "#93C5FD" : "#E2E8F0"}`,
-                            background: formData.default_tipe_resleting === r ? "#EFF6FF" : "#FFFFFF",
-                            color: formData.default_tipe_resleting === r ? "#1D4ED8" : "#64748B",
-                            fontWeight: formData.default_tipe_resleting === r ? 800 : 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          + {r}
-                        </button>
-                      ))}
+                    <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                      <input
+                        type="text"
+                        value={newResletingInput}
+                        onChange={(e) => setNewResletingInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (!newResletingInput.trim()) return;
+                            setFormData((prev) => ({ ...prev, default_tipe_resleting: addCommaItems(prev.default_tipe_resleting, newResletingInput) }));
+                            setNewResletingInput("");
+                          }
+                        }}
+                        placeholder="Ketik type resleting custom (Enter untuk tambah)..."
+                        style={{ flex: 1, padding: "7px 11px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#FFFFFF", fontSize: 12, outline: "none" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newResletingInput.trim()) return;
+                          setFormData((prev) => ({ ...prev, default_tipe_resleting: addCommaItems(prev.default_tipe_resleting, newResletingInput) }));
+                          setNewResletingInput("");
+                        }}
+                        style={{ padding: "7px 11px", borderRadius: 8, border: "none", background: "#E0F2FE", color: "#0369A1", fontSize: 11.5, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                      >
+                        + Tambah
+                      </button>
                     </div>
+                    {(() => {
+                      const selectedList = String(formData.default_tipe_resleting || "").split(",").map((s) => s.trim()).filter(Boolean);
+                      return (
+                        <>
+                          {selectedList.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6, padding: "6px 8px", borderRadius: 8, background: "#FFFFFF", border: "1px solid #E2E8F0" }}>
+                              {selectedList.map((item, idx) => (
+                                <span key={idx} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 800, background: "#E0F2FE", color: "#0369A1", padding: "2px 8px", borderRadius: 999 }}>
+                                  {item}
+                                  <button
+                                    type="button"
+                                    onClick={() => setFormData((prev) => ({ ...prev, default_tipe_resleting: toggleCommaItem(prev.default_tipe_resleting, item) }))}
+                                    style={{ background: "none", border: "none", color: "#0369A1", cursor: "pointer", padding: 0, fontSize: 12, fontWeight: 900, lineHeight: 1 }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {dynamicResletingOptions.map((r) => {
+                              const active = selectedList.some((p) => p.toLowerCase() === r.toLowerCase());
+                              return (
+                                <button
+                                  key={r}
+                                  type="button"
+                                  onClick={() => setFormData((prev) => ({ ...prev, default_tipe_resleting: toggleCommaItem(prev.default_tipe_resleting, r) }))}
+                                  style={{
+                                    fontSize: 10,
+                                    padding: "2px 7px",
+                                    borderRadius: 6,
+                                    border: `1px solid ${active ? "#38BDF8" : "#E2E8F0"}`,
+                                    background: active ? "#F0F9FF" : "#FFFFFF",
+                                    color: active ? "#0369A1" : "#64748B",
+                                    fontWeight: active ? 800 : 600,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {active ? `✓ ${r}` : `+ ${r}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* CATATAN KHUSUS PENJAHITAN */}
