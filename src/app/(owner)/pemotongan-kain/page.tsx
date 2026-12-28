@@ -485,6 +485,36 @@ export default function PemotonganKainPage() {
     }
   };
 
+  const handlePublishDraft = async (item: any) => {
+    const docNo = `PO-POT-${String(item.id).padStart(4, "0")}`;
+    if (!item.total_pcs || Number(item.total_pcs) <= 0) {
+      toast.error(`${docNo} belum memiliki total pcs. Klik Edit untuk melengkapi terlebih dahulu.`);
+      return;
+    }
+    if (!confirm(`Terbitkan ${docNo} (${item.total_pcs} pcs) dari Draft menjadi Siap Jahit?\nRoll kain terpilih akan langsung ditandai terpakai di gudang.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/pemotongan/${item.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...item,
+          status: "Selesai",
+        }),
+      });
+      if (res.ok) {
+        toast.success(`${docNo} berhasil diterbitkan! Stok potongan kini siap dibuatkan PO Jahit ke CMT.`);
+        fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || "Gagal menerbitkan Draft");
+      }
+    } catch {
+      toast.error("Terjadi kesalahan saat menerbitkan Draft");
+    }
+  };
+
   // KPI Calculations
   const stats = useMemo(() => {
     const totalPcsTerpotong = data.reduce((sum, d) => sum + (Number(d.total_pcs) || 0), 0);
@@ -1089,15 +1119,28 @@ export default function PemotonganKainPage() {
                         <div style={{ marginTop: 2, color: "#0F172A", fontWeight: 800, fontSize: 13 }}>
                           Pola: <span style={{ color: "#2563EB" }}>{item.model}</span>
                         </div>
-                        {(item.target_warna || item.warna) && (
-                          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                            {String(item.target_warna || item.warna).split(",").map((w: string) => w.trim()).filter(Boolean).map((w: string, widx: number) => (
-                              <span key={widx} style={{ fontSize: 10, fontWeight: 800, color: "#1D4ED8", background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "1px 6px", borderRadius: 4 }}>
-                                {w}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        {(item.target_warna || item.warna) && (() => {
+                          const breakdownMap = new Map<string, number>();
+                          if (Array.isArray(item.target_warna_breakdown)) {
+                            item.target_warna_breakdown.forEach((wb: any) => {
+                              const k = String(wb?.warna || "").trim().toLowerCase();
+                              const q = Number(wb?.jumlah || 0);
+                              if (k && q > 0) breakdownMap.set(k, q);
+                            });
+                          }
+                          return (
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                              {String(item.target_warna || item.warna).split(",").map((w: string) => w.trim()).filter(Boolean).map((w: string, widx: number) => {
+                                const qty = breakdownMap.get(w.toLowerCase());
+                                return (
+                                  <span key={widx} style={{ fontSize: 10, fontWeight: 800, color: "#1D4ED8", background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "1px 6px", borderRadius: 4 }}>
+                                    {w}{qty ? ` (${qty})` : ""}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                         {(() => {
                           const rollCount = (item.selectedRolls || []).length;
                           const ikatCount = Array.isArray(item.roll_breakdown) && item.roll_breakdown.length > 0 ? item.roll_breakdown.length : 0;
@@ -1312,6 +1355,32 @@ export default function PemotonganKainPage() {
                             <Printer size={14} /> {Number(item.print_count) > 0 ? `Dicetak (${item.print_count}×)` : "Cetak (3-Ply)"}
                           </Link>
 
+                          {/* SHORTCUT TERBITKAN DRAFT 1-KLIK */}
+                          {item.status === "Draft" && (
+                            <button
+                              type="button"
+                              onClick={() => handlePublishDraft(item)}
+                              className="btn btn-secondary"
+                              style={{
+                                padding: "6px 10px",
+                                fontSize: 12,
+                                background: "#ECFDF5",
+                                color: "#047857",
+                                border: "1px solid #6EE7B7",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                fontWeight: 800,
+                                borderRadius: 7,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                              title="Ubah status Draft menjadi Siap Jahit (permanen)"
+                            >
+                              <Check size={14} /> Terbitkan
+                            </button>
+                          )}
+
                           {/* SHORTCUT BUAT PO JAHIT DARI SISA POTONGAN */}
                           {sisa > 0 && item.status !== "Draft" && (
                             <Link
@@ -1405,60 +1474,79 @@ export default function PemotonganKainPage() {
                         <td colSpan={7} style={{ padding: "16px 20px" }}>
                           <div style={{ background: "white", borderRadius: 12, padding: "20px 24px", border: "1px solid var(--border-color)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
 
-                            {/* RINCIAN ROLL KAIN TERPAKAI */}
-                            <div style={{ marginBottom: 16, borderBottom: "1px solid var(--border-color)", paddingBottom: 14 }}>
-                              <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
-                                <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong ({(item.selectedRolls || []).length} Roll · {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m):
-                              </h4>
-                              {Array.isArray(item.roll_breakdown) && item.roll_breakdown.length > 0 ? (
-                                <div style={{ overflowX: "auto" }}>
-                                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                                    <thead>
-                                      <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", textAlign: "left", color: "#64748B" }}>
-                                        <th style={{ padding: "7px 10px" }}>Roll / Ikat</th>
-                                        <th style={{ padding: "7px 10px" }}>Panjang</th>
-                                        <th style={{ padding: "7px 10px" }}>Tikel</th>
-                                        <th style={{ padding: "7px 10px" }}>Hasil (pcs)</th>
-                                        <th style={{ padding: "7px 10px" }}>Rincian Size</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {item.roll_breakdown.map((rb: any, rIdx: number) => (
-                                        <tr key={rIdx} style={{ borderBottom: "1px solid #F1F5F9" }}>
-                                          <td style={{ padding: "7px 10px", fontWeight: 800, color: "#1D4ED8" }}>Roll #{rIdx + 1}</td>
-                                          <td style={{ padding: "7px 10px", fontWeight: 700 }}>{Number(rb.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</td>
-                                          <td style={{ padding: "7px 10px", color: "#475569", fontWeight: 600 }}>
-                                            {rb.tikel ? `${rb.tikel} × ${rb.pcs_per_tikel || 0}` : "-"}
-                                          </td>
-                                          <td style={{ padding: "7px 10px", fontWeight: 800, color: "#0F172A" }}>{rb.total_pcs || 0} pcs</td>
-                                          <td style={{ padding: "7px 10px" }}>
-                                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                                              {Object.entries(rb.sizes || {}).filter(([, v]) => Number(v) > 0).map(([sz, qty]) => (
-                                                <span key={sz} style={{ fontSize: 11, fontWeight: 700, background: "#EFF6FF", color: "#1D4ED8", padding: "1px 6px", borderRadius: 4 }}>
-                                                  {sz}: {String(qty)}
-                                                </span>
-                                              ))}
-                                            </div>
-                                          </td>
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              ) : (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                                  {(item.selectedRolls || []).map((r: any, idx: number) => (
-                                    <div key={idx} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 12px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                      <span style={{ fontWeight: 800, color: "#2563EB" }}>Roll #{idx + 1}</span>
-                                      <span style={{ fontWeight: 800, color: "#0F172A" }}>{Number(r.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</span>
+                            {/* RINCIAN ROLL KAIN TERPAKAI & ESTIMASI HPP KAIN */}
+                            {(() => {
+                              const matchedKain = dataKainList.find(
+                                (k: any) => String(k.nama_kain || "").trim().toLowerCase() === String(item.nama_barang || "").trim().toLowerCase()
+                              );
+                              const hargaPerM = Number(matchedKain?.harga_beli || 0);
+                              const totalNilaiKain = hargaPerM > 0 ? Math.round((Number(item.meter_kain) || 0) * hargaPerM) : 0;
+                              const hppKainPerPcs = totalNilaiKain > 0 && Number(item.total_pcs) > 0 ? Math.round(totalNilaiKain / Number(item.total_pcs)) : 0;
+                              return (
+                                <div style={{ marginBottom: 16, borderBottom: "1px solid var(--border-color)", paddingBottom: 14 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                                    <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+                                      <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong ({(item.selectedRolls || []).length} Roll · {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m):
+                                    </h4>
+                                    {totalNilaiKain > 0 && (
+                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 11.5, background: "#F0FDF4", border: "1px solid #BBF7D0", color: "#065F46", padding: "4px 10px", borderRadius: 8, fontWeight: 700 }}>
+                                        <span>Nilai Kain: <strong>Rp {totalNilaiKain.toLocaleString("id-ID")}</strong></span>
+                                        <span style={{ opacity: 0.4 }}>|</span>
+                                        <span>Est. HPP Kain: <strong>Rp {hppKainPerPcs.toLocaleString("id-ID")}/pcs</strong></span>
+                                      </div>
+                                    )}
+                                  </div>
+                                  {Array.isArray(item.roll_breakdown) && item.roll_breakdown.length > 0 ? (
+                                    <div style={{ overflowX: "auto" }}>
+                                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                                        <thead>
+                                          <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", textAlign: "left", color: "#64748B" }}>
+                                            <th style={{ padding: "7px 10px" }}>Roll / Ikat</th>
+                                            <th style={{ padding: "7px 10px" }}>Panjang</th>
+                                            <th style={{ padding: "7px 10px" }}>Tikel</th>
+                                            <th style={{ padding: "7px 10px" }}>Hasil (pcs)</th>
+                                            <th style={{ padding: "7px 10px" }}>Rincian Size</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {item.roll_breakdown.map((rb: any, rIdx: number) => (
+                                            <tr key={rIdx} style={{ borderBottom: "1px solid #F1F5F9" }}>
+                                              <td style={{ padding: "7px 10px", fontWeight: 800, color: "#1D4ED8" }}>Roll #{rIdx + 1}</td>
+                                              <td style={{ padding: "7px 10px", fontWeight: 700 }}>{Number(rb.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</td>
+                                              <td style={{ padding: "7px 10px", color: "#475569", fontWeight: 600 }}>
+                                                {rb.tikel ? `${rb.tikel} × ${rb.pcs_per_tikel || 0}` : "-"}
+                                              </td>
+                                              <td style={{ padding: "7px 10px", fontWeight: 800, color: "#0F172A" }}>{rb.total_pcs || 0} pcs</td>
+                                              <td style={{ padding: "7px 10px" }}>
+                                                <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                                  {Object.entries(rb.sizes || {}).filter(([, v]) => Number(v) > 0).map(([sz, qty]) => (
+                                                    <span key={sz} style={{ fontSize: 11, fontWeight: 700, background: "#EFF6FF", color: "#1D4ED8", padding: "1px 6px", borderRadius: 4 }}>
+                                                      {sz}: {String(qty)}
+                                                    </span>
+                                                  ))}
+                                                </div>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
                                     </div>
-                                  ))}
-                                  {(item.selectedRolls || []).length === 0 && (
-                                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Data roll spesifik tidak tercatat (manual meter).</span>
+                                  ) : (
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                                      {(item.selectedRolls || []).map((r: any, idx: number) => (
+                                        <div key={idx} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, padding: "6px 12px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                          <span style={{ fontWeight: 800, color: "#2563EB" }}>Roll #{idx + 1}</span>
+                                          <span style={{ fontWeight: 800, color: "#0F172A" }}>{Number(r.meter || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m</span>
+                                        </div>
+                                      ))}
+                                      {(item.selectedRolls || []).length === 0 && (
+                                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Data roll spesifik tidak tercatat (manual meter).</span>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
-                              )}
-                            </div>
+                              );
+                            })()}
 
                             {/* RINCIAN BAHAN PENDUKUNG */}
                             {item.item_pendukung_used && item.item_pendukung_used.length > 0 && (
@@ -1584,7 +1672,19 @@ export default function PemotonganKainPage() {
         let efisiensiBorder = "#BFDBFE";
         let efisiensiDesc = "Konsumsi kain sesuai dengan estimasi pola konveksi.";
 
-        if (modalEstimasiCm > 0 && modalKonsumsiAktualCm > 0) {
+        if (modalKonsumsiAktualCm > 140) {
+          efisiensiLabel = "⚠️ Konsumsi Terlalu Tinggi (Cek Tikel / PCS)";
+          efisiensiColor = "#DC2626";
+          efisiensiBg = "#FEF2F2";
+          efisiensiBorder = "#FECACA";
+          efisiensiDesc = `Realisasi ${modalKonsumsiAktualCm.toFixed(1)} cm/pcs jauh di atas batas wajar celana (95–130 cm/pcs). Cek kembali jumlah Tikel atau total PCS pada Langkah 5.`;
+        } else if (modalKonsumsiAktualCm > 0 && modalKonsumsiAktualCm < 65) {
+          efisiensiLabel = "⚠️ Konsumsi Terlalu Rendah (Cek Meter / PCS)";
+          efisiensiColor = "#D97706";
+          efisiensiBg = "#FFFBEB";
+          efisiensiBorder = "#FDE68A";
+          efisiensiDesc = `Realisasi ${modalKonsumsiAktualCm.toFixed(1)} cm/pcs sangat rendah — pastikan panjang kain atau jumlah pcs sudah sesuai.`;
+        } else if (modalEstimasiCm > 0 && modalKonsumsiAktualCm > 0) {
           if (modalRasioEfisiensi < 98) {
             efisiensiLabel = "Sangat Hemat Kain";
             efisiensiColor = "#059669";
@@ -1611,6 +1711,13 @@ export default function PemotonganKainPage() {
             efisiensiDesc = `Konsumsi ${modalKonsumsiAktualCm.toFixed(1)} cm/pcs melebihi estimasi standar (+${(modalRasioEfisiensi - 100).toFixed(0)}%). Cek susunan mal potong.`;
           }
         }
+
+        const modalMatchedKain = dataKainList.find(
+          (k: any) => String(k.nama_kain || "").trim().toLowerCase() === String(form.nama_barang || "").trim().toLowerCase()
+        );
+        const modalHargaKainPerM = Number(modalMatchedKain?.harga_beli || 0);
+        const modalTotalNilaiKain = modalHargaKainPerM > 0 ? Math.round(modalMeterKain * modalHargaKainPerM) : 0;
+        const modalHppKainPerPcs = modalTotalNilaiKain > 0 && totalPcs > 0 ? Math.round(modalTotalNilaiKain / totalPcs) : 0;
 
         const modalIsiPerBundle = Number(form.isi_per_bundle) || 20;
         const modalTotalBundle = Math.floor(totalPcs / modalIsiPerBundle);
@@ -3412,6 +3519,35 @@ export default function PemotonganKainPage() {
                           );
                         })()}
 
+                        {/* MODE A RINGKASAN TOTAL UKURAN (KHUSUS IKAT PER ROLL) */}
+                        {ikatMode === "per_roll" && (
+                          <div style={{ background: "#ECFDF5", border: "1px solid #A7F3D0", borderRadius: 10, padding: "10px 12px" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                              <span style={{ fontSize: 11, fontWeight: 800, color: "#065F46" }}>
+                                ✓ Total Ukuran Otomatis dari Tabel Tikel
+                              </span>
+                              <span style={{ fontSize: 11.5, fontWeight: 900, color: "#047857" }}>
+                                {totalPcs.toLocaleString("id-ID")} pcs · {(form.roll_breakdown || []).length || (form.selectedRolls || []).length} Ikat
+                              </span>
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                              {form.sizeBreakdown.filter((r) => Number(r.jumlah) > 0).map((r, idx) => (
+                                <span key={idx} style={{ fontSize: 11, fontWeight: 800, background: "white", color: "#0F172A", border: "1px solid #A7F3D0", borderRadius: 6, padding: "2px 8px" }}>
+                                  {r.size}: <span style={{ color: "#2563EB" }}>{r.jumlah}</span>
+                                </span>
+                              ))}
+                              {form.sizeBreakdown.filter((r) => Number(r.jumlah) > 0).length === 0 && (
+                                <span style={{ fontSize: 11, color: "#64748B", fontStyle: "italic" }}>
+                                  Isi angka Tikel pada tabel di atas untuk menghitung total pcs tiap ukuran.
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* MODE B: MANUAL PER SIZE + ESTIMASI OTOMATIS (@20) */}
+                        {ikatMode === "per_size" && (
+                          <>
                         {/* PANEL REKOMENDASI CERDAS PEMBAGIAN UKURAN DARI ROLL & KONSUMSI */}
                         {modalPotensiPcsTeoritis > 0 && (
                           <div style={{ background: "linear-gradient(135deg, #EFF6FF 0%, #F5F3FF 100%)", border: "1px solid #C7D2FE", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
@@ -3674,6 +3810,8 @@ export default function PemotonganKainPage() {
                             <span style={{ fontSize: 10, color: "#64748B" }}>pcs/ikat</span>
                           </div>
                         </div>
+                          </>
+                        )}
                       </div>
 
                       {/* CARD 6: ANALISIS EFISIENSI KAIN (SMART YIELD) & BUNDLE MATRIX */}
@@ -3744,12 +3882,12 @@ export default function PemotonganKainPage() {
                         </div>
 
                         {/* HEALTH BADGE */}
-                        <div style={{ background: efisiensiBg, borderRadius: 10, padding: "8px 12px", marginBottom: 10 }}>
+                        <div style={{ background: efisiensiBg, border: `1px solid ${efisiensiBorder}`, borderRadius: 10, padding: "8px 12px", marginBottom: 10 }}>
                           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
                             <span style={{ fontSize: 11, fontWeight: 800, color: efisiensiColor }}>
                               {efisiensiLabel}
                             </span>
-                            {modalEstimasiCm > 0 && modalKonsumsiAktualCm > 0 && (
+                            {modalEstimasiCm > 0 && modalKonsumsiAktualCm > 0 && modalKonsumsiAktualCm <= 140 && modalKonsumsiAktualCm >= 65 && (
                               <span style={{ fontSize: 10, fontWeight: 700, color: efisiensiColor }}>
                                 {modalRasioEfisiensi.toFixed(0)}% Efisiensi
                               </span>
@@ -3760,33 +3898,80 @@ export default function PemotonganKainPage() {
                           </div>
                         </div>
 
-                        {/* BUNDLE / KODI BREAKDOWN MATRIX */}
-                        <div style={{ background: "#F8FAFC", borderRadius: 10, padding: "10px 12px" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                            <span style={{ fontSize: 10, fontWeight: 800, color: "#334155", textTransform: "uppercase" }}>
-                              Rincian Ikat / Bendel (@{modalIsiPerBundle} pcs)
-                            </span>
-                            <span style={{ fontSize: 10, fontWeight: 800, color: "#2563EB" }}>
-                              Total: {modalTotalBundle} Ikat {modalSisaBundlePcs > 0 ? `+ ${modalSisaBundlePcs} pcs` : ""}
-                            </span>
+                        {/* ESTIMASI NILAI KAIN & HPP KAIN / PCS */}
+                        {modalTotalNilaiKain > 0 && (
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+                            <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "9px 11px", borderRadius: 10 }}>
+                              <div style={{ fontSize: 10, color: "#047857", fontWeight: 700 }}>Total Nilai Kain Dipotong</div>
+                              <div style={{ fontSize: 13.5, fontWeight: 900, color: "#065F46", marginTop: 2 }}>
+                                Rp {modalTotalNilaiKain.toLocaleString("id-ID")}
+                              </div>
+                              <div style={{ fontSize: 9, color: "#059669", marginTop: 2 }}>
+                                {modalMeterKain.toLocaleString("id-ID")}m × Rp {modalHargaKainPerM.toLocaleString("id-ID")}/m
+                              </div>
+                            </div>
+                            <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "9px 11px", borderRadius: 10 }}>
+                              <div style={{ fontSize: 10, color: "#1D4ED8", fontWeight: 700 }}>Estimasi HPP Kain / Pcs</div>
+                              <div style={{ fontSize: 13.5, fontWeight: 900, color: "#1E3A8A", marginTop: 2 }}>
+                                {modalHppKainPerPcs > 0 ? `Rp ${modalHppKainPerPcs.toLocaleString("id-ID")}` : "-"}
+                                <span style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", marginLeft: 3 }}>/ pcs</span>
+                              </div>
+                              <div style={{ fontSize: 9, color: "#2563EB", marginTop: 2 }}>
+                                Modal bahan mentah per celana
+                              </div>
+                            </div>
                           </div>
+                        )}
 
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                            {form.sizeBreakdown.filter(s => Number(s.jumlah) > 0).map((s, idx) => {
-                              const bCount = Math.floor(Number(s.jumlah) / modalIsiPerBundle);
-                              const bSisa = Number(s.jumlah) % modalIsiPerBundle;
-                              return (
-                                <span key={idx} style={{ fontSize: 10, background: "white", borderRadius: 6, padding: "3px 8px", color: "#334155", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
-                                  <strong>{s.size}</strong>: {bCount} Ikat {bSisa > 0 ? `(+${bSisa})` : ""}
+                        {/* BUNDLE / IKAT BREAKDOWN MATRIX (SINKRON DENGAN MODE IKAT) */}
+                        <div style={{ background: "#F8FAFC", borderRadius: 10, padding: "10px 12px" }}>
+                          {ikatMode === "per_roll" && Array.isArray(form.roll_breakdown) && form.roll_breakdown.length > 0 ? (
+                            <>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                <span style={{ fontSize: 10, fontWeight: 800, color: "#334155", textTransform: "uppercase" }}>
+                                  Rincian Ikat per Roll (Tikel)
                                 </span>
-                              );
-                            })}
-                            {form.sizeBreakdown.filter(s => Number(s.jumlah) > 0).length === 0 && (
-                              <span style={{ fontSize: 10, color: "#94A3B8", fontStyle: "italic" }}>
-                                Masukkan jumlah pcs pada breakdown ukuran di atas.
-                              </span>
-                            )}
-                          </div>
+                                <span style={{ fontSize: 10, fontWeight: 800, color: "#2563EB" }}>
+                                  Total: {form.roll_breakdown.length} Ikat ({totalPcs.toLocaleString("id-ID")} pcs)
+                                </span>
+                              </div>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                {form.roll_breakdown.map((rb, idx) => (
+                                  <span key={idx} style={{ fontSize: 10, background: "white", borderRadius: 6, padding: "3px 8px", color: "#334155", border: "1px solid #E2E8F0" }}>
+                                    <strong>Ikat #{idx + 1}</strong>: {rb.total_pcs || 0} pcs {rb.tikel ? `(${rb.tikel} tkl)` : ""}
+                                  </span>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                <span style={{ fontSize: 10, fontWeight: 800, color: "#334155", textTransform: "uppercase" }}>
+                                  Rincian Ikat / Bendel (@{modalIsiPerBundle} pcs)
+                                </span>
+                                <span style={{ fontSize: 10, fontWeight: 800, color: "#2563EB" }}>
+                                  Total: {modalTotalBundle} Ikat {modalSisaBundlePcs > 0 ? `+ ${modalSisaBundlePcs} pcs` : ""}
+                                </span>
+                              </div>
+
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                {form.sizeBreakdown.filter(s => Number(s.jumlah) > 0).map((s, idx) => {
+                                  const bCount = Math.floor(Number(s.jumlah) / modalIsiPerBundle);
+                                  const bSisa = Number(s.jumlah) % modalIsiPerBundle;
+                                  return (
+                                    <span key={idx} style={{ fontSize: 10, background: "white", borderRadius: 6, padding: "3px 8px", color: "#334155", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+                                      <strong>{s.size}</strong>: {bCount} Ikat {bSisa > 0 ? `(+${bSisa})` : ""}
+                                    </span>
+                                  );
+                                })}
+                                {form.sizeBreakdown.filter(s => Number(s.jumlah) > 0).length === 0 && (
+                                  <span style={{ fontSize: 10, color: "#94A3B8", fontStyle: "italic" }}>
+                                    Masukkan jumlah pcs pada breakdown ukuran di atas.
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
 
