@@ -3083,46 +3083,84 @@ export default function PemotonganKainPage() {
                                       ))}
                                     </select>
 
-                                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                      <input
-                                        type="number"
-                                        className="form-control"
-                                        placeholder={sumber === "cmt" ? "Catat" : "Jml"}
-                                        style={{ fontSize: 11, padding: "5px 6px", width: "100%", border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1", background: "#FFF" }}
-                                        value={it.qty}
-                                        onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
-                                      />
-                                      <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
-                                      {isPerPcsUnit && totalPcs > 0 && Number(it.qty) !== totalPcs && (
-                                        <button
-                                          type="button"
-                                          title={`Samakan jumlah dengan Total Potongan (${totalPcs} pcs)`}
-                                          onClick={() => handleItemPendukungChange(idx, "qty", String(totalPcs))}
-                                          style={{
-                                            fontSize: 9.5,
-                                            padding: "3px 6px",
-                                            borderRadius: 5,
-                                            border: "1px solid #A7F3D0",
-                                            background: "#ECFDF5",
-                                            color: "#047857",
-                                            fontWeight: 800,
-                                            cursor: "pointer",
-                                            whiteSpace: "nowrap",
-                                          }}
-                                        >
-                                          ={totalPcs}
-                                        </button>
-                                      )}
+                                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                        <input
+                                          type="number"
+                                          className="form-control"
+                                          placeholder={sumber === "cmt" ? "Catat" : "Jml"}
+                                          style={{ fontSize: 11, padding: "5px 6px", width: "100%", fontWeight: 700, border: isOverStok ? "1.5px solid #DC2626" : "1px solid #CBD5E1", background: "#FFF" }}
+                                          value={it.qty}
+                                          onChange={e => handleItemPendukungChange(idx, "qty", e.target.value)}
+                                        />
+                                        <span style={{ fontSize: 10, color: "#64748B", minWidth: 26 }}>{it.satuan}</span>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveItemPendukung(idx)}
+                                        style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+                                      >
+                                        <X size={15} />
+                                      </button>
                                     </div>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveItemPendukung(idx)}
-                                      style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
-                                    >
-                                      <X size={15} />
-                                    </button>
-                                  </div>
+                                    {/* PERKALIAN CEPAT PER CELANA (mis. ×2 resleting, ×6 rivet) */}
+                                    {totalPcs > 0 && (() => {
+                                      const qtyNum = Number(it.qty) || 0;
+                                      const currentMult = totalPcs > 0 && qtyNum > 0 && qtyNum % totalPcs === 0 ? qtyNum / totalPcs : null;
+                                      return (
+                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 5, marginTop: 6, padding: "4px 7px", borderRadius: 6, background: "#FFFFFF", border: "1px dashed #CBD5E1" }}>
+                                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                                            <span style={{ fontSize: 9.5, fontWeight: 700, color: "#64748B" }}>
+                                              Kali ({totalPcs} pcs):
+                                            </span>
+                                            {[1, 2, 3, 4, 6].map((mult) => {
+                                              const isActive = currentMult === mult;
+                                              return (
+                                                <button
+                                                  key={mult}
+                                                  type="button"
+                                                  title={`${mult} × ${totalPcs} pcs = ${mult * totalPcs} ${it.satuan}`}
+                                                  onClick={() => handleItemPendukungChange(idx, "qty", String(mult * totalPcs))}
+                                                  style={{
+                                                    fontSize: 10,
+                                                    fontWeight: 800,
+                                                    padding: "2px 6px",
+                                                    borderRadius: 5,
+                                                    border: `1px solid ${isActive ? "#2563EB" : "#CBD5E1"}`,
+                                                    background: isActive ? "#2563EB" : "#F8FAFC",
+                                                    color: isActive ? "#FFFFFF" : "#334155",
+                                                    cursor: "pointer",
+                                                  }}
+                                                >
+                                                  ×{mult}
+                                                </button>
+                                              );
+                                            })}
+                                            <div style={{ display: "inline-flex", alignItems: "center", gap: 2, background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: 5, padding: "1px 5px" }} title="Ketik angka pengali custom per celana (mis. 5 atau 8)">
+                                              <span style={{ fontSize: 9.5, fontWeight: 800, color: "#64748B" }}>×</span>
+                                              <input
+                                                type="number"
+                                                min={1}
+                                                step="any"
+                                                placeholder=".."
+                                                value={currentMult && ![1, 2, 3, 4, 6].includes(currentMult) ? currentMult : ""}
+                                                onChange={(e) => {
+                                                  const m = Number(e.target.value);
+                                                  if (m > 0) handleItemPendukungChange(idx, "qty", String(Math.round(m * totalPcs)));
+                                                }}
+                                                style={{ width: 28, border: "none", outline: "none", background: "transparent", fontSize: 10, fontWeight: 800, color: "#1D4ED8", textAlign: "center" }}
+                                              />
+                                            </div>
+                                          </div>
+                                          {currentMult && (
+                                            <span style={{ fontSize: 9.5, fontWeight: 800, color: "#059669" }}>
+                                              = {currentMult} × {totalPcs} ({qtyNum.toLocaleString("id-ID")} {it.satuan})
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 5 }}>
                                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                                       {[
