@@ -41,7 +41,33 @@ export async function PUT(req: NextRequest) {
       const poObj = data.po_produksi?.find((p: any) => String(p.id) === String(po_id));
       no_po = poObj?.noPo || tf.no_po || `PO #${po_id}`;
 
-      if (action === "mulai") {
+      const isWashingTransfer =
+        String(vendor_tipe || "").toLowerCase().includes("wash") ||
+        String(tf.ke || "").toLowerCase().includes("wash");
+
+      if (action === "terima_barang") {
+        tf.diterima_vendor_at = nowIso;
+        if (!tf.status || tf.status === "Kirim") {
+          tf.status = "Proses";
+        }
+      } else if (action === "mulai") {
+        if (isWashingTransfer) {
+          if (!tf.diterima_vendor_at) {
+            return NextResponse.json(
+              { error: "Klik 'Barang Diterima' terlebih dahulu sebelum mulai mengerjakan." },
+              { status: 400 }
+            );
+          }
+          const warnaTotal = Array.isArray(tf.washing_warna_breakdown)
+            ? tf.washing_warna_breakdown.reduce((s: number, w: any) => s + (Number(w?.jumlah) || 0), 0)
+            : 0;
+          if (warnaTotal <= 0) {
+            return NextResponse.json(
+              { error: "Belum bisa mulai: menunggu Admin membagikan rincian warna & model untuk batch ini." },
+              { status: 400 }
+            );
+          }
+        }
         tf.status = "Dikerjakan";
         tf.mulai_kerja_at = nowIso;
       } else if (action === "batal") {

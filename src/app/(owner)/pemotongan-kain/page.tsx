@@ -1474,25 +1474,32 @@ export default function PemotonganKainPage() {
                         <td colSpan={7} style={{ padding: "16px 20px" }}>
                           <div style={{ background: "white", borderRadius: 12, padding: "20px 24px", border: "1px solid var(--border-color)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
 
-                            {/* RINCIAN ROLL KAIN TERPAKAI & ESTIMASI HPP KAIN */}
+                            {/* RINCIAN ROLL KAIN TERPAKAI & ESTIMASI HPP BAHAN (KAIN + AKSESORIS) */}
                             {(() => {
                               const matchedKain = dataKainList.find(
                                 (k: any) => String(k.nama_kain || "").trim().toLowerCase() === String(item.nama_barang || "").trim().toLowerCase()
                               );
                               const hargaPerM = Number(matchedKain?.harga_beli || 0);
                               const totalNilaiKain = hargaPerM > 0 ? Math.round((Number(item.meter_kain) || 0) * hargaPerM) : 0;
-                              const hppKainPerPcs = totalNilaiKain > 0 && Number(item.total_pcs) > 0 ? Math.round(totalNilaiKain / Number(item.total_pcs)) : 0;
+                              const totalBiayaPendukung = (item.item_pendukung_used || []).reduce((sum: number, ak: any) => {
+                                if (ak.sumber === "cmt") return sum;
+                                const master = itemPendukungList.find((ip: any) => Number(ip.id) === Number(ak.item_id));
+                                const h = Number(master?.harga_beli || ak.harga_beli || 0);
+                                return sum + Math.round(h * (Number(ak.qty) || 0));
+                              }, 0);
+                              const totalModalBahan = totalNilaiKain + totalBiayaPendukung;
+                              const hppBahanPerPcs = totalModalBahan > 0 && Number(item.total_pcs) > 0 ? Math.round(totalModalBahan / Number(item.total_pcs)) : 0;
                               return (
                                 <div style={{ marginBottom: 16, borderBottom: "1px solid var(--border-color)", paddingBottom: 14 }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                                     <h4 style={{ fontSize: 13, fontWeight: 800, color: "var(--text-primary)", margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
                                       <Layers size={16} color="#2563EB" /> Rincian Roll Kain yang Dipotong ({(item.selectedRolls || []).length} Roll · {Number(item.meter_kain || 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })} m):
                                     </h4>
-                                    {totalNilaiKain > 0 && (
-                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 11.5, background: "#F0FDF4", border: "1px solid #BBF7D0", color: "#065F46", padding: "4px 10px", borderRadius: 8, fontWeight: 700 }}>
-                                        <span>Nilai Kain: <strong>Rp {totalNilaiKain.toLocaleString("id-ID")}</strong></span>
+                                    {totalModalBahan > 0 && (
+                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11.5, background: "#F0FDF4", border: "1px solid #BBF7D0", color: "#065F46", padding: "4px 10px", borderRadius: 8, fontWeight: 700 }}>
+                                        <span>Modal Bahan: <strong>Rp {totalModalBahan.toLocaleString("id-ID")}</strong>{totalBiayaPendukung > 0 ? ` (Aksesoris Rp ${totalBiayaPendukung.toLocaleString("id-ID")})` : ""}</span>
                                         <span style={{ opacity: 0.4 }}>|</span>
-                                        <span>Est. HPP Kain: <strong>Rp {hppKainPerPcs.toLocaleString("id-ID")}/pcs</strong></span>
+                                        <span>Est. HPP Bahan: <strong>Rp {hppBahanPerPcs.toLocaleString("id-ID")}/pcs</strong></span>
                                       </div>
                                     )}
                                   </div>
@@ -1717,7 +1724,24 @@ export default function PemotonganKainPage() {
         );
         const modalHargaKainPerM = Number(modalMatchedKain?.harga_beli || 0);
         const modalTotalNilaiKain = modalHargaKainPerM > 0 ? Math.round(modalMeterKain * modalHargaKainPerM) : 0;
+        const modalBiayaPendukung = (form.item_pendukung_used || []).reduce((sum, it: any) => {
+          if (it.sumber === "cmt") return sum;
+          const master = itemPendukungList.find((ip: any) => Number(ip.id) === Number(it.item_id));
+          const h = Number(master?.harga_beli || 0);
+          return sum + Math.round(h * (Number(it.qty) || 0));
+        }, 0);
+        const modalBiayaBeliOrder = (form.item_pendukung_used || []).reduce((sum, it: any) => {
+          const isBenang = /benang/i.test(String(it.kategori || it.nama_item || ""));
+          const sumber = it.sumber || (isBenang ? "cmt" : "beli_order");
+          if (sumber !== "beli_order") return sum;
+          const master = itemPendukungList.find((ip: any) => Number(ip.id) === Number(it.item_id));
+          const h = Number(master?.harga_beli || 0);
+          return sum + Math.round(h * (Number(it.qty) || 0));
+        }, 0);
+        const modalTotalModalBahan = modalTotalNilaiKain + modalBiayaPendukung;
         const modalHppKainPerPcs = modalTotalNilaiKain > 0 && totalPcs > 0 ? Math.round(modalTotalNilaiKain / totalPcs) : 0;
+        const modalHppPendukungPerPcs = modalBiayaPendukung > 0 && totalPcs > 0 ? Math.round(modalBiayaPendukung / totalPcs) : 0;
+        const modalHppBahanPerPcs = modalTotalModalBahan > 0 && totalPcs > 0 ? Math.round(modalTotalModalBahan / totalPcs) : 0;
 
         const modalIsiPerBundle = Number(form.isi_per_bundle) || 20;
         const modalTotalBundle = Math.floor(totalPcs / modalIsiPerBundle);
@@ -2201,9 +2225,9 @@ export default function PemotonganKainPage() {
                         </div>
 
                         <div style={{ marginTop: 12 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 5 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 4 }}>
                             <label className="label" style={{ fontWeight: 700, fontSize: 11, color: "#475569", margin: 0 }}>
-                              Rencana Varian Warna / Washing Target
+                              Rencana Warna Washing <span style={{ fontWeight: 600, color: "#64748B" }}>(Opsional — Final diatur saat masuk Washing)</span>
                             </label>
                             {form.model ? (
                               <button
@@ -3898,28 +3922,37 @@ export default function PemotonganKainPage() {
                           </div>
                         </div>
 
-                        {/* ESTIMASI NILAI KAIN & HPP KAIN / PCS */}
-                        {modalTotalNilaiKain > 0 && (
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
-                            <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "9px 11px", borderRadius: 10 }}>
-                              <div style={{ fontSize: 10, color: "#047857", fontWeight: 700 }}>Total Nilai Kain Dipotong</div>
-                              <div style={{ fontSize: 13.5, fontWeight: 900, color: "#065F46", marginTop: 2 }}>
-                                Rp {modalTotalNilaiKain.toLocaleString("id-ID")}
+                        {/* ESTIMASI NILAI KAIN + BAHAN PENDUKUNG & HPP BAHAN / PCS */}
+                        {modalTotalModalBahan > 0 && (
+                          <div style={{ marginBottom: 10 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                              <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "9px 11px", borderRadius: 10 }}>
+                                <div style={{ fontSize: 10, color: "#047857", fontWeight: 700 }}>Total Modal Bahan (Kain + Aksesoris)</div>
+                                <div style={{ fontSize: 13.5, fontWeight: 900, color: "#065F46", marginTop: 2 }}>
+                                  Rp {modalTotalModalBahan.toLocaleString("id-ID")}
+                                </div>
+                                <div style={{ fontSize: 9, color: "#059669", marginTop: 2 }}>
+                                  Kain Rp {modalTotalNilaiKain.toLocaleString("id-ID")}
+                                  {modalBiayaPendukung > 0 ? ` + Aksesoris Rp ${modalBiayaPendukung.toLocaleString("id-ID")}` : ""}
+                                </div>
                               </div>
-                              <div style={{ fontSize: 9, color: "#059669", marginTop: 2 }}>
-                                {modalMeterKain.toLocaleString("id-ID")}m × Rp {modalHargaKainPerM.toLocaleString("id-ID")}/m
+                              <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "9px 11px", borderRadius: 10 }}>
+                                <div style={{ fontSize: 10, color: "#1D4ED8", fontWeight: 700 }}>Estimasi HPP Bahan / Pcs</div>
+                                <div style={{ fontSize: 13.5, fontWeight: 900, color: "#1E3A8A", marginTop: 2 }}>
+                                  {modalHppBahanPerPcs > 0 ? `Rp ${modalHppBahanPerPcs.toLocaleString("id-ID")}` : "-"}
+                                  <span style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", marginLeft: 3 }}>/ pcs</span>
+                                </div>
+                                <div style={{ fontSize: 9, color: "#2563EB", marginTop: 2 }}>
+                                  Kain Rp {modalHppKainPerPcs.toLocaleString("id-ID")}
+                                  {modalHppPendukungPerPcs > 0 ? ` + Aksesoris Rp ${modalHppPendukungPerPcs.toLocaleString("id-ID")}` : ""}
+                                </div>
                               </div>
                             </div>
-                            <div style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", padding: "9px 11px", borderRadius: 10 }}>
-                              <div style={{ fontSize: 10, color: "#1D4ED8", fontWeight: 700 }}>Estimasi HPP Kain / Pcs</div>
-                              <div style={{ fontSize: 13.5, fontWeight: 900, color: "#1E3A8A", marginTop: 2 }}>
-                                {modalHppKainPerPcs > 0 ? `Rp ${modalHppKainPerPcs.toLocaleString("id-ID")}` : "-"}
-                                <span style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", marginLeft: 3 }}>/ pcs</span>
+                            {modalBiayaBeliOrder > 0 && (
+                              <div style={{ marginTop: 6, padding: "6px 10px", borderRadius: 8, background: "#FFFBEB", border: "1px solid #FDE68A", fontSize: 10, color: "#92400E", fontWeight: 700 }}>
+                                🛒 Estimasi Beli Order Aksesoris: <strong>Rp {modalBiayaBeliOrder.toLocaleString("id-ID")}</strong> (dicatat sebagai beban belanja bahan pendukung; belum otomatis masuk Buku Hutang Supplier).
                               </div>
-                              <div style={{ fontSize: 9, color: "#2563EB", marginTop: 2 }}>
-                                Modal bahan mentah per celana
-                              </div>
-                            </div>
+                            )}
                           </div>
                         )}
 

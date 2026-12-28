@@ -340,11 +340,54 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json();
   const data = readData();
   if (!data.produksi_transfers) data.produksi_transfers = [];
-  const { id, jumlah_diterima, sizeBreakdown_diterima, catatan_terima, klaim_reject, retur_perbaikan } = body;
+  const { id, action, jumlah_diterima, sizeBreakdown_diterima, catatan_terima, klaim_reject, retur_perbaikan } = body;
   const idx = data.produksi_transfers.findIndex((t: any) => String(t.id) === String(id));
   if (idx === -1) return NextResponse.json({ error: "Transfer tidak ditemukan" }, { status: 404 });
   const t = data.produksi_transfers[idx];
   const nowIso = new Date().toISOString();
+
+  // ── 0. ATUR PEMBAGIAN WARNA & MODEL WASHING OLEH ADMIN ──
+  if (action === "set_washing_warna") {
+    const rawList = Array.isArray(body.washing_warna_breakdown) ? body.washing_warna_breakdown : [];
+    const cleaned = rawList
+      .map((item: any) => ({
+        warna: String(item?.warna || "").trim(),
+        model: String(item?.model || "").trim(),
+        jumlah: Math.max(0, Math.round(Number(item?.jumlah || 0))),
+        catatan: String(item?.catatan || "").trim(),
+        sumber: item?.sumber === "marketplace_api" ? "marketplace_api" : "manual",
+      }))
+      .filter((item: any) => item.warna && item.jumlah > 0);
+
+    const totalWarna = cleaned.reduce((s: number, it: any) => s + it.jumlah, 0);
+    const maxKirim = Number(t.jumlah_kirim || 0);
+    if (cleaned.length === 0 || totalWarna <= 0) {
+      return NextResponse.json({ error: "Minimal isi 1 varian warna dengan jumlah > 0 pcs." }, { status: 400 });
+    }
+    if (maxKirim > 0 && totalWarna > maxKirim) {
+      return NextResponse.json(
+        { error: `Total pembagian warna (${totalWarna} pcs) melebihi jumlah kiriman (${maxKirim} pcs).` },
+        { status: 400 }
+      );
+    }
+
+    t.washing_warna_breakdown = cleaned;
+    t.washing_warna_catatan = String(body.washing_warna_catatan || "").trim();
+    t.washing_warna_updated_at = nowIso;
+    data.produksi_transfers[idx] = t;
+    writeData(data);
+
+    const po = (data.po_produksi || []).find((p: any) => Number(p.id) === Number(t.po_id));
+    emitEvent("poolAllocated", {
+      transfer_id: t.id,
+      po_id: t.po_id,
+      no_po: po?.noPo || "",
+      vendor_id: t.vendor_id,
+      action: "set_washing_warna",
+    });
+
+    return NextResponse.json({ success: true, transfer: t });
+  }
 
   // ── 1. JIKA ADA RETUR PERBAIKAN (REWORK) ──
   let reworkTransferObj: any = null;

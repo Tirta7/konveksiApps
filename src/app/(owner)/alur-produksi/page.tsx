@@ -214,6 +214,93 @@ export default function AlurProduksiPage() {
     }
   };
 
+  // Modal Atur Pembagian Warna & Model Washing
+  const [washingWarnaModal, setWashingWarnaModal] = useState<{ tf: any; po: any } | null>(null);
+  const [washingWarnaRows, setWashingWarnaRows] = useState<{ warna: string; model: string; jumlah: string; catatan: string }[]>([]);
+  const [washingWarnaCatatan, setWashingWarnaCatatan] = useState("");
+  const [savingWashingWarna, setSavingWashingWarna] = useState(false);
+
+  const openWashingWarnaModal = (tf: any, po: any) => {
+    const existing = Array.isArray(tf.washing_warna_breakdown) ? tf.washing_warna_breakdown : [];
+    if (existing.length > 0) {
+      setWashingWarnaRows(
+        existing.map((w: any) => ({
+          warna: String(w.warna || ""),
+          model: String(w.model || po?.model || ""),
+          jumlah: String(w.jumlah || ""),
+          catatan: String(w.catatan || ""),
+        }))
+      );
+    } else {
+      const poColors = String(po?.target_warna || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (poColors.length > 0) {
+        const total = Number(tf.jumlah_kirim || 0);
+        const base = Math.floor(total / poColors.length);
+        let rem = total - base * poColors.length;
+        setWashingWarnaRows(
+          poColors.map((c) => {
+            const q = base + (rem > 0 ? 1 : 0);
+            if (rem > 0) rem -= 1;
+            return { warna: c, model: po?.model || "", jumlah: q > 0 ? String(q) : "", catatan: "" };
+          })
+        );
+      } else {
+        setWashingWarnaRows([{ warna: "", model: po?.model || "", jumlah: String(tf.jumlah_kirim || ""), catatan: "" }]);
+      }
+    }
+    setWashingWarnaCatatan(tf.washing_warna_catatan || "");
+    setWashingWarnaModal({ tf, po });
+  };
+
+  const handleSaveWashingWarna = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!washingWarnaModal) return;
+    const { tf } = washingWarnaModal;
+    const cleaned = washingWarnaRows
+      .map((r) => ({
+        warna: r.warna.trim(),
+        model: r.model.trim(),
+        jumlah: Math.max(0, Math.round(Number(r.jumlah || 0))),
+        catatan: r.catatan.trim(),
+      }))
+      .filter((r) => r.warna && r.jumlah > 0);
+    const total = cleaned.reduce((s, r) => s + r.jumlah, 0);
+    const maxKirim = Number(tf.jumlah_kirim || 0);
+    if (cleaned.length === 0 || total <= 0) {
+      toast.error("Isi minimal 1 warna dengan jumlah > 0 pcs.");
+      return;
+    }
+    if (maxKirim > 0 && total > maxKirim) {
+      toast.error(`Total warna (${total} pcs) melebihi jumlah kiriman (${maxKirim} pcs).`);
+      return;
+    }
+    setSavingWashingWarna(true);
+    try {
+      const res = await fetch("/api/produksi-transfer", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: tf.id,
+          action: "set_washing_warna",
+          washing_warna_breakdown: cleaned,
+          washing_warna_catatan: washingWarnaCatatan,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || "Gagal menyimpan pembagian warna");
+      toast.success("Instruksi warna & model berhasil dikirim ke Portal Washing!");
+      setWashingWarnaModal(null);
+      await fetchAll(true);
+    } catch (err: any) {
+      toast.error(err.message || "Gagal menyimpan pembagian warna");
+    } finally {
+      setSavingWashingWarna(false);
+    }
+  };
+
   // Baca query ?filter=PerluACC dari notifikasi agar langsung tersaring ke PO yang butuh ACC
   useEffect(() => {
     try {
@@ -2812,6 +2899,30 @@ export default function AlurProduksiPage() {
                                             <span>⚠️ Perbaikan / Rework{tf.alasan_retur ? `: ${tf.alasan_retur}` : tf.catatan ? `: ${tf.catatan}` : ""}</span>
                                           </div>
                                         )}
+                                        {/* Info Pembagian Warna Washing */}
+                                        {isWashing && tf.vendor_id != null && !isReject && (() => {
+                                          const wList: any[] = Array.isArray(tf.washing_warna_breakdown) ? tf.washing_warna_breakdown : [];
+                                          const wTotal = wList.reduce((s, w) => s + (Number(w?.jumlah) || 0), 0);
+                                          if (wTotal > 0) {
+                                            return (
+                                              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                                                {wList.map((w, wi) => (
+                                                  <span key={wi} style={{ fontSize: 9.5, fontWeight: 800, background: "#E0F2FE", color: "#0369A1", border: "1px solid #BAE6FD", padding: "1px 6px", borderRadius: 4 }}>
+                                                    🎨 {w.warna}: {w.jumlah} pcs
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            );
+                                          }
+                                          if (tf.diterima_vendor_at) {
+                                            return (
+                                              <div style={{ marginTop: 3, fontSize: 10, fontWeight: 800, color: "#B45309" }}>
+                                                ✓ Barang Diterima Washing · ⚠️ Perlu Bagi Warna agar bisa mulai kerja!
+                                              </div>
+                                            );
+                                          }
+                                          return null;
+                                        })()}
                                       </div>
                                       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                                         <strong style={{ color: isReject ? "#DC2626" : isRework ? "#92400E" : "#0F172A" }}>{Number(tf.jumlah_kirim || 0).toLocaleString("id-ID")} pcs</strong>
@@ -2881,6 +2992,37 @@ export default function AlurProduksiPage() {
                                             )}
                                           </span>
                                         )}
+
+                                        {/* Tombol Atur Pembagian Warna Washing oleh Admin */}
+                                        {isWashing && tf.vendor_id != null && !isReject && (() => {
+                                          const hasWarna = Array.isArray(tf.washing_warna_breakdown) && tf.washing_warna_breakdown.some((w: any) => Number(w?.jumlah || 0) > 0);
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                openWashingWarnaModal(tf, po);
+                                              }}
+                                              style={{
+                                                fontSize: 9.5,
+                                                fontWeight: 800,
+                                                padding: "3px 8px",
+                                                borderRadius: 5,
+                                                border: hasWarna ? "1px solid #7DD3FC" : "none",
+                                                background: hasWarna ? "#F0F9FF" : "linear-gradient(135deg, #0284C7 0%, #2563EB 100%)",
+                                                color: hasWarna ? "#0369A1" : "#FFFFFF",
+                                                cursor: "pointer",
+                                                whiteSpace: "nowrap",
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: 4,
+                                              }}
+                                              title="Atur pembagian warna & model yang dikirim ke Portal Washing"
+                                            >
+                                              🎨 {hasWarna ? "Ubah Warna" : "Atur Warna"}
+                                            </button>
+                                          );
+                                        })()}
 
                                         {/* Tombol Langsung Verifikasi Terima & Batal Kiriman Ganda di Gudang */}
                                         {isMenungguVerifikasi && (
@@ -4034,6 +4176,178 @@ export default function AlurProduksiPage() {
           </div>
         </div>
       )}
+
+      {/* Modal Atur Pembagian Warna & Model Washing */}
+      {washingWarnaModal && (() => {
+        const { tf, po } = washingWarnaModal;
+        const maxKirim = Number(tf.jumlah_kirim || 0);
+        const totalAlloc = washingWarnaRows.reduce((s, r) => s + (Math.round(Number(r.jumlah || 0)) || 0), 0);
+        const sisaAlloc = maxKirim - totalAlloc;
+        const vendorName = getVendorName(tf.vendor_id);
+
+        return (
+          <div
+            style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.65)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: 16 }}
+            onClick={() => setWashingWarnaModal(null)}
+          >
+            <div
+              style={{ background: "#FFFFFF", borderRadius: 18, width: "100%", maxWidth: 680, maxHeight: "90vh", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 60px rgba(0,0,0,0.28)" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ padding: "18px 22px", background: "linear-gradient(135deg, #0C4A6E 0%, #0284C7 100%)", display: "flex", justifyContent: "space-between", alignItems: "center", color: "white" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 900 }}>🎨 Atur Pembagian Warna &amp; Model Washing</h3>
+                  <div style={{ fontSize: 12, color: "#BAE6FD", marginTop: 2 }}>
+                    PO <strong>{po?.noPo}</strong> ({po?.model}) · Vendor: <strong>{vendorName}</strong> · Total Kirim: <strong>{maxKirim.toLocaleString("id-ID")} pcs</strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWashingWarnaModal(null)}
+                  style={{ background: "rgba(255,255,255,0.15)", border: "none", width: 32, height: 32, borderRadius: "50%", color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveWashingWarna} style={{ padding: 20, overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, background: sisaAlloc < 0 ? "#FEF2F2" : sisaAlloc === 0 ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${sisaAlloc < 0 ? "#FECACA" : sisaAlloc === 0 ? "#A7F3D0" : "#FDE68A"}`, fontSize: 12 }}>
+                  <div style={{ fontWeight: 800, color: sisaAlloc < 0 ? "#DC2626" : sisaAlloc === 0 ? "#047857" : "#B45309" }}>
+                    Teralokasi: {totalAlloc.toLocaleString("id-ID")} / {maxKirim.toLocaleString("id-ID")} pcs
+                    {sisaAlloc > 0 ? ` (Sisa ${sisaAlloc.toLocaleString("id-ID")} pcs)` : sisaAlloc < 0 ? ` (Kelebihan ${Math.abs(sisaAlloc)} pcs!)` : " ✓ Pas 100%"}
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const validCount = washingWarnaRows.length || 1;
+                        const base = Math.floor(maxKirim / validCount);
+                        let rem = maxKirim - base * validCount;
+                        setWashingWarnaRows((prev) =>
+                          prev.map((r) => {
+                            const q = base + (rem > 0 ? 1 : 0);
+                            if (rem > 0) rem -= 1;
+                            return { ...r, jumlah: String(q) };
+                          })
+                        );
+                      }}
+                      style={{ fontSize: 11, fontWeight: 800, padding: "4px 9px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", color: "#1D4ED8", cursor: "pointer" }}
+                    >
+                      ⚖️ Bagi Rata
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWashingWarnaRows((prev) => [...prev, { warna: "", model: po?.model || "", jumlah: sisaAlloc > 0 ? String(sisaAlloc) : "", catatan: "" }])}
+                      style={{ fontSize: 11, fontWeight: 800, padding: "4px 9px", borderRadius: 6, border: "1px solid #A7F3D0", background: "#ECFDF5", color: "#047857", cursor: "pointer" }}
+                    >
+                      + Tambah Warna
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {washingWarnaRows.map((row, idx) => (
+                    <div key={idx} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.1fr 90px 1.2fr 28px", gap: 8, alignItems: "center", background: "#F8FAFC", padding: "8px 10px", borderRadius: 10, border: "1px solid #E2E8F0" }}>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Varian Warna (mis. Raw Denim)"
+                        value={row.warna}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, warna: v } : x)));
+                        }}
+                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 700 }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Model / Pola"
+                        value={row.model}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, model: v } : x)));
+                        }}
+                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12 }}
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        placeholder="Pcs"
+                        value={row.jumlah}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, jumlah: v } : x)));
+                        }}
+                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 800, textAlign: "right" }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Catatan warna (opsional)"
+                        value={row.catatan}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, catatan: v } : x)));
+                        }}
+                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 11.5 }}
+                      />
+                      {washingWarnaRows.length > 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => setWashingWarnaRows((prev) => prev.filter((_, i) => i !== idx))}
+                          style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", padding: 4 }}
+                        >
+                          <X size={15} />
+                        </button>
+                      ) : <span />}
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                    Catatan Tambahan untuk Washing (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Prioritaskan warna Raw Denim dulu untuk PO Shopee..."
+                    value={washingWarnaCatatan}
+                    onChange={(e) => setWashingWarnaCatatan(e.target.value)}
+                    style={{ width: "100%", padding: "8px 12px", borderRadius: 9, border: "1px solid #CBD5E1", fontSize: 12.5, boxSizing: "border-box" }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, paddingTop: 6, borderTop: "1px solid #E2E8F0" }}>
+                  <button
+                    type="button"
+                    onClick={() => setWashingWarnaModal(null)}
+                    style={{ padding: "9px 16px", borderRadius: 9, border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#475569", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0}
+                    style={{
+                      padding: "9px 18px",
+                      borderRadius: 9,
+                      border: "none",
+                      background: "linear-gradient(135deg, #0284C7 0%, #2563EB 100%)",
+                      color: "#FFFFFF",
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      cursor: savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0 ? "not-allowed" : "pointer",
+                      opacity: savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0 ? 0.6 : 1,
+                    }}
+                  >
+                    {savingWashingWarna ? "Menyimpan..." : "Simpan & Buka Akses Mulai Washing"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal Nota Reject & Klaim Vendor */}
       {notaRejectModal && (

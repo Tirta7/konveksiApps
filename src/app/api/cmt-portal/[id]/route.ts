@@ -173,6 +173,11 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
         isOverdue: c.isOverdue,
         waitingAcc: c.waitingAcc,
         reportedAt: c.reportedAt,
+        diterima_vendor_at: t.diterima_vendor_at || null,
+        washing_warna_breakdown: Array.isArray(t.washing_warna_breakdown) ? t.washing_warna_breakdown : [],
+        washing_warna_catatan: t.washing_warna_catatan || "",
+        washing_warna_updated_at: t.washing_warna_updated_at || null,
+        target_warna: po?.target_warna || pemotongan?.target_warna || "",
       };
       if (c.done) {
         historiPO.push({ ...base, tanggalSelesai: c.selesaiAt, terlambatHari: c.lateDays, tepatWaktu: c.lateDays === 0 });

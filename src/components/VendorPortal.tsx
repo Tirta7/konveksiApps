@@ -458,8 +458,8 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
     }
   };
 
-  // Mulai / Batal Mengerjakan
-  const handleMulaiKerja = async (po: any, action: "mulai" | "batal") => {
+  // Mulai / Batal Mengerjakan / Konfirmasi Barang Diterima (Washing)
+  const handleMulaiKerja = async (po: any, action: "mulai" | "batal" | "terima_barang") => {
     try {
       const res = await fetch("/api/portal-vendor/mulai-kerja", {
         method: "PUT",
@@ -472,8 +472,15 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           vendor_tipe: data.vendor?.tipe || defaultTipe
         })
       });
-      if (!res.ok) throw new Error("Gagal mengubah status pengerjaan");
-      toast.success(action === "mulai" ? "Status diperbarui: Sedang Dikerjakan!" : "Status dikembalikan ke antrean!");
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || "Gagal mengubah status pengerjaan");
+      }
+      if (action === "terima_barang") {
+        toast.success("Barang dikonfirmasi diterima! Admin akan segera membagikan instruksi warna.");
+      } else {
+        toast.success(action === "mulai" ? "Status diperbarui: Sedang Dikerjakan!" : "Status dikembalikan ke antrean!");
+      }
       fetchData(true);
     } catch (e: any) {
       toast.error(e.message || "Gagal mengubah status");
@@ -2136,6 +2143,78 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                         );
                       })()}
 
+                      {/* ── INSTRUKSI PEMBAGIAN WARNA & MODEL WASHING DARI ADMIN ── */}
+                      {(defaultTipe === "washing" || data?.vendor?.tipe === "washing") && po.is_transfer && (() => {
+                        const warnaList: any[] = Array.isArray(po.washing_warna_breakdown) ? po.washing_warna_breakdown : [];
+                        const warnaTotal = warnaList.reduce((s, w) => s + (Number(w?.jumlah) || 0), 0);
+                        const isReceived = Boolean(po.diterima_vendor_at);
+                        return (
+                          <div
+                            style={{
+                              marginBottom: 14,
+                              padding: "11px 14px",
+                              borderRadius: 10,
+                              background: warnaTotal > 0 ? "rgba(14, 165, 233, 0.1)" : "rgba(245, 158, 11, 0.1)",
+                              border: `1px solid ${warnaTotal > 0 ? "rgba(56, 189, 248, 0.35)" : "rgba(251, 191, 36, 0.35)"}`,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: warnaTotal > 0 ? 8 : 2 }}>
+                              <span style={{ fontSize: 11.5, fontWeight: 800, color: warnaTotal > 0 ? "#38BDF8" : "#FCD34D", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                <Droplets size={13} />
+                                {warnaTotal > 0
+                                  ? `INSTRUKSI WARNA WASHING DARI ADMIN (${warnaTotal.toLocaleString("id-ID")} pcs)`
+                                  : "MENUNGGU PEMBAGIAN WARNA & MODEL DARI ADMIN"}
+                              </span>
+                              {isReceived && (
+                                <span style={{ fontSize: 10.5, fontWeight: 800, color: "#34D399", background: "rgba(16, 185, 129, 0.15)", border: "1px solid rgba(16, 185, 129, 0.35)", padding: "2px 8px", borderRadius: 999 }}>
+                                  ✓ Barang Diterima
+                                </span>
+                              )}
+                            </div>
+                            {warnaTotal > 0 ? (
+                              <>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                  {warnaList.map((w, wIdx) => (
+                                    <div
+                                      key={wIdx}
+                                      style={{
+                                        background: "#0F172A",
+                                        border: "1px solid #334155",
+                                        borderRadius: 8,
+                                        padding: "5px 10px",
+                                        fontSize: 11.5,
+                                        color: "#F8FAFC",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 6,
+                                      }}
+                                    >
+                                      <span style={{ fontWeight: 800, color: "#38BDF8" }}>{w.warna}</span>
+                                      {w.model && w.model !== po.model && (
+                                        <span style={{ fontSize: 10.5, color: "#94A3B8" }}>({w.model})</span>
+                                      )}
+                                      <strong style={{ color: "#34D399" }}>{Number(w.jumlah || 0).toLocaleString("id-ID")} pcs</strong>
+                                      {w.catatan && <span style={{ fontSize: 10, color: "#CBD5E1" }}>· {w.catatan}</span>}
+                                    </div>
+                                  ))}
+                                </div>
+                                {po.washing_warna_catatan && (
+                                  <div style={{ marginTop: 6, fontSize: 11, color: "#CBD5E1" }}>
+                                    <strong>Catatan Admin:</strong> {po.washing_warna_catatan}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div style={{ fontSize: 11.5, color: "#FDE68A", lineHeight: 1.45 }}>
+                                {!isReceived
+                                  ? "Klik tombol 'Barang Diterima' setelah barang fisik sampai di lokasi Washing. Tombol Mulai Mengerjakan akan aktif otomatis setelah Admin membagikan rincian warna."
+                                  : "Barang sudah dikonfirmasi diterima. Menunggu Admin membagikan rincian warna & jumlah pcs agar tombol Mulai Mengerjakan dapat diklik."}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {/* ── ACTION BUTTONS TOOLBAR ── */}
                       <div
                         className="vendor-po-actions-row"
@@ -2198,52 +2277,119 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
 
                         {/* Primary actions */}
                         <div className="vendor-primary-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                          {hasReported ? null : !isDikerjakan ? (
-                            <button
-                              type="button"
-                              className="mobile-touch-btn"
-                              onClick={() => handleMulaiKerja(po, "mulai")}
-                              style={{
-                                background: "linear-gradient(135deg, #F59E0B 0%, #D97706 100%)",
-                                color: "white",
-                                padding: "9px 16px",
-                                borderRadius: 8,
-                                fontWeight: 800,
-                                fontSize: 12,
-                                border: "none",
-                                cursor: "pointer",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 6,
-                                minHeight: 40,
-                                boxShadow: "0 3px 10px rgba(245,158,11,0.3)"
-                              }}
-                            >
-                              <PlayCircle size={15} /> Mulai Mengerjakan
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="mobile-touch-btn"
-                              onClick={() => handleMulaiKerja(po, "batal")}
-                              style={{
-                                background: "transparent",
-                                color: "#EF4444",
-                                border: "1px solid rgba(239, 68, 68, 0.5)",
-                                padding: "8px 12px",
-                                borderRadius: 8,
-                                fontWeight: 700,
-                                fontSize: 12,
-                                cursor: "pointer",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 5,
-                                minHeight: 40
-                              }}
-                            >
-                              <XCircle size={14} /> Batal Mulai
-                            </button>
-                          )}
+                          {hasReported ? null : (() => {
+                            const isWashingJob = (defaultTipe === "washing" || data?.vendor?.tipe === "washing") && po.is_transfer;
+                            const isReceived = Boolean(po.diterima_vendor_at);
+                            const warnaTotal = Array.isArray(po.washing_warna_breakdown)
+                              ? po.washing_warna_breakdown.reduce((s: number, w: any) => s + (Number(w?.jumlah) || 0), 0)
+                              : 0;
+                            const hasWarnaAdmin = warnaTotal > 0;
+
+                            if (!isDikerjakan && isWashingJob && !isReceived) {
+                              return (
+                                <button
+                                  type="button"
+                                  className="mobile-touch-btn"
+                                  onClick={() => handleMulaiKerja(po, "terima_barang")}
+                                  style={{
+                                    background: "linear-gradient(135deg, #059669 0%, #10B981 100%)",
+                                    color: "white",
+                                    padding: "9px 16px",
+                                    borderRadius: 8,
+                                    fontWeight: 800,
+                                    fontSize: 12,
+                                    border: "none",
+                                    cursor: "pointer",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    minHeight: 40,
+                                    boxShadow: "0 3px 10px rgba(16,185,129,0.3)"
+                                  }}
+                                >
+                                  <CheckCircle2 size={15} /> Barang Diterima
+                                </button>
+                              );
+                            }
+
+                            if (!isDikerjakan && isWashingJob && isReceived && !hasWarnaAdmin) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="mobile-touch-btn"
+                                  title="Menunggu Admin membagikan rincian warna & model di menu Alur Produksi"
+                                  style={{
+                                    background: "#334155",
+                                    color: "#94A3B8",
+                                    padding: "9px 14px",
+                                    borderRadius: 8,
+                                    fontWeight: 800,
+                                    fontSize: 12,
+                                    border: "1px dashed #64748B",
+                                    cursor: "not-allowed",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    minHeight: 40,
+                                  }}
+                                >
+                                  <Clock size={14} /> Menunggu Warna Admin
+                                </button>
+                              );
+                            }
+
+                            if (!isDikerjakan) {
+                              return (
+                                <button
+                                  type="button"
+                                  className="mobile-touch-btn"
+                                  onClick={() => handleMulaiKerja(po, "mulai")}
+                                  style={{
+                                    background: "linear-gradient(135deg, #F59E0B 0%, #D97706 100%)",
+                                    color: "white",
+                                    padding: "9px 16px",
+                                    borderRadius: 8,
+                                    fontWeight: 800,
+                                    fontSize: 12,
+                                    border: "none",
+                                    cursor: "pointer",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    minHeight: 40,
+                                    boxShadow: "0 3px 10px rgba(245,158,11,0.3)"
+                                  }}
+                                >
+                                  <PlayCircle size={15} /> Mulai Mengerjakan
+                                </button>
+                              );
+                            }
+
+                            return (
+                              <button
+                                type="button"
+                                className="mobile-touch-btn"
+                                onClick={() => handleMulaiKerja(po, "batal")}
+                                style={{
+                                  background: "transparent",
+                                  color: "#EF4444",
+                                  border: "1px solid rgba(239, 68, 68, 0.5)",
+                                  padding: "8px 12px",
+                                  borderRadius: 8,
+                                  fontWeight: 700,
+                                  fontSize: 12,
+                                  cursor: "pointer",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  minHeight: 40
+                                }}
+                              >
+                                <XCircle size={14} /> Batal Mulai
+                              </button>
+                            );
+                          })()}
 
                           {/* Tombol Lapor Reject / Rusak khusus CMT (anti double-submit & terkunci sesuai sisa) */}
                           {(defaultTipe === "cmt" || data?.vendor?.tipe === "cmt") && !isRework && (() => {
