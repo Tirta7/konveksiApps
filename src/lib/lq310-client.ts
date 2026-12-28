@@ -9,10 +9,20 @@
 export const LQ310_BRIDGE_URL = "http://127.0.0.1:9191";
 const BRIDGE_STORAGE_KEY = "konveksi_print_bridge_url";
 
+export function normalizeBridgeUrl(raw: string): string {
+  let clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (!/^https?:\/\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  clean = clean.replace(/\/status\/?$/i, "").replace(/\/+$/, "");
+  return clean;
+}
+
 export function getPrintBridgeUrl(): string {
   if (typeof window !== "undefined") {
     try {
-      const saved = String(window.localStorage.getItem(BRIDGE_STORAGE_KEY) || "").trim().replace(/\/+$/, "");
+      const saved = normalizeBridgeUrl(window.localStorage.getItem(BRIDGE_STORAGE_KEY) || "");
       if (saved && /^https?:\/\//i.test(saved)) return saved;
     } catch {}
   }
@@ -21,7 +31,7 @@ export function getPrintBridgeUrl(): string {
 
 export function setPrintBridgeUrl(url: string) {
   if (typeof window === "undefined") return;
-  const clean = String(url || "").trim().replace(/\/+$/, "");
+  const clean = normalizeBridgeUrl(url);
   try {
     if (!clean || clean === LQ310_BRIDGE_URL) {
       window.localStorage.removeItem(BRIDGE_STORAGE_KEY);

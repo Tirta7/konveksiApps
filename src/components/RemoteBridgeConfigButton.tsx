@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { getPrintBridgeUrl, isCustomRemoteBridge, LQ310_BRIDGE_URL, setPrintBridgeUrl } from "@/lib/lq310-client";
+import { getPrintBridgeUrl, isCustomRemoteBridge, LQ310_BRIDGE_URL, normalizeBridgeUrl, setPrintBridgeUrl } from "@/lib/lq310-client";
 
 export default function RemoteBridgeConfigButton({
   onSaved,
@@ -11,6 +11,8 @@ export default function RemoteBridgeConfigButton({
   const [open, setOpen] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [isRemote, setIsRemote] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const syncState = () => {
     const cur = getPrintBridgeUrl();
@@ -21,6 +23,35 @@ export default function RemoteBridgeConfigButton({
   useEffect(() => {
     syncState();
   }, []);
+
+  const handleTest = async () => {
+    const target = normalizeBridgeUrl(urlInput) || getPrintBridgeUrl();
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const res = await fetch(`${target}/status`, { cache: "no-store", signal: ctrl.signal });
+      clearTimeout(timer);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) {
+        const list = Array.isArray(data.printers) ? data.printers : [];
+        setTestResult({
+          ok: true,
+          text: `Terhubung! Terdeteksi: ${data.detectedLq310 || list[0] || "Bridge aktif"} (${list.length} printer).`,
+        });
+      } else {
+        setTestResult({ ok: false, text: `Bridge merespons status ${res.status}.` });
+      }
+    } catch (err: any) {
+      setTestResult({
+        ok: false,
+        text: `Browser memblokir/gagal terhubung (${err?.message || "Failed to fetch"}). Di Chrome Android: klik ikon kiri alamat web → Izin / Permissions → izinkan "Jaringan Lokal / Local Network".`,
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const handleSave = () => {
     setPrintBridgeUrl(urlInput);
@@ -177,9 +208,35 @@ export default function RemoteBridgeConfigButton({
                     outline: "none",
                   }}
                 />
-                <div style={{ fontSize: 10.5, color: "#64748B", marginTop: 4 }}>
-                  Aktif saat ini: <code>{getPrintBridgeUrl()}</code>
+                <div style={{ fontSize: 10.5, color: "#64748B", marginTop: 4, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span>Aktif saat ini: <code>{getPrintBridgeUrl()}</code></span>
+                  <button
+                    type="button"
+                    onClick={handleTest}
+                    disabled={testing}
+                    style={{ padding: "3px 9px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", color: "#1D4ED8", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    {testing ? "Mengecek..." : "🧪 Tes Koneksi"}
+                  </button>
                 </div>
+                {testResult && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      fontSize: 11.5,
+                      lineHeight: 1.45,
+                      background: testResult.ok ? "#ECFDF5" : "#FEF2F2",
+                      border: `1px solid ${testResult.ok ? "#A7F3D0" : "#FECACA"}`,
+                      color: testResult.ok ? "#065F46" : "#991B1B",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {testResult.ok ? "✅ " : "❌ "}
+                    {testResult.text}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 4 }}>
