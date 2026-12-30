@@ -679,17 +679,22 @@ function buildTukangKeyboard(master) {
   return { inline_keyboard: rows };
 }
 
-function buildKainKeyboard(master) {
-  const rows = master.kainList.slice(0, 14).map((k) => {
+function formatKainListDetail(kains) {
+  return (Array.isArray(kains) ? kains : []).slice(0, 14).map((k, idx) => {
     const availRolls = (k.rolls || []).filter((r) => !r?.used && !r?.booked && Number(r?.meter || 0) > 0);
     const totalM = availRolls.reduce((s, r) => s + Number(r.meter || 0), 0) || Number(k.stok_meter || 0);
-    return [
-      {
-        text: `🧵 ${k.nama_kain} (${availRolls.length} Roll · ${Math.round(totalM).toLocaleString("id-ID")}m)`,
-        callback_data: `kn:${k.id}`,
-      },
-    ];
-  });
+    const warnaPart = k.warna && k.warna !== "-" ? ` · ${escHtml(k.warna)}` : "";
+    return `${idx + 1}. <b>${escHtml(k.nama_kain)}</b>${warnaPart}\n   └ <i>${availRolls.length} Roll Tersedia · ${Math.round(totalM).toLocaleString("id-ID")} m</i>`;
+  }).join("\n");
+}
+
+function buildKainKeyboard(master) {
+  const rows = master.kainList.slice(0, 14).map((k, idx) => [
+    {
+      text: `${idx + 1}. ${k.nama_kain}`,
+      callback_data: `kn:${k.id}`,
+    },
+  ]);
   rows.push([{ text: "❌ Batal", callback_data: "cancel" }]);
   return { inline_keyboard: rows };
 }
@@ -5810,15 +5815,19 @@ async function handleCallback(cb) {
     bst.supplier_id = sup.id;
     bst.supplier_nama = sup.nama_supplier;
     bst.step = "kain";
-    const rows = bst.kains.slice(0, 14).map((k) => [
-      { text: `🧵 ${k.nama_kain} (${k.warna || "-"}) · ${fmtRp(k.harga_beli || 0)}/m`, callback_data: `bkain:${k.id}` },
+    const kainSlice = bst.kains.slice(0, 14);
+    const rows = kainSlice.map((k, idx) => [
+      { text: `${idx + 1}. ${k.nama_kain}`, callback_data: `bkain:${k.id}` },
     ]);
     rows.push([{ text: "➕ Ketik Nama Kain Baru", callback_data: "bkain:new" }]);
     rows.push([{ text: "❌ Batal", callback_data: "beli:cancel" }]);
+    const detailLines = kainSlice
+      .map((k, idx) => `${idx + 1}. <b>${escHtml(k.nama_kain)}</b> (${escHtml(k.warna || "-")}) · ${fmtRp(k.harga_beli || 0)}/m`)
+      .join("\n");
     await editMsg(
       chatId,
       messageId,
-      `📥 <b>Input Pembelian Kain</b> · Supplier: <b>${escHtml(sup.nama_supplier)}</b>\n\n<b>2/3 · Pilih Jenis Kain (otomatis isi warna &amp; harga terakhir):</b>`,
+      `📥 <b>Input Pembelian Kain</b> · Supplier: <b>${escHtml(sup.nama_supplier)}</b>\n\n<b>2/3 · Pilih Jenis Kain (otomatis isi warna &amp; harga terakhir):</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${detailLines}`,
       { inline_keyboard: rows }
     );
     return;
@@ -6037,11 +6046,17 @@ async function handleCallback(cb) {
   if (data === "spkdraft:pickkain") {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
-    const rows = (dst.master?.allKain || []).slice(0, 14).map((k) => [
-      { text: `🧵 ${k.nama_kain} (${k.warna || "-"})`, callback_data: `spkdkain:${k.id}` },
+    const list = (dst.master?.allKain || []).slice(0, 14);
+    const rows = list.map((k, idx) => [
+      { text: `${idx + 1}. ${k.nama_kain}`, callback_data: `spkdkain:${k.id}` },
     ]);
     rows.push([{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]);
-    await editMsg(chatId, messageId, "🧵 Pilih <b>Nama Kain</b>:", { inline_keyboard: rows });
+    await editMsg(
+      chatId,
+      messageId,
+      `🧵 <b>Pilih Nama Kain:</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${formatKainListDetail(list)}`,
+      { inline_keyboard: rows }
+    );
     return;
   }
   if (data.startsWith("spkdkain:")) {
@@ -6504,7 +6519,7 @@ async function handleCallback(cb) {
     await editMsg(
       chatId,
       messageId,
-      `🖨️ <b>Cetak ${st.qty} Ceklist</b> · Tukang: <b>${escHtml(st.tukangNama || "Tulis Tangan")}</b>\n\n<b>2/5 · Pilih Nama Kain Gudang:</b>`,
+      `🖨️ <b>Cetak ${st.qty} Ceklist</b> · Tukang: <b>${escHtml(st.tukangNama || "Tulis Tangan")}</b>\n\n<b>2/5 · Pilih Nama Kain Gudang:</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${formatKainListDetail(st.master.kainList)}`,
       buildKainKeyboard(st.master)
     );
     return;
