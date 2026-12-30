@@ -710,7 +710,10 @@ async function renderSummary(chatId, messageId, st) {
 
   const kb = {
     inline_keyboard: [
-      [{ text: `🖨️ CETAK SEKARANG (${st.qty} Lembar)`, callback_data: "do_print" }],
+      [
+        { text: `✅ YES, CETAK (${st.qty} Lembar)`, callback_data: "do_print" },
+        { text: "❌ NO, BATAL", callback_data: "cancel" },
+      ],
       [
         { text: "👁️ Preview Nota", callback_data: "preview_ceklist" },
         { text: "✏️ Ubah No PO", callback_data: "edit_seq" },
@@ -720,7 +723,6 @@ async function renderSummary(chatId, messageId, st) {
         { text: `📄 Kertas: ${st.paperSize === "full" ? "Full" : "Bagi 2"}`, callback_data: "toggle_paper" },
         { text: `✂️ Sobek: ${st.tearOffMm > 0 ? `+${st.tearOffMm}mm` : "Off"}`, callback_data: "toggle_tear" },
       ],
-      [{ text: "❌ Batal", callback_data: "cancel" }],
     ],
   };
 
@@ -1272,6 +1274,50 @@ async function sendDaftarPotong(chatId, messageId = null, filter = "all", page =
   }
 }
 
+async function previewExistingSpkPotong(chatId, messageId, potId) {
+  try {
+    const master = await fetchMasterData();
+    const pot = master.potList.find((p) => String(p.id) === String(potId));
+    if (!pot) {
+      await editMsg(chatId, messageId, "⚠️ Data SPK Potong tidak ditemukan.");
+      return;
+    }
+    const tukang = master.tukangList.find((t) => String(t.id) === String(pot.tukang_potong_id));
+    const tkNama = tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : pot.tukang_potong_nama || "-";
+    const sb = Array.isArray(pot.sizeBreakdown) ? pot.sizeBreakdown : [];
+    const totPcs = sb.reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
+    const sizeText = sb.length > 0 ? sb.map((x) => `${x.size}:${x.jumlah}`).join(" · ") : "-";
+    const paperLbl = cfg.paperSize === "full" ? "Full A4 / 11\"" : "Half Letter (1/2 Kertas)";
+
+    await editMsg(
+      chatId,
+      messageId,
+      `📄 <b>PREVIEW CETAK SPK POTONG (EPSON LQ-310)</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>No SPK</b>        : <code>${formatPoNo(pot.id)}</code>\n` +
+        `• <b>Tanggal</b>       : ${escHtml(pot.tanggal || "-")}\n` +
+        `• <b>Tukang Potong</b> : <b>${escHtml(tkNama)}</b>\n` +
+        `• <b>Nama Kain</b>     : ${escHtml(pot.nama_barang || "-")}\n` +
+        `• <b>Model Pola</b>    : <b>${escHtml(pot.model || "-")}</b>\n` +
+        `• <b>Total Potong</b>  : <b>${fmtNum(totPcs)} pcs</b>\n` +
+        `• <b>Rincian Size</b>  : <code>${escHtml(sizeText)}</code>\n` +
+        `• <b>Kertas</b>        : ${paperLbl}\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Apakah Anda yakin ingin <b>MENCETAK</b> SPK Potong ini sekarang?`,
+      {
+        inline_keyboard: [
+          [
+            { text: "✅ YES, CETAK SEKARANG", callback_data: `printpot_yes:${pot.id}` },
+            { text: "❌ NO, BATAL", callback_data: "potpg:all:0" },
+          ],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat preview SPK Potong: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
 async function printExistingSpkPotong(chatId, messageId, potId) {
   await editMsg(chatId, messageId, `⏳ Mencetak ulang <code>${formatPoNo(potId)}</code> ke Epson LQ-310...`);
   try {
@@ -1392,6 +1438,51 @@ async function sendDaftarPo(chatId, messageId = null, filter = "aktif", page = 0
     const err = `❌ Gagal memuat PO Jahit: <code>${escHtml(e.message)}</code>`;
     if (msgId) await editMsg(chatId, msgId, err);
     else await sendMsg(chatId, err);
+  }
+}
+
+async function previewExistingPoJahit(chatId, messageId, poId) {
+  try {
+    const master = await fetchMasterData();
+    const po = master.poList.find((p) => String(p.id) === String(poId));
+    if (!po) {
+      await editMsg(chatId, messageId, "⚠️ Data PO / SPK Jahit tidak ditemukan.");
+      return;
+    }
+    const vendor = master.vendorList.find((v) => String(v.id) === String(po.vendorId ?? po.vendor_id));
+    const vNama = vendor?.nama || po.vendor_nama || "-";
+    const tot = Number(po.jumlahTerbit || 0);
+    const done = Number(po.jumlahSelesai || 0);
+    const sisa = Math.max(0, tot - done);
+    const sb = Array.isArray(po.sizeBreakdown) ? po.sizeBreakdown : [];
+    const sizeText = sb.length > 0 ? sb.map((x) => `${x.size}:${x.jumlah}`).join(" · ") : "-";
+    const paperLbl = cfg.paperSize === "full" ? "Full A4 / 11\"" : "Half Letter (1/2 Kertas)";
+
+    await editMsg(
+      chatId,
+      messageId,
+      `📋 <b>PREVIEW CETAK PO / SPK JAHIT (EPSON LQ-310)</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>No PO</b>         : <code>${escHtml(po.noPo || `PO-${po.id}`)}</code>\n` +
+        `• <b>Vendor CMT</b>    : <b>${escHtml(vNama)}</b>\n` +
+        `• <b>Model Pola</b>    : <b>${escHtml(po.model || "-")}</b>\n` +
+        `• <b>Jumlah / Sisa</b> : <b>${fmtNum(tot)} pcs</b> (Sisa ${fmtNum(sisa)} pcs)\n` +
+        `• <b>Target Selesai</b>: ${escHtml(po.targetSelesai || po.target_selesai || "-")}\n` +
+        `• <b>Rincian Size</b>  : <code>${escHtml(sizeText)}</code>\n` +
+        `• <b>Kertas</b>        : ${paperLbl}\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Apakah Anda yakin ingin <b>MENCETAK</b> SPK Jahit ini sekarang?`,
+      {
+        inline_keyboard: [
+          [
+            { text: "✅ YES, CETAK SEKARANG", callback_data: `printpo_yes:${po.id}` },
+            { text: "❌ NO, BATAL", callback_data: "popg:aktif:0" },
+          ],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat preview PO Jahit: <code>${escHtml(e.message)}</code>`);
   }
 }
 
@@ -2512,7 +2603,7 @@ async function handleVoiceMessage(msg) {
           chatId,
           waitId,
           `${transcriptLine}📋 <b>PREVIEW CETAK PO JAHIT</b>\n• No PO: <code>${escHtml(hitPo.noPo || `PO-${hitPo.id}`)}</code>\n• CMT: <b>${escHtml(hitPo.vendor_nama || "-")}</b>\n• Model: ${escHtml(hitPo.model || "-")} (${fmtNum(tot)} pcs)\n\nKonfirmasi cetak ke Epson LQ-310?`,
-          { inline_keyboard: [[{ text: `🖨️ CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo:${hitPo.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+          { inline_keyboard: [[{ text: `✅ YES, CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo_yes:${hitPo.id}` }, { text: "❌ NO, BATAL", callback_data: "cancel" }]] }
         );
         return;
       }
@@ -2522,7 +2613,7 @@ async function handleVoiceMessage(msg) {
           chatId,
           waitId,
           `${transcriptLine}✂️ <b>PREVIEW CETAK SPK POTONG</b>\n• No: <code>${formatPoNo(hitPot.id)}</code>\n• Tukang: <b>${escHtml(hitPot.tukang_potong_nama || "-")}</b>\n• Kain: ${escHtml(hitPot.nama_barang || "-")} · Model: ${escHtml(hitPot.model || "-")}\n• Total: <b>${fmtNum(tot)} pcs</b>\n\nKonfirmasi cetak ke Epson LQ-310?`,
-          { inline_keyboard: [[{ text: `🖨️ CETAK ${formatPoNo(hitPot.id)}`, callback_data: `printpot:${hitPot.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+          { inline_keyboard: [[{ text: `✅ YES, CETAK ${formatPoNo(hitPot.id)}`, callback_data: `printpot_yes:${hitPot.id}` }, { text: "❌ NO, BATAL", callback_data: "cancel" }]] }
         );
         return;
       }
@@ -2532,7 +2623,7 @@ async function handleVoiceMessage(msg) {
           chatId,
           waitId,
           `${transcriptLine}📋 <b>PREVIEW CETAK PO JAHIT</b>\n• No PO: <code>${escHtml(hitPo.noPo || `PO-${hitPo.id}`)}</code>\n• CMT: <b>${escHtml(hitPo.vendor_nama || "-")}</b>\n• Model: ${escHtml(hitPo.model || "-")} (${fmtNum(tot)} pcs)\n\nKonfirmasi cetak ke Epson LQ-310?`,
-          { inline_keyboard: [[{ text: `🖨️ CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo:${hitPo.id}` }], [{ text: "❌ Batal", callback_data: "cancel" }]] }
+          { inline_keyboard: [[{ text: `✅ YES, CETAK ${hitPo.noPo || `PO-${hitPo.id}`}`, callback_data: `printpo_yes:${hitPo.id}` }, { text: "❌ NO, BATAL", callback_data: "cancel" }]] }
         );
         return;
       }
@@ -4030,8 +4121,7 @@ async function handleMessage(msg) {
         `• Jumlah : <b>${q} Stiker (40×30mm)</b>`,
       {
         inline_keyboard: [
-          [{ text: `🖨️ CETAK ${q} LABEL KE ZEBRA`, callback_data: "lbl:commit" }],
-          [{ text: "❌ Batal", callback_data: "lbl:cancel" }],
+          [{ text: `✅ YES, CETAK ${q} LABEL ZEBRA`, callback_data: "lbl:commit" }, { text: "❌ NO, BATAL", callback_data: "lbl:cancel" }],
         ],
       }
     );
@@ -4215,17 +4305,16 @@ async function handleMessage(msg) {
   }
 
   if (text === "/tes") {
-    try {
-      const res = await fetch(`${cfg.bridgeUrl}/test-print`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const d = await res.json().catch(() => ({}));
-      await sendMsg(chatId, res.ok && d.ok ? `✅ ${escHtml(d.message || "Tes cetak terkirim!")}` : `❌ ${escHtml(d.error || "Gagal tes cetak")}`);
-    } catch (e) {
-      await sendMsg(chatId, `❌ Gagal menghubungi Print Bridge: <code>${escHtml(e.message)}</code>`);
-    }
+    await sendMsg(
+      chatId,
+      `🧪 <b>PREVIEW TES CETAK PRINTER (EPSON LQ-310)</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• Bridge : <code>${escHtml(cfg.bridgeUrl)}</code>\n` +
+        `• Aksi   : Cetak 1 baris tes konektivitas ke Epson LQ-310\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Lanjutkan tes cetak sekarang?`,
+      { inline_keyboard: [[{ text: "✅ YES, TES CETAK", callback_data: "tes:yes" }, { text: "❌ NO, BATAL", callback_data: "cancel" }]] }
+    );
     return;
   }
 
@@ -4543,8 +4632,7 @@ async function handleCallback(cb) {
       `🏷️ <b>KONFIRMASI CETAK LABEL ZEBRA</b>\n━━━━━━━━━━━━━━━━━━━━━━\n• Produk : <b>${escHtml(lst.barang.nama_barang || lst.barang.nama)}</b>\n• Size   : <b>${escHtml(lst.size)}</b>\n• Jumlah : <b>${lst.qty} Stiker (40×30mm)</b>`,
       {
         inline_keyboard: [
-          [{ text: `🖨️ CETAK ${lst.qty} LABEL KE ZEBRA`, callback_data: "lbl:commit" }],
-          [{ text: "❌ Batal", callback_data: "lbl:cancel" }],
+          [{ text: `✅ YES, CETAK ${lst.qty} LABEL ZEBRA`, callback_data: "lbl:commit" }, { text: "❌ NO, BATAL", callback_data: "lbl:cancel" }],
         ],
       }
     );
@@ -4962,13 +5050,39 @@ async function handleCallback(cb) {
     return;
   }
 
+  if (data === "tes:yes") {
+    await editMsg(chatId, messageId, "⏳ Mengirim 1 baris tes cetak ke Epson LQ-310...");
+    try {
+      const res = await fetch(`${cfg.bridgeUrl}/test-print`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const d = await res.json().catch(() => ({}));
+      await editMsg(chatId, messageId, res.ok && d.ok ? `✅ ${escHtml(d.message || "Tes cetak terkirim!")}` : `❌ ${escHtml(d.error || "Gagal tes cetak")}`);
+    } catch (e) {
+      await editMsg(chatId, messageId, `❌ Gagal menghubungi Print Bridge: <code>${escHtml(e.message)}</code>`);
+    }
+    return;
+  }
+
   if (data.startsWith("printpot:")) {
-    await printExistingSpkPotong(chatId, messageId, data.slice(9));
+    await previewExistingSpkPotong(chatId, messageId, data.slice(9));
+    return;
+  }
+
+  if (data.startsWith("printpot_yes:")) {
+    await printExistingSpkPotong(chatId, messageId, data.slice(13));
     return;
   }
 
   if (data.startsWith("printpo:")) {
-    await printExistingPoJahit(chatId, messageId, data.slice(8));
+    await previewExistingPoJahit(chatId, messageId, data.slice(8));
+    return;
+  }
+
+  if (data.startsWith("printpo_yes:")) {
+    await printExistingPoJahit(chatId, messageId, data.slice(12));
     return;
   }
 
