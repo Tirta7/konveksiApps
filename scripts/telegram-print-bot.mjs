@@ -502,6 +502,7 @@ async function getBridgeStatus() {
 // ── State Wizard per Chat Telegram ──
 const sessions = new Map();
 const bahanPhotoSessions = new Map();
+const spkDraftSessions = new Map();
 
 function getUserRole(chatId) {
   const sid = String(chatId);
@@ -3451,7 +3452,192 @@ async function commitBahanPhoto(chatId, messageId, st) {
   }
 }
 
-// ── 1. 📸 FOTO NOTA ROLL SUPPLIER & NOTA BAHAN PENDUKUNG (GEMINI VISION AI -> PREVIEW + KONFIRMASI) ──
+// ── Parser Edit Rincian Size SPK Potong (misal: "S 80, M 120, L 100" atau "28=40, 29=60") ──
+function parseSizeBreakdownText(rawText) {
+  const s = String(rawText || "").trim();
+  if (!s) return [];
+  const parts = s.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean);
+  const out = [];
+  for (const part of parts) {
+    const m = part.match(/^([A-Za-z0-9/+-]{1,8})\s*(?:[=:]|\s+)\s*(\d+)\s*(?:pcs)?$/i);
+    if (!m) continue;
+    const sz = m[1].toUpperCase();
+    const qty = Number(m[2]);
+    if (sz && qty > 0 && qty <= 50000) {
+      const existing = out.find((x) => x.size === sz);
+      if (existing) existing.jumlah = qty;
+      else out.push({ size: sz, jumlah: qty });
+    }
+  }
+  return out;
+}
+
+function getKategoriTechSpecs(kategoriList, modelNama) {
+  const kat = (Array.isArray(kategoriList) ? kategoriList : []).find(
+    (k) => String(k.nama || "").trim().toLowerCase() === String(modelNama || "").trim().toLowerCase()
+  );
+  if (!kat) return { jenis_jahitan: "", tipe_benang: "", tipe_resleting: "", catatan_jahitan: "" };
+  const benangArr = Array.isArray(kat.tipe_benang_options) ? kat.tipe_benang_options : [];
+  const reslArr = Array.isArray(kat.tipe_resleting_options) ? kat.tipe_resleting_options : [];
+  const jahitArr = Array.isArray(kat.jenis_jahitan_options) ? kat.jenis_jahitan_options : [];
+  return {
+    jenis_jahitan: kat.jenis_jahitan || jahitArr[0] || "",
+    tipe_benang: kat.tipe_benang || benangArr[0] || "",
+    tipe_resleting: kat.tipe_resleting || reslArr[0] || "",
+    catatan_jahitan: kat.catatan_jahitan || "",
+  };
+}
+
+async function renderSpkDraftPreview(chatId, messageId, dst, confirmStage = false) {
+  const sb = Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : [];
+  const totalPcs = sb.reduce((s, x) => s + Number(x.jumlah || 0), 0);
+  const warnings = dst.sizeWarnings && typeof dst.sizeWarnings === "object" ? dst.sizeWarnings : {};
+  const sizeLines =
+    sb.length > 0
+      ? sb.map((x) => `${escHtml(x.size)}: <b>${fmtNum(x.jumlah)}</b>${warnings[x.size] ? "⚠️" : ""}`).join(" · ")
+      : "<i>Belum ada size (klik ✏️ Edit Size)</i>";
+
+  const warnEntries = Object.entries(warnings).filter(([sz]) => sb.some((x) => x.size === sz));
+  const warnBlock =
+    warnEntries.length > 0
+      ? `\n⚠️ <b>PERLU CEK TULISAN SIZE:</b>\n` +
+        warnEntries.map(([sz, r]) => `• Size <b>${escHtml(sz)}</b>: <i>${escHtml(r)}</i>`).join("\n") +
+        `\n`
+      : "";
+
+  const poLabel = dst.custom_po_number ? formatPoNo(dst.custom_po_number) : "(Auto Nomor Berikutnya)";
+  const techSpecs = [dst.tipe_benang, dst.tipe_resleting, dst.jenis_jahitan].filter(Boolean).join(" · ");
+  const canSave = Boolean(dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
+
+  const header = confirmStage
+    ? `📝 <b>KONFIRMASI SIMPAN DRAFT SPK POTONG?</b>`
+    : `✂️ <b>PREVIEW DRAFT SPK POTONG (DARI FOTO CEKLIST)</b>`;
+
+  const text =
+    `${header}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• <b>No SPK Potong</b> : <code>${escHtml(poLabel)}</code>${dst.fromQueue ? " <i>(Sinkron Antrean Cetak ✅)</i>" : ""}\n` +
+    `• <b>Tanggal</b>       : ${escHtml(dst.tanggal)}\n` +
+    `• <b>Tukang Potong</b> : <b>${escHtml(dst.tukang_nama || "⚠️ Belum dipilih")}</b>\n` +
+    `• <b>Nama Kain</b>     : <b>${escHtml(dst.nama_barang || "⚠️ Belum dipilih")}</b>\n` +
+    `• <b>Model Pola</b>    : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>\n` +
+    (dst.cmt_nama ? `• <b>Rencana CMT</b>   : ${escHtml(dst.cmt_nama)}\n` : "") +
+    (dst.meter_kain > 0 ? `• <b>Meter Kain</b>    : <b>${Number(dst.meter_kain).toLocaleString("id-ID")} m</b>\n` : "") +
+    (techSpecs ? `• <b>Spek Kategori</b> : <i>${escHtml(techSpecs.slice(0, 120))}</i>\n` : "") +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n` +
+    `${sizeLines}\n` +
+    warnBlock +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🟡 <i>Status: <b>DRAFT</b> — Masuk ke menu <b>Pemotongan Kain</b> di aplikasi web sebagai Draft (belum memotong stok kain permanen), tinggal klik Posting/Terbitkan saat siap!</i>`;
+
+  const kb = confirmStage
+    ? {
+        inline_keyboard: [
+          [
+            { text: "✅ YES, SIMPAN DRAFT SPK", callback_data: "spkdraft:commit" },
+            { text: "❌ NO, KEMBALI", callback_data: "spkdraft:preview" },
+          ],
+        ],
+      }
+    : {
+        inline_keyboard: [
+          ...(canSave ? [[{ text: "📝 SIMPAN SEBAGAI DRAFT SPK POTONG", callback_data: "spkdraft:asksave" }]] : []),
+          [
+            { text: "✏️ Edit Size", callback_data: "spkdraft:editsize" },
+            { text: "🔢 Ubah No PO", callback_data: "spkdraft:editpo" },
+          ],
+          [
+            { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
+            { text: "🧵 Ganti Kain", callback_data: "spkdraft:pickkain" },
+          ],
+          [
+            { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
+            { text: "❌ Batal", callback_data: "spkdraft:cancel" },
+          ],
+        ],
+      };
+
+  if (messageId) await editMsg(chatId, messageId, text, kb);
+  else await sendMsg(chatId, text, kb);
+}
+
+async function commitSpkDraftToServer(chatId, messageId, dst) {
+  await editMsg(chatId, messageId, "⏳ Menyimpan Draft SPK Potong ke aplikasi & menyinkronkan Web...");
+  try {
+    const sb = (Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : []).map((x) => ({
+      size: String(x.size),
+      jumlah: Number(x.jumlah) || 0,
+      sisa: Number(x.jumlah) || 0,
+    }));
+    const totalPcs = sb.reduce((s, x) => s + x.jumlah, 0);
+    const meterKain = Number(dst.meter_kain) || 0;
+    const pemakaianCm = meterKain > 0 && totalPcs > 0 ? Math.round((meterKain * 100) / totalPcs) : 0;
+    const catatanParts = [];
+    if (dst.cmt_nama) catatanParts.push(`Rencana CMT: ${dst.cmt_nama}`);
+    if (dst.catatan_jahitan) catatanParts.push(dst.catatan_jahitan);
+    catatanParts.push("Draft dari Foto Ceklist Telegram");
+
+    const payload = {
+      tanggal: dst.tanggal || getJakartaDateStr(),
+      nama_barang: dst.nama_barang,
+      meter_kain: meterKain,
+      pemakaian_cm: pemakaianCm,
+      tukang_potong_id: Number(dst.tukang_potong_id),
+      model: dst.model,
+      total_pcs: totalPcs,
+      sizeBreakdown: sb,
+      status: "Draft",
+      ...(dst.custom_po_number ? { custom_po_number: Number(dst.custom_po_number) } : {}),
+      jenis_jahitan: dst.jenis_jahitan || "",
+      tipe_benang: dst.tipe_benang || "",
+      tipe_resleting: dst.tipe_resleting || "",
+      catatan_jahitan: catatanParts.join(" | "),
+    };
+
+    const res = await apiFetch("/api/pemotongan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    apiCache.delete("/api/pemotongan");
+    apiCache.delete("/api/kain");
+    apiCache.delete("/api/nota-potong-queue");
+    spkDraftSessions.delete(chatId);
+
+    const savedNo = formatPoNo(res?.id || dst.custom_po_number || 1);
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>DRAFT SPK POTONG BERHASIL DISIMPAN!</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>No SPK Potong</b> : <code>${savedNo}</code> (🟡 Draft)\n` +
+        `• <b>Tukang Potong</b> : <b>${escHtml(dst.tukang_nama)}</b>\n` +
+        `• <b>Kain &amp; Model</b>  : ${escHtml(dst.nama_barang)} · <b>${escHtml(dst.model)}</b>\n` +
+        `• <b>Total Potong</b>  : <b>${fmtNum(totalPcs)} pcs</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Data sudah muncul real-time di Web menu <b>Pemotongan Kain (Draft)</b>. Saat sudah siap, tinggal buka aplikasi &amp; klik <b>Terbitkan / Posting</b>!`,
+      {
+        inline_keyboard: [
+          [
+            { text: "🟡 Lihat Semua Draft SPK", callback_data: "potpg:draft:0" },
+            { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+          ],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(
+      chatId,
+      messageId,
+      `❌ Gagal menyimpan Draft SPK Potong: <code>${escHtml(e.message)}</code>\n\n<i>Tip: jika nomor PO sudah dipakai, klik 🔢 Ubah No PO lalu coba simpan lagi.</i>`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
+    );
+  }
+}
+
+// ── 1. 📸 FOTO NOTA ROLL SUPPLIER, BAHAN PENDUKUNG & CEKLIST POTONG (GEMINI VISION AI) ──
 async function handlePhotoMessage(msg) {
   const chatId = msg.chat?.id;
   if (!chatId || !isAuthorized(chatId)) return;
@@ -3474,30 +3660,47 @@ async function handlePhotoMessage(msg) {
     const imgRes = await fetchWithRetry(`https://api.telegram.org/file/bot${cfg.botToken}/${filePath}`);
     const imgBase64 = Buffer.from(await imgRes.arrayBuffer()).toString("base64");
 
-    const [master, supRes, bahanRes] = await Promise.all([
+    const [master, supRes, bahanRes, queueRes] = await Promise.all([
       fetchMasterData(),
       apiFetch("/api/supplier").catch(() => []),
       apiFetch("/api/item-pendukung").catch(() => []),
+      apiFetch("/api/nota-potong-queue").catch(() => ({})),
     ]);
     const suppliers = Array.isArray(supRes) ? supRes : [];
     const bahanList = Array.isArray(bahanRes) ? bahanRes : [];
+    const queueItems = Array.isArray(queueRes?.items) ? queueRes.items : [];
     const activeBeli = beliSessions.get(chatId);
 
     const ctx = {
       suppliers: suppliers.map((s) => ({ id: s.id, nama: s.nama_supplier })),
       kains: master.allKain.map((k) => ({ id: k.id, nama: k.nama_kain, warna: k.warna, harga: k.harga_beli })),
+      tukang_potong: master.tukangList.map((t) => ({ id: t.id, kode: t.kode, nama: t.nama })),
+      models: master.kategoriList.map((c) => c.nama),
+      vendors_cmt: master.vendorList.map((v) => v.nama),
+      antrean_ceklist_tercetak: queueItems.slice(0, 25).map((q) => ({
+        poNum: q.poNum,
+        noPo: q.noPo,
+        tukang: q.tukangNama,
+        kain: q.kainNama,
+        model: q.modelNama,
+        cmt: q.cmtNama,
+      })),
       bahan_pendukung: bahanList.slice(0, 60).map((b) => ({ id: b.id, nama: b.nama, kategori: b.kategori, satuan: b.satuan, harga: b.harga_beli })),
       sedang_input_kain: Boolean(activeBeli),
       caption: msg.caption || "",
     };
 
     const prompt =
-      `Baca foto nota konveksi ini dengan sangat teliti (perhatikan jika foto miring/terputar 90 derajat, baca dalam orientasi tegak yang benar!).\n` +
-      `Tentukan apakah ini nota pembelian ROLL KAIN ("kain_roll") atau nota BAHAN PENDUKUNG / AKSESORIS seperti resleting, kancing, benang, plastik, hangtag ("bahan_pendukung"). Jika sedang_input_kain=true, gunakan "kain_roll".\n` +
+      `Baca foto dokumen konveksi ini dengan sangat teliti (perhatikan jika foto miring/terputar 90 derajat, baca dalam orientasi tegak yang benar!).\n` +
+      `Tentukan jenis dokumen ("doc_type"):\n` +
+      `1. "ceklist_potong": lembar CEKLIST POTONG / FORM POTONGAN yang berisi Nomor PO Potong (misal SJ-0544 / PO-POT-0544), Tukang Potong, Kain, Model, CMT, dan tabel/baris ukuran (XS, S, M, L, XL, XXL, 3XL, 4L, 5L atau 28-36) beserta angka pcs hasil potongan tulisan tangan.\n` +
+      `2. "kain_roll": nota pembelian / packing list roll kain dari supplier.\n` +
+      `3. "bahan_pendukung": nota pembelian aksesoris/bahan pendukung (resleting, kancing, benang, plastik, hangtag).\n` +
+      `Jika sedang_input_kain=true, gunakan "kain_roll".\n` +
       `Cocokkan dengan daftar master:\n${JSON.stringify(ctx)}\n` +
       `Kembalikan HANYA JSON valid:\n` +
       `{\n` +
-      `  "doc_type": "kain_roll" | "bahan_pendukung",\n` +
+      `  "doc_type": "ceklist_potong" | "kain_roll" | "bahan_pendukung",\n` +
       `  "supplier_id": number | null,\n` +
       `  "supplier_nama": string | null,\n` +
       `  "kain_id": number | null,\n` +
@@ -3509,8 +3712,20 @@ async function handlePhotoMessage(msg) {
       `  "rolls": number[],\n` +
       `  "uncertain_rolls": [{ "index": number, "value": number, "reason": string }],\n` +
       `  "bahan_items": [{ "item_id": number | null, "nama": string, "kategori": string, "satuan": string, "qty": number, "harga_satuan": number }],\n` +
+      `  "po_num": number | null,\n` +
+      `  "tukang_id": number | null,\n` +
+      `  "tukang_nama": string | null,\n` +
+      `  "model_nama": string | null,\n` +
+      `  "cmt_nama": string | null,\n` +
+      `  "meter_kain": number | null,\n` +
+      `  "size_breakdown": [{ "size": string, "jumlah": number }],\n` +
+      `  "uncertain_sizes": [{ "size": string, "reason": string }],\n` +
       `  "ringkasan": string\n` +
       `}\n` +
+      `ATURAN KHUSUS CEKLIST POTONG ("ceklist_potong"):\n` +
+      `- Baca Nomor PO (ambil angkanya saja ke "po_num", misal "SJ-0544" atau "PO-POT-0544" -> 544) dan cocokkan dengan antrean_ceklist_tercetak jika ada.\n` +
+      `- Baca semua baris ukuran yang ada angka pcs-nya ke "size_breakdown" (contoh: [{"size":"S","jumlah":80},{"size":"M","jumlah":120}]). Abaikan baris size yang kosong/0.\n` +
+      `- Jika ada tulisan tangan jumlah pcs pada size tertentu yang buram/dicoret/ragu, masukkan ke "uncertain_sizes".\n` +
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
       `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60 atau 5 kolom tulisan tangan), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
       `- SANGAT PENTING: Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
@@ -3527,7 +3742,72 @@ async function handlePhotoMessage(msg) {
       45000
     );
 
-    // Jika foto terdeteksi sebagai NOTA BAHAN PENDUKUNG (Resleting, Kancing, Benang, Plastik, dll.)
+    // 1) Jika foto terdeteksi sebagai LEMBAR CEKLIST POTONG -> Otomatis susun DRAFT SPK POTONG (Sinkron Antrean Cetak!)
+    const rawSizes = Array.isArray(parsed.size_breakdown)
+      ? parsed.size_breakdown
+          .map((x) => ({ size: String(x?.size || "").trim().toUpperCase(), jumlah: Math.round(Number(x?.jumlah || 0)) }))
+          .filter((x) => x.size && x.jumlah > 0)
+      : [];
+    if (!activeBeli && parsed.doc_type === "ceklist_potong") {
+      const poNum = Number(parsed.po_num || 0) || null;
+      const qHit = poNum ? queueItems.find((q) => Number(q.poNum) === poNum) : null;
+
+      // Prioritaskan data akurat dari antrean cetak (nota-potong-queue) bila nomor PO cocok!
+      const tukang =
+        master.tukangList.find((t) => Number(t.id) === Number(parsed.tukang_id)) ||
+        (qHit?.tukangNama
+          ? master.tukangList.find((t) => String(qHit.tukangNama).toLowerCase().includes(String(t.nama || "").toLowerCase()))
+          : null) ||
+        (parsed.tukang_nama
+          ? master.tukangList.find((t) => String(t.nama || "").toLowerCase().includes(String(parsed.tukang_nama).toLowerCase()))
+          : null) ||
+        master.tukangList[0];
+
+      const kain =
+        master.allKain.find((k) => Number(k.id) === Number(parsed.kain_id)) ||
+        (qHit?.kainNama
+          ? master.allKain.find((k) => String(k.nama_kain || "").toLowerCase() === String(qHit.kainNama).toLowerCase())
+          : null) ||
+        (parsed.nama_kain
+          ? master.allKain.find((k) => String(k.nama_kain || "").toLowerCase().includes(String(parsed.nama_kain).toLowerCase()))
+          : null);
+
+      const modelNama = qHit?.modelNama || parsed.model_nama || "";
+      const specs = getKategoriTechSpecs(master.kategoriList, modelNama);
+      const sizeWarnings = {};
+      for (const u of Array.isArray(parsed.uncertain_sizes) ? parsed.uncertain_sizes : []) {
+        const sz = String(u?.size || "").trim().toUpperCase();
+        if (sz) sizeWarnings[sz] = String(u.reason || "Tulisan tangan kurang jelas").slice(0, 60);
+      }
+
+      const dst = {
+        tanggal: getJakartaDateStr(),
+        custom_po_number: poNum,
+        fromQueue: Boolean(qHit),
+        tukang_potong_id: tukang?.id || null,
+        tukang_nama: tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : qHit?.tukangNama || parsed.tukang_nama || "",
+        nama_barang: kain?.nama_kain || qHit?.kainNama || parsed.nama_kain || "",
+        model: modelNama,
+        cmt_nama: qHit?.cmtNama || parsed.cmt_nama || "",
+        meter_kain: Number(parsed.meter_kain || 0) || 0,
+        sizeBreakdown: rawSizes,
+        sizeWarnings,
+        ...specs,
+        awaitingText: null,
+        master,
+      };
+      spkDraftSessions.set(chatId, dst);
+      await editMsg(
+        chatId,
+        waitId,
+        `📸 <b>Foto Ceklist Potong Terbaca!</b> (Model: <code>${escHtml(usedModel)}</code>)` +
+          (qHit ? `\n🔗 <i>Otomatis sinkron dengan antrean cetak <code>${escHtml(qHit.noPo || formatPoNo(poNum))}</code>!</i>` : "")
+      );
+      await renderSpkDraftPreview(chatId, null, dst, false);
+      return;
+    }
+
+    // 2) Jika foto terdeteksi sebagai NOTA BAHAN PENDUKUNG (Resleting, Kancing, Benang, Plastik, dll.)
     const bahanItems = Array.isArray(parsed.bahan_items)
       ? parsed.bahan_items.filter((x) => x && x.nama && Number(x.qty) > 0)
       : [];
@@ -4019,10 +4299,32 @@ async function handleMessage(msg) {
 
   // Jika user mengetik perintah slash (/start, /menu, /bayar, dll.), langsung batalkan mode input teks agar tidak pernah terjebak!
   if (text.startsWith("/")) {
-    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions]) {
+    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions]) {
       const s = mp.get(chatId);
       if (s && s.awaitingText) s.awaitingText = null;
     }
+  }
+
+  // Input teks untuk Edit Size / No PO pada Draft SPK Potong (dari Foto Ceklist)
+  const dst = spkDraftSessions.get(chatId);
+  if (dst?.awaitingText === "editsize") {
+    const parsedSizes = parseSizeBreakdownText(text);
+    if (parsedSizes.length === 0) {
+      await sendMsg(chatId, "⚠️ Format size tidak dikenali. Contoh ketik: <code>S 80, M 120, L 100, XL 60</code> atau <code>28 40, 29 60, 30 80</code>");
+      return;
+    }
+    dst.sizeBreakdown = parsedSizes;
+    dst.sizeWarnings = {};
+    dst.awaitingText = null;
+    await renderSpkDraftPreview(chatId, null, dst, false);
+    return;
+  }
+  if (dst?.awaitingText === "editpo") {
+    const num = Number(text.replace(/[^0-9]/g, ""));
+    dst.custom_po_number = num > 0 ? num : null;
+    dst.awaitingText = null;
+    await renderSpkDraftPreview(chatId, null, dst, false);
+    return;
   }
 
   // Input teks untuk Bagi Warna Washing
@@ -4860,6 +5162,119 @@ async function handleCallback(cb) {
     await sendMsg(chatId, `💵 Ketik <b>Harga per Meter (Rp)</b> baru (saat ini ${fmtRp(bst.harga_meter)}):`);
     return;
   }
+  // ── Callbacks Draft SPK Potong (dari Foto Ceklist Potong) ──
+  if (data === "spkdraft:cancel") {
+    spkDraftSessions.delete(chatId);
+    await editMsg(chatId, messageId, "❌ Pembuatan Draft SPK Potong dibatalkan. Tidak ada data yang disimpan.", {
+      inline_keyboard: [[{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]],
+    });
+    return;
+  }
+  if (data === "spkdraft:preview") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    dst.awaitingText = null;
+    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    return;
+  }
+  if (data === "spkdraft:asksave") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    await renderSpkDraftPreview(chatId, messageId, dst, true);
+    return;
+  }
+  if (data === "spkdraft:commit") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    return commitSpkDraftToServer(chatId, messageId, dst);
+  }
+  if (data === "spkdraft:editsize") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    dst.awaitingText = "editsize";
+    await sendMsg(
+      chatId,
+      `✏️ <b>EDIT RINCIAN SIZE SPK POTONG</b>\nKetik daftar size &amp; jumlah pcs (contoh: <code>S 80, M 120, L 100, XL 60</code> atau <code>28 40, 29 60</code>):`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
+    );
+    return;
+  }
+  if (data === "spkdraft:editpo") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    dst.awaitingText = "editpo";
+    await sendMsg(
+      chatId,
+      `🔢 Ketik nomor PO Potong yang diinginkan (contoh: <code>544</code> untuk <code>PO-POT-0544</code>, atau ketik <code>0</code> untuk nomor otomatis):`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
+    );
+    return;
+  }
+  if (data === "spkdraft:picktk") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const rows = (dst.master?.tukangList || []).slice(0, 12).map((t) => [
+      { text: `✂️ ${t.nama}${t.kode ? ` [${t.kode}]` : ""}`, callback_data: `spkdtk:${t.id}` },
+    ]);
+    rows.push([{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]);
+    await editMsg(chatId, messageId, "✂️ Pilih <b>Tukang Potong</b>:", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("spkdtk:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const t = (dst.master?.tukangList || []).find((x) => String(x.id) === data.slice(7));
+    if (t) {
+      dst.tukang_potong_id = t.id;
+      dst.tukang_nama = `${t.nama}${t.kode ? ` [${t.kode}]` : ""}`;
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    return;
+  }
+  if (data === "spkdraft:pickkain") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const rows = (dst.master?.allKain || []).slice(0, 14).map((k) => [
+      { text: `🧵 ${k.nama_kain} (${k.warna || "-"})`, callback_data: `spkdkain:${k.id}` },
+    ]);
+    rows.push([{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]);
+    await editMsg(chatId, messageId, "🧵 Pilih <b>Nama Kain</b>:", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("spkdkain:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const k = (dst.master?.allKain || []).find((x) => String(x.id) === data.slice(9));
+    if (k) dst.nama_barang = k.nama_kain;
+    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    return;
+  }
+  if (data === "spkdraft:pickmodel") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const rows = (dst.master?.kategoriList || []).slice(0, 14).map((c) => [
+      { text: `📐 ${c.nama}`, callback_data: `spkdmod:${c.id}` },
+    ]);
+    rows.push([{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]);
+    await editMsg(chatId, messageId, "📐 Pilih <b>Model Pola</b> (otomatis isi spek benang/resleting/jahitan):", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("spkdmod:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const c = (dst.master?.kategoriList || []).find((x) => String(x.id) === data.slice(8));
+    if (c) {
+      dst.model = c.nama;
+      const specs = getKategoriTechSpecs(dst.master?.kategoriList, c.nama);
+      dst.jenis_jahitan = specs.jenis_jahitan;
+      dst.tipe_benang = specs.tipe_benang;
+      dst.tipe_resleting = specs.tipe_resleting;
+      dst.catatan_jahitan = specs.catatan_jahitan;
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    return;
+  }
+
   if (data === "cmd:tutuphari") return sendRekapTutupHari(chatId, messageId, false);
   if (data === "upd:ask") {
     if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Hanya Owner yang boleh update bot.");
