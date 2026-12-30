@@ -2532,17 +2532,16 @@ async function commitBeliToServer(chatId, messageId, bst) {
 // ── Mesin Voice Note (VN) AI Gemini (Multimodal Audio Native + Wajib Konfirmasi!) ──
 // ── Helper Gemini AI dengan Multi-Model Auto-Fallback (Anti Error "High Demand") ──
 const GEMINI_VOICE_MODELS = [
+  "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
 ];
 
 const GEMINI_VISION_MODELS = [
-  "gemini-2.5-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-2.5-flash",
 ];
 
 async function callGeminiJson(parts, timeoutMs = 35000, models = GEMINI_VOICE_MODELS) {
@@ -4147,7 +4146,49 @@ async function sendRekapTimeSettings(chatId, messageId = null) {
   else await sendMsg(chatId, text, kb);
 }
 
-// ── 1. 📸 FOTO NOTA ROLL SUPPLIER, BAHAN PENDUKUNG & CEKLIST POTONG (GEMINI VISION AI) ──
+// ── Lapis 3: Mathematical Constraint Solvers (Packing List Subtotals & Ceklist SPK Row/TOT Audit) ──
+function findMismatchedColumns(rolls, columnSubtotals) {
+  if (!Array.isArray(rolls) || !Array.isArray(columnSubtotals) || columnSubtotals.length === 0) return [];
+  const bad = [];
+  for (const col of columnSubtotals) {
+    const fromNo = Math.max(1, Number(col?.from_no || 0));
+    const toNo = Math.min(rolls.length, Number(col?.to_no || 0));
+    const expected = Math.round(Number(col?.subtotal || 0) * 100) / 100;
+    if (!(toNo >= fromNo && expected > 0)) continue;
+    const actual = Math.round(rolls.slice(fromNo - 1, toNo).reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+    const diff = Math.round((actual - expected) * 100) / 100;
+    if (Math.abs(diff) >= 0.5) {
+      bad.push({ fromNo, toNo, expected, actual, diff });
+    }
+  }
+  return bad;
+}
+
+function auditCeklistIkatRows(ikatRows, totMeter, totPcs) {
+  const issues = [];
+  const rows = Array.isArray(ikatRows) ? ikatRows : [];
+  for (const r of rows) {
+    const szSum = Object.values(r?.sizes || {}).reduce((s, q) => s + Number(q || 0), 0);
+    const pcs = Number(r?.pcs || 0);
+    if (pcs > 0 && szSum > 0 && szSum !== pcs) {
+      issues.push(`Baris #${r.no}: jumlah size (${szSum}) != kolom PCS (${pcs})`);
+    }
+  }
+  const sumMeter = Math.round(rows.reduce((s, r) => s + Number(r?.roll_m || 0), 0) * 100) / 100;
+  const sumPcs = rows.reduce((s, r) => {
+    const szSum = Object.values(r?.sizes || {}).reduce((a, q) => a + Number(q || 0), 0);
+    return s + (szSum > 0 ? szSum : Number(r?.pcs || 0));
+  }, 0);
+  if (Number(totMeter || 0) > 0 && sumMeter > 0 && Math.abs(sumMeter - Number(totMeter)) >= 0.5) {
+    issues.push(`Total Meter baris (${sumMeter}m) != TOT tertulis (${totMeter}m)`);
+  }
+  if (Number(totPcs || 0) > 0 && sumPcs > 0 && sumPcs !== Number(totPcs)) {
+    issues.push(`Total PCS baris (${sumPcs}) != TOT tertulis (${totPcs})`);
+  }
+  return { ok: issues.length === 0, issues, sumMeter, sumPcs };
+}
+
+// ── 1. 📸 FOTO NOTA ROLL SUPPLIER, BAHAN PENDUKUNG & CEKLIST POTONG (4-LAYER SMART VISION AI) ──
 async function handlePhotoMessage(msg, opts = {}) {
   const chatId = msg.chat?.id;
   if (!chatId || !isAuthorized(chatId)) return;
@@ -4157,9 +4198,12 @@ async function handlePhotoMessage(msg, opts = {}) {
     return;
   }
 
+  // Mendukung foto biasa (msg.photo) DAN foto HD tanpa kompresi yang dikirim sebagai File/Dokumen (msg.document image/*)
   const photos = Array.isArray(msg.photo) ? msg.photo : [];
-  if (photos.length === 0) return;
-  const bestPhoto = photos[photos.length - 1];
+  const docImg = msg.document && /^image\//i.test(String(msg.document.mime_type || "")) ? msg.document : null;
+  if (photos.length === 0 && !docImg) return;
+  const targetFileId = docImg ? docImg.file_id : photos[photos.length - 1].file_id;
+  const targetMime = docImg?.mime_type || "image/jpeg";
   const prevBeli = beliSessions.get(chatId);
   if (!opts.isRescan) {
     lastPhotoByChat.set(chatId, {
@@ -4172,13 +4216,13 @@ async function handlePhotoMessage(msg, opts = {}) {
   const waitMsg = await sendMsg(
     chatId,
     opts.isRescan
-      ? "🔄 <i>Memindai ulang (Generate Ulang) foto dengan Gemini Vision AI...</i>"
-      : "📸 <i>Membaca foto nota dengan Gemini Vision AI...</i>"
+      ? "🔄 <i>Memindai ulang (Generate Ulang) foto dengan Gemini 3.8 Vision AI...</i>"
+      : "📸 <i>Membaca foto dokumen dengan Gemini 3.8 Vision AI + Verifikasi Matematis...</i>"
   );
   const waitId = waitMsg?.result?.message_id;
 
   try {
-    const fileInfo = await tgCall("getFile", { file_id: bestPhoto.file_id });
+    const fileInfo = await tgCall("getFile", { file_id: targetFileId });
     const filePath = fileInfo?.result?.file_path;
     if (!filePath) throw new Error("Gagal mengambil file foto dari Telegram");
     const imgRes = await fetchWithRetry(`https://api.telegram.org/file/bot${cfg.botToken}/${filePath}`);
@@ -4233,6 +4277,7 @@ async function handlePhotoMessage(msg, opts = {}) {
       `  "satuan": "Meter" | "Yds",\n` +
       `  "total_roll_nota": number | null,\n` +
       `  "total_qty_nota": number | null,\n` +
+      `  "column_subtotals": [{ "from_no": number, "to_no": number, "subtotal": number }],\n` +
       `  "roll_pairs": [{ "no": number, "val": number }],\n` +
       `  "rolls": number[],\n` +
       `  "uncertain_rolls": [{ "index": number, "value": number, "reason": string }],\n` +
@@ -4262,7 +4307,7 @@ async function handlePhotoMessage(msg, opts = {}) {
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
       `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60 atau 5 kolom tulisan tangan), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
       `- SANGAT PENTING: Jika tabel memiliki kolom nomor urut (No. 1, 2, 3, ..., 45), WAJIB isi "roll_pairs" berpasangan persis per nomor baris: [{"no":1,"val":80},{"no":2,"val":82},...,{"no":22,"val":137},{"no":23,"val":139}] agar baris yang angkanya berulang sama persis (misal 137 empat kali berturut-turut) TIDAK PERNAH terlewat atau tergeser!\n` +
-      `- Jika ada baris subtotal per kolom ("Ttl" di bawah tiap kolom, misal 1.540, 2.043, 2.202), cocokkan penjumlahan setiap kolom agar 100% akurat sama dengan subtotal kolom dan Total Qty!\n` +
+      `- Jika ada baris subtotal per kolom ("Ttl" di bawah tiap kolom, misal Kolom 1 No 1-15 = 1.540, Kolom 2 No 16-30 = 2.043, Kolom 3 No 31-45 = 2.202), WAJIB isi "column_subtotals" dan pastikan penjumlahan setiap kolom 100% cocok dengan subtotal kolom dan Total Qty!\n` +
       `- Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls" maupun "roll_pairs"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
       `- Jika ada angka yang dicoret/diganti, ambil angka revisinya dan tandai di "uncertain_rolls".\n` +
       `- SANGAT PENTING UNTUK AKURASI: Setiap roll yang tulisannya buram, tulisan tangan kurang jelas, terpotong, dilingkari, dicoret, atau meragukan (misal ragu antara 60/66 atau 92/82), WAJIB masukkan ke array "uncertain_rolls" dengan "index" (urutan 1-based di array rolls), "value", dan "reason" singkat bahasa Indonesia (misal "tulisan tangan buram", "angka dilingkari/dicoret").\n` +
@@ -4272,7 +4317,7 @@ async function handlePhotoMessage(msg, opts = {}) {
     let { parsed, model: usedModel } = await callGeminiJson(
       [
         { text: prompt },
-        { inline_data: { mime_type: "image/jpeg", data: imgBase64 } },
+        { inline_data: { mime_type: targetMime, data: imgBase64 } },
       ],
       45000,
       GEMINI_VISION_MODELS
@@ -4334,22 +4379,54 @@ async function handlePhotoMessage(msg, opts = {}) {
         if (sz) sizeWarnings[sz] = String(u.reason || "Tulisan tangan kurang jelas").slice(0, 60);
       }
 
-      const ikatRows = (Array.isArray(parsed.ikat_rows) ? parsed.ikat_rows : [])
-        .map((r, i) => ({
-          no: Number(r?.no || i + 1),
-          roll_m: Math.round(Number(r?.roll_m || 0) * 100) / 100,
-          tikel: Number(r?.tikel || 0),
-          pcs: Math.round(Number(r?.pcs || 0)),
-          sizes:
-            r?.sizes && typeof r.sizes === "object"
-              ? Object.fromEntries(
-                  Object.entries(r.sizes)
-                    .map(([k, v]) => [String(k).trim().toUpperCase(), Math.round(Number(v || 0))])
-                    .filter(([k, v]) => k && v > 0)
-                )
-              : {},
-        }))
-        .filter((r) => r.roll_m > 0 || r.pcs > 0 || r.tikel > 0);
+      const normalizeIkatRows = (arr) =>
+        (Array.isArray(arr) ? arr : [])
+          .map((r, i) => ({
+            no: Number(r?.no || i + 1),
+            roll_m: Math.round(Number(r?.roll_m || 0) * 100) / 100,
+            tikel: Number(r?.tikel || 0),
+            pcs: Math.round(Number(r?.pcs || 0)),
+            sizes:
+              r?.sizes && typeof r.sizes === "object"
+                ? Object.fromEntries(
+                    Object.entries(r.sizes)
+                      .map(([k, v]) => [String(k).trim().toUpperCase(), Math.round(Number(v || 0))])
+                      .filter(([k, v]) => k && v > 0)
+                  )
+                : {},
+          }))
+          .filter((r) => r.roll_m > 0 || r.pcs > 0 || r.tikel > 0);
+
+      let ikatRows = normalizeIkatRows(parsed.ikat_rows);
+
+      // Lapis 3 & 4 untuk Ceklist SPK Potong: audit matematis horizontal (per baris) & vertikal (TOT), lalu self-correct jika ada selisih!
+      const cekAudit1 = auditCeklistIkatRows(ikatRows, parsed.tot_meter_tertulis, parsed.tot_pcs_tertulis);
+      if (ikatRows.length > 0 && !cekAudit1.ok) {
+        try {
+          await editMsg(chatId, waitId, `🔍 <i>Menemukan kejanggalan matematis pada tabel Ceklist (${escHtml(cekAudit1.issues[0])}), AI sedang memverifikasi ulang baris demi baris...</i>`);
+          const recheckSpkPrompt =
+            `VERIFIKASI ULANG TABEL CEKLIST POTONG! Ditemukan selisih matematis pada bacaan awalmu:\n` +
+            cekAudit1.issues.map((x) => `- ${x}`).join("\n") +
+            `\nBacaan awalmu: ${JSON.stringify(ikatRows)}\n` +
+            `Periksa kembali foto Ceklist Potong baris demi baris (NO 1..N). Pastikan tiap baris: sum(sizes) == pcs, dan total vertikal == baris TOT. JANGAN mengisi kolom size yang kosong!\n` +
+            `Kembalikan JSON perbaikan: { "ikat_rows": [{ "no": number, "roll_m": number, "tikel": number, "pcs": number, "sizes": { [sizeName: string]: number } }], "uncertain_sizes": [{ "size": string, "reason": string }] }`;
+          const recheckSpk = await callGeminiJson(
+            [{ text: recheckSpkPrompt }, { inline_data: { mime_type: targetMime, data: imgBase64 } }],
+            45000,
+            GEMINI_VISION_MODELS
+          );
+          const fixedRows = normalizeIkatRows(recheckSpk.parsed?.ikat_rows);
+          const cekAudit2 = auditCeklistIkatRows(fixedRows, parsed.tot_meter_tertulis, parsed.tot_pcs_tertulis);
+          if (fixedRows.length > 0 && cekAudit2.issues.length <= cekAudit1.issues.length) {
+            ikatRows = fixedRows;
+            usedModel = `${recheckSpk.model} (2× Verified)`;
+            for (const u of Array.isArray(recheckSpk.parsed?.uncertain_sizes) ? recheckSpk.parsed.uncertain_sizes : []) {
+              const sz = String(u?.size || "").trim().toUpperCase();
+              if (sz) sizeWarnings[sz] = String(u.reason || "Perlu dicek ulang").slice(0, 60);
+            }
+          }
+        } catch {}
+      }
 
       // Jika ikatRows punya rincian size per baris, gunakan penjumlahan vertikal yang 100% konsisten dengan baris (anti kolom kosong ikut terisi!)
       let finalSizes = rawSizes;
@@ -4464,24 +4541,33 @@ async function handlePhotoMessage(msg, opts = {}) {
     }
 
     let rolls = extractRollsFromParsed(parsed);
+    const firstPassRolls = [...rolls];
+    const dualDiffIndices = new Map(); // idx0 -> "Scan 1: X vs Scan 2: Y"
 
-    // Auto Self-Correction Pass: jika total roll atau total Yds/m berbeda dari yang tercetak di nota, minta AI verifikasi ulang 1×!
+    // Lapis 3 & 4 untuk Packing List Roll: Column Subtotal Constraint Solver + Focused Re-Scan + Dual-Scan Diff!
     const preNotaRoll = Number(parsed.total_roll_nota || 0);
     const preNotaQty = Number(parsed.total_qty_nota || 0);
     const preSum = Math.round(rolls.reduce((s, v) => s + v, 0) * 100) / 100;
+    const badCols = findMismatchedColumns(rolls, parsed.column_subtotals);
     const hasMismatch =
       rolls.length > 0 &&
-      ((preNotaRoll > 0 && rolls.length !== preNotaRoll) || (preNotaQty > 0 && Math.abs(preSum - preNotaQty) >= 0.5));
+      (badCols.length > 0 ||
+        (preNotaRoll > 0 && rolls.length !== preNotaRoll) ||
+        (preNotaQty > 0 && Math.abs(preSum - preNotaQty) >= 0.5));
     if (hasMismatch) {
       try {
-        await editMsg(chatId, waitId, `🔍 <i>Terdeteksi selisih kecil (${preSum} vs ${preNotaQty}), AI sedang melakukan verifikasi ulang baris demi baris...</i>`);
+        const colHint = badCols.length > 0
+          ? `Kolom bermasalah: ` + badCols.map((c) => `#${c.fromNo}–#${c.toNo} (terbaca ${c.actual} vs Ttl ${c.expected}, selisih ${c.diff > 0 ? "+" : ""}${c.diff})`).join("; ")
+          : `Total terbaca ${preSum} vs nota ${preNotaQty} (selisih ${Math.round((preSum - preNotaQty) * 100) / 100})`;
+        await editMsg(chatId, waitId, `🔍 <i>Lapis 3 Verifikasi Matematis mendeteksi selisih (${escHtml(colHint)}). AI sedang mengoreksi ulang secara fokus...</i>`);
         const verifyPrompt =
-          `VERIFIKASI ULANG PACKING LIST! Bacaan awalmu menghasilkan ${rolls.length} roll (total ${preSum}), padahal di nota tercetak ${preNotaRoll || rolls.length} roll dengan total ${preNotaQty}.\n` +
+          `VERIFIKASI ULANG PACKING LIST (FOKUS KOREKSI SELISIH)!\n` +
+          `${colHint}\n` +
           `Bacaan awalmu: ${JSON.stringify(rolls.map((v, i) => ({ no: i + 1, val: v })))}.\n` +
-          `Periksa kembali foto baris demi baris (terutama baris yang angkanya berulang sama berturut-turut dan cocokkan dengan subtotal Ttl setiap kolom!) lalu kembalikan JSON perbaikan:\n` +
-          `{ "roll_pairs": [{ "no": number, "val": number }], "rolls": number[], "uncertain_rolls": [{ "index": number, "value": number, "reason": string }] }`;
+          `Periksa kembali foto baris demi baris — KHUSUSNYA rentang nomor yang selisih, angka yang kena tanda centang pulpen (✓), dan baris angka kembar berulang — sampai jumlah tiap kolom 100% persis sama dengan subtotal Ttl dan Grand Total ${preNotaQty}!\n` +
+          `Kembalikan JSON perbaikan: { "roll_pairs": [{ "no": number, "val": number }], "rolls": number[], "uncertain_rolls": [{ "index": number, "value": number, "reason": string }] }`;
         const recheck = await callGeminiJson(
-          [{ text: verifyPrompt }, { inline_data: { mime_type: "image/jpeg", data: imgBase64 } }],
+          [{ text: verifyPrompt }, { inline_data: { mime_type: targetMime, data: imgBase64 } }],
           45000,
           GEMINI_VISION_MODELS
         );
@@ -4489,10 +4575,19 @@ async function handlePhotoMessage(msg, opts = {}) {
         const fixedSum = Math.round(fixedRolls.reduce((s, v) => s + v, 0) * 100) / 100;
         const oldDiff = preNotaQty > 0 ? Math.abs(preSum - preNotaQty) : 999999;
         const newDiff = preNotaQty > 0 ? Math.abs(fixedSum - preNotaQty) : 999999;
-        if (fixedRolls.length > 0 && (newDiff < oldDiff || (preNotaRoll > 0 && fixedRolls.length === preNotaRoll && rolls.length !== preNotaRoll))) {
-          rolls = fixedRolls;
-          if (Array.isArray(recheck.parsed?.uncertain_rolls)) parsed.uncertain_rolls = recheck.parsed.uncertain_rolls;
-          usedModel = `${recheck.model} (2× Verified)`;
+        if (fixedRolls.length > 0) {
+          // Lapis 4: Catat setiap roll yang berbeda antara Scan 1 vs Scan 2 agar ditandai ⚠️ jika masih ada selisih
+          const maxLen = Math.min(firstPassRolls.length, fixedRolls.length);
+          for (let i = 0; i < maxLen; i++) {
+            if (Math.abs(firstPassRolls[i] - fixedRolls[i]) >= 0.01) {
+              dualDiffIndices.set(i, `Beda 2× scan (${firstPassRolls[i]} vs ${fixedRolls[i]}) — cek angka ini`);
+            }
+          }
+          if (newDiff < oldDiff || (preNotaRoll > 0 && fixedRolls.length === preNotaRoll && rolls.length !== preNotaRoll)) {
+            rolls = fixedRolls;
+            if (Array.isArray(recheck.parsed?.uncertain_rolls)) parsed.uncertain_rolls = recheck.parsed.uncertain_rolls;
+            usedModel = `${recheck.model} (2× Verified)`;
+          }
         }
       } catch {}
     }
@@ -4512,6 +4607,14 @@ async function handlePhotoMessage(msg, opts = {}) {
         const idx0 = Number(u?.index) - 1;
         if (Number.isInteger(idx0) && idx0 >= 0 && idx0 < rolls.length) {
           map[offset + idx0] = String(u.reason || "Angka kurang jelas / meragukan").slice(0, 60);
+        }
+      }
+      // Jika setelah 2× scan masih ada selisih dengan total nota, tandai roll yang beda antar scan dengan ⚠️
+      const finalSumForWarn = Math.round(rolls.reduce((s, v) => s + v, 0) * 100) / 100;
+      const stillHasDiff = preNotaQty > 0 && Math.abs(finalSumForWarn - preNotaQty) >= 0.5;
+      if (stillHasDiff) {
+        for (const [idx0, msgDiff] of dualDiffIndices.entries()) {
+          if (!map[offset + idx0]) map[offset + idx0] = msgDiff;
         }
       }
       rolls.forEach((v, i) => {
@@ -4959,7 +5062,7 @@ async function handleMessage(msg) {
   const chatId = msg.chat?.id;
   if (!chatId) return;
 
-  if (msg.photo && msg.photo.length > 0) {
+  if ((msg.photo && msg.photo.length > 0) || (msg.document && /^image\//i.test(String(msg.document.mime_type || "")))) {
     return handlePhotoMessage(msg);
   }
   if (msg.voice) {
