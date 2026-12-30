@@ -2498,17 +2498,24 @@ async function commitBeliToServer(chatId, messageId, bst) {
 
 // ── Mesin Voice Note (VN) AI Gemini (Multimodal Audio Native + Wajib Konfirmasi!) ──
 // ── Helper Gemini AI dengan Multi-Model Auto-Fallback (Anti Error "High Demand") ──
-const GEMINI_FALLBACK_MODELS = [
+const GEMINI_VOICE_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash",
 ];
 
-async function callGeminiJson(parts, timeoutMs = 35000) {
+const GEMINI_VISION_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+];
+
+async function callGeminiJson(parts, timeoutMs = 35000, models = GEMINI_VOICE_MODELS) {
   let lastErr = "AI tidak mengembalikan hasil";
   for (let round = 0; round < 2; round++) {
-    for (const model of GEMINI_FALLBACK_MODELS) {
+    for (const model of models) {
       try {
         const res = await fetchWithRetry(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -3983,6 +3990,7 @@ async function handlePhotoMessage(msg) {
       `  "satuan": "Meter" | "Yds",\n` +
       `  "total_roll_nota": number | null,\n` +
       `  "total_qty_nota": number | null,\n` +
+      `  "roll_pairs": [{ "no": number, "val": number }],\n` +
       `  "rolls": number[],\n` +
       `  "uncertain_rolls": [{ "index": number, "value": number, "reason": string }],\n` +
       `  "bahan_items": [{ "item_id": number | null, "nama": string, "kategori": string, "satuan": string, "qty": number, "harga_satuan": number }],\n` +
@@ -4007,19 +4015,35 @@ async function handlePhotoMessage(msg) {
       `- Jika ada tulisan tangan jumlah pcs pada size tertentu yang buram/dicoret/ragu, masukkan ke "uncertain_sizes".\n` +
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
       `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60 atau 5 kolom tulisan tangan), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
-      `- SANGAT PENTING: Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
+      `- SANGAT PENTING: Jika tabel memiliki kolom nomor urut (No. 1, 2, 3, ..., 45), WAJIB isi "roll_pairs" berpasangan persis per nomor baris: [{"no":1,"val":80},{"no":2,"val":82},...,{"no":22,"val":137},{"no":23,"val":139}] agar baris yang angkanya berulang sama persis (misal 137 empat kali berturut-turut) TIDAK PERNAH terlewat atau tergeser!\n` +
+      `- Jika ada baris subtotal per kolom ("Ttl" di bawah tiap kolom, misal 1.540, 2.043, 2.202), cocokkan penjumlahan setiap kolom agar 100% akurat sama dengan subtotal kolom dan Total Qty!\n` +
+      `- Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls" maupun "roll_pairs"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
       `- Jika ada angka yang dicoret/diganti, ambil angka revisinya dan tandai di "uncertain_rolls".\n` +
       `- SANGAT PENTING UNTUK AKURASI: Setiap roll yang tulisannya buram, tulisan tangan kurang jelas, terpotong, dilingkari, dicoret, atau meragukan (misal ragu antara 60/66 atau 92/82), WAJIB masukkan ke array "uncertain_rolls" dengan "index" (urutan 1-based di array rolls), "value", dan "reason" singkat bahasa Indonesia (misal "tulisan tangan buram", "angka dilingkari/dicoret").\n` +
       `- Ambil HANYA kolom panjang roll (Yds / Meter / Panjang), JANGAN ambil nomor urut, Lot, Grade, atau baris Ttl/Subtotal/Total Qty.\n` +
       `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak/tertulis di nota (misal "56 roll") dan total_qty_nota dari total Yds/Meter di nota untuk cross-check akurasi.`;
 
-    const { parsed, model: usedModel } = await callGeminiJson(
+    let { parsed, model: usedModel } = await callGeminiJson(
       [
         { text: prompt },
         { inline_data: { mime_type: "image/jpeg", data: imgBase64 } },
       ],
-      45000
+      45000,
+      GEMINI_VISION_MODELS
     );
+
+    const extractRollsFromParsed = (p) => {
+      if (Array.isArray(p?.roll_pairs) && p.roll_pairs.length > 0) {
+        const cleaned = p.roll_pairs
+          .map((x) => ({ no: Number(x?.no || 0), val: Math.round(Number(x?.val || 0) * 100) / 100 }))
+          .filter((x) => Number.isFinite(x.val) && x.val > 0 && x.val <= 2000)
+          .sort((a, b) => (a.no || 9999) - (b.no || 9999));
+        if (cleaned.length > 0) return cleaned.map((x) => x.val);
+      }
+      return (Array.isArray(p?.rolls) ? p.rolls : [])
+        .map((n) => Math.round(Number(n) * 100) / 100)
+        .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
+    };
 
     // 1) Jika foto terdeteksi sebagai LEMBAR CEKLIST POTONG -> Otomatis susun DRAFT SPK POTONG (Sinkron Antrean Cetak!)
     const rawSizes = Array.isArray(parsed.size_breakdown)
@@ -4148,9 +4172,39 @@ async function handlePhotoMessage(msg) {
       return;
     }
 
-    const rolls = (Array.isArray(parsed.rolls) ? parsed.rolls : [])
-      .map((n) => Math.round(Number(n) * 100) / 100)
-      .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
+    let rolls = extractRollsFromParsed(parsed);
+
+    // Auto Self-Correction Pass: jika total roll atau total Yds/m berbeda dari yang tercetak di nota, minta AI verifikasi ulang 1×!
+    const preNotaRoll = Number(parsed.total_roll_nota || 0);
+    const preNotaQty = Number(parsed.total_qty_nota || 0);
+    const preSum = Math.round(rolls.reduce((s, v) => s + v, 0) * 100) / 100;
+    const hasMismatch =
+      rolls.length > 0 &&
+      ((preNotaRoll > 0 && rolls.length !== preNotaRoll) || (preNotaQty > 0 && Math.abs(preSum - preNotaQty) >= 0.5));
+    if (hasMismatch) {
+      try {
+        await editMsg(chatId, waitId, `🔍 <i>Terdeteksi selisih kecil (${preSum} vs ${preNotaQty}), AI sedang melakukan verifikasi ulang baris demi baris...</i>`);
+        const verifyPrompt =
+          `VERIFIKASI ULANG PACKING LIST! Bacaan awalmu menghasilkan ${rolls.length} roll (total ${preSum}), padahal di nota tercetak ${preNotaRoll || rolls.length} roll dengan total ${preNotaQty}.\n` +
+          `Bacaan awalmu: ${JSON.stringify(rolls.map((v, i) => ({ no: i + 1, val: v })))}.\n` +
+          `Periksa kembali foto baris demi baris (terutama baris yang angkanya berulang sama berturut-turut dan cocokkan dengan subtotal Ttl setiap kolom!) lalu kembalikan JSON perbaikan:\n` +
+          `{ "roll_pairs": [{ "no": number, "val": number }], "rolls": number[], "uncertain_rolls": [{ "index": number, "value": number, "reason": string }] }`;
+        const recheck = await callGeminiJson(
+          [{ text: verifyPrompt }, { inline_data: { mime_type: "image/jpeg", data: imgBase64 } }],
+          45000,
+          GEMINI_VISION_MODELS
+        );
+        const fixedRolls = extractRollsFromParsed(recheck.parsed);
+        const fixedSum = Math.round(fixedRolls.reduce((s, v) => s + v, 0) * 100) / 100;
+        const oldDiff = preNotaQty > 0 ? Math.abs(preSum - preNotaQty) : 999999;
+        const newDiff = preNotaQty > 0 ? Math.abs(fixedSum - preNotaQty) : 999999;
+        if (fixedRolls.length > 0 && (newDiff < oldDiff || (preNotaRoll > 0 && fixedRolls.length === preNotaRoll && rolls.length !== preNotaRoll))) {
+          rolls = fixedRolls;
+          if (Array.isArray(recheck.parsed?.uncertain_rolls)) parsed.uncertain_rolls = recheck.parsed.uncertain_rolls;
+          usedModel = `${recheck.model} (2× Verified)`;
+        }
+      } catch {}
+    }
 
     if (rolls.length === 0) {
       await editMsg(chatId, waitId, `⚠️ Tidak ditemukan angka panjang roll yang jelas pada foto tersebut. Coba foto lebih dekat & terang.\n<i>${escHtml(parsed.ringkasan || "")}</i>`);
