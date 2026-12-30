@@ -323,7 +323,9 @@ async function registerBotCommands() {
       { command: "alur", description: "Progres Alur Produksi (CMT & Washing)" },
       { command: "pembelian", description: "Semua riwayat PO pembelian kain masuk" },
       { command: "online", description: "Pesanan penjualan online marketplace" },
-      { command: "hutang", description: "Semua sisa hutang supplier & upah CMT" },
+      { command: "hutang", description: "Semua sisa hutang supplier & upah CMT (+ Bayar)" },
+      { command: "bayar", description: "Bayar hutang per Invoice PO atau Total Supplier" },
+      { command: "deadline", description: "Cek & pengingat PO mendekati/lewat deadline" },
       { command: "piutang", description: "Piutang pelanggan grosir & escrow marketplace" },
       { command: "retur", description: "Daftar retur marketplace & online" },
       { command: "riwayat", description: "Riwayat cetak terakhir dari bot" },
@@ -493,31 +495,35 @@ function buildMainMenuKeyboard() {
       ],
       [
         { text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" },
-        { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
-      ],
-      [
         { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
+      ],
+      [
+        { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
+        { text: "💸 Bayar Hutang", callback_data: "pay:start" },
+      ],
+      [
         { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
-      ],
-      [
         { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
+      ],
+      [
         { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
-      ],
-      [
         { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
+      ],
+      [
         { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
-      ],
-      [
         { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
+      ],
+      [
         { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
-      ],
-      [
         { text: "🛒 Pembelian Kain", callback_data: "belipg:0" },
-        { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
       ],
       [
+        { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
         { text: "↩️ Retur Online", callback_data: "retpg:0" },
-        { text: "💰 Buku Hutang", callback_data: "hutpg:0" },
+      ],
+      [
+        { text: "💰 Buku Hutang & Bayar", callback_data: "hutpg:0" },
+        { text: "⏰ Pengingat Deadline", callback_data: "cmd:deadline" },
       ],
       [
         { text: "💳 Buku Piutang", callback_data: "piupg:0" },
@@ -1409,6 +1415,15 @@ async function sendRekapHutang(chatId, messageId = null, page = 0) {
       (lines.length ? lines.join("\n\n") : "🟢 <i>Semua tagihan sudah lunas!</i>");
 
     const kbRows = [];
+    // Tombol cepat bayar langsung per supplier yang belum lunas
+    for (const s of rekapSup.slice(0, 5)) {
+      kbRows.push([
+        {
+          text: `💸 Bayar ${s.supplier_nama} (${fmtRp(s.sisa_hutang)})`,
+          callback_data: `paysup:${s.supplier_id}`,
+        },
+      ]);
+    }
     const pgRow = buildPaginationRow("hutpg", safePage, totalPages);
     if (pgRow) kbRows.push(pgRow);
     kbRows.push([{ text: "🔄 Refresh", callback_data: `hutpg:${safePage}` }, { text: "📊 Ringkasan", callback_data: "cmd:ringkasan" }]);
@@ -2304,6 +2319,468 @@ async function handleVoiceMessage(msg) {
   }
 }
 
+// ── Parser Nominal Rupiah Pintar (mendukung "50jt", "125,5jt", "500rb", "150.000.000") ──
+function parseRupiahText(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/^rp\.?\s*/i, "");
+  if (!s) return 0;
+  const jtMatch = s.match(/^([0-9]+(?:[.,][0-9]+)?)\s*(jt|juta)$/);
+  if (jtMatch) return Math.round(Number(jtMatch[1].replace(",", ".")) * 1_000_000);
+  const rbMatch = s.match(/^([0-9]+(?:[.,][0-9]+)?)\s*(rb|ribu|k)$/);
+  if (rbMatch) return Math.round(Number(rbMatch[1].replace(",", ".")) * 1_000);
+  const digits = s.replace(/[^0-9]/g, "");
+  return digits ? Number(digits) : 0;
+}
+
+// ── State Pembayaran Hutang Interaktif (Per Invoice PO & Total Supplier Auto-Bagi) ──
+const paySessions = new Map();
+
+async function startPayHutang(chatId, messageId = null) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat daftar tagihan supplier yang belum lunas...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/hutang?includeUpah=true&_fresh=1&_t=${Date.now()}`);
+    const rekapSup = (Array.isArray(res?.rekapSupplier) ? res.rekapSupplier : []).filter(
+      (s) => Number(s.sisa_hutang || 0) > 0
+    );
+    if (rekapSup.length === 0) {
+      const txt = "🟢 <b>Semua hutang supplier kain sudah LUNAS!</b>";
+      const kb = { inline_keyboard: [[{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
+      if (msgId) await editMsg(chatId, msgId, txt, kb);
+      else await sendMsg(chatId, txt, kb);
+      return;
+    }
+
+    const lines = rekapSup.map(
+      (s, i) =>
+        `${i + 1}. <b>${escHtml(s.supplier_nama)}</b>\n   └ Sisa: <b>${fmtRp(s.sisa_hutang)}</b> (${s.po_belum_lunas || 0} Invoice PO belum lunas)`
+    );
+    const kbRows = rekapSup.slice(0, 10).map((s) => [
+      { text: `💸 ${s.supplier_nama} · ${fmtRp(s.sisa_hutang)}`, callback_data: `paysup:${s.supplier_id}` },
+    ]);
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    const text =
+      `💸 <b>PEMBAYARAN HUTANG SUPPLIER KAIN</b>\n` +
+      `<i>Pilih supplier untuk melihat rincian tiap Invoice PO &amp; memilih cara bayar (Per Invoice PO atau Total Supplier Auto-Bagi):</i>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      lines.join("\n\n");
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat tagihan hutang: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function openSupplierHutangDetail(chatId, messageId, supplierId) {
+  try {
+    const res = await apiFetch(`/api/hutang?includeUpah=true&_fresh=1&_t=${Date.now()}`);
+    const unpaidPos = (Array.isArray(res?.hutangSupplier) ? res.hutangSupplier : [])
+      .filter((h) => Number(h.supplier_id) === Number(supplierId) && Number(h.sisa || 0) > 0)
+      .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id));
+
+    if (unpaidPos.length === 0) {
+      await editMsg(chatId, messageId, "🟢 Semua tagihan untuk supplier ini sudah lunas.", {
+        inline_keyboard: [[{ text: "⬅️ Kembali", callback_data: "pay:start" }]],
+      });
+      return;
+    }
+
+    const supNama = unpaidPos[0].supplier_nama || "Supplier";
+    const totalSisa = unpaidPos.reduce((s, h) => s + Number(h.sisa || 0), 0);
+
+    const pst = {
+      supplier_id: Number(supplierId),
+      supplier_nama: supNama,
+      unpaidPos,
+      totalSisa,
+      mode: "supplier", // "supplier" | "po"
+      selectedPo: null,
+      priority: "fifo", // "fifo" | "smallest"
+      bayar_amount: 0,
+      metode: "Transfer Bank",
+      tanggal: new Date().toISOString().slice(0, 10),
+      catatan: "Dibayar via Bot Telegram",
+      awaitingText: null,
+    };
+    paySessions.set(chatId, pst);
+
+    const lines = unpaidPos.map((h, i) => {
+      const poCode = h.po_uid || `PO-${h.po_id || h.id}`;
+      const umur = Number(h.umur_hari || 0);
+      const umurBadge = umur >= 30 ? `🔴 ${umur} hr` : umur >= 14 ? `🟠 ${umur} hr` : `${umur} hr`;
+      const kainInfo = h.kain_ringkasan ? `\n   ├ <i>${escHtml(String(h.kain_ringkasan).slice(0, 90))}</i>` : "";
+      const dibayarInfo = Number(h.jumlah_dibayar || 0) > 0 ? ` (Sudah bayar ${fmtRp(h.jumlah_dibayar)})` : "";
+      return (
+        `${i + 1}. <code>${escHtml(poCode)}</code> · ${escHtml(h.tanggal || "-")} (${umurBadge})${kainInfo}\n` +
+        `   └ Sisa: <b>${fmtRp(h.sisa)}</b> / ${fmtRp(h.total_tagihan)}${dibayarInfo}`
+      );
+    });
+
+    const text =
+      `🏢 <b>TAGIHAN SUPPLIER: ${escHtml(supNama)}</b>\n` +
+      `Total Belum Lunas: <b>${fmtRp(totalSisa)}</b> (${unpaidPos.length} Invoice PO)\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      lines.join("\n\n") +
+      `\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `<b>Pilih Metode Pembayaran:</b>`;
+
+    const kbRows = [
+      [{ text: `🏦 Bayar Total Supplier (Auto-Bagi ke ${unpaidPos.length} PO)`, callback_data: "pay:modesup" }],
+      [{ text: `📄 Bayar Per 1 Invoice PO Spesifik`, callback_data: "pay:modepo" }],
+      [{ text: "⬅️ Pilih Supplier Lain", callback_data: "pay:start" }, { text: "❌ Batal", callback_data: "pay:cancel" }],
+    ];
+
+    await editMsg(chatId, messageId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat rincian PO supplier: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+async function promptNominalBayar(chatId, messageId, pst) {
+  const maxAmt = pst.mode === "po" && pst.selectedPo ? Number(pst.selectedPo.sisa || 0) : Number(pst.totalSisa || 0);
+  const q25 = Math.round(maxAmt * 0.25);
+  const q50 = Math.round(maxAmt * 0.5);
+  pst.awaitingText = "nominal";
+
+  const targetLabel =
+    pst.mode === "po" && pst.selectedPo
+      ? `Invoice <code>${escHtml(pst.selectedPo.po_uid || `PO-${pst.selectedPo.po_id || pst.selectedPo.id}`)}</code>`
+      : `Total Tagihan <b>${escHtml(pst.supplier_nama)}</b> (Auto-Bagi ${pst.priority === "smallest" ? "Sisa Terkecil" : "FIFO Terlama"})`;
+
+  const text =
+    `💵 <b>MASUKKAN DANA PEMBAYARAN</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• <b>Target</b>        : ${targetLabel}\n` +
+    `• <b>Sisa Tagihan</b>  : <b>${fmtRp(maxAmt)}</b>\n\n` +
+    `Ketik nominal dana Anda (contoh: <code>50jt</code>, <code>125,5jt</code>, atau <code>50000000</code>), atau klik tombol cepat di bawah:`;
+
+  const kbRows = [
+    [{ text: `💯 Lunas Penuh (${fmtRp(maxAmt)})`, callback_data: `payamt:${maxAmt}` }],
+    [
+      { text: `50% (${fmtRp(q50)})`, callback_data: `payamt:${q50}` },
+      { text: `25% (${fmtRp(q25)})`, callback_data: `payamt:${q25}` },
+    ],
+    [{ text: "⬅️ Kembali", callback_data: `paysup:${pst.supplier_id}` }, { text: "❌ Batal", callback_data: "pay:cancel" }],
+  ];
+
+  if (messageId) await editMsg(chatId, messageId, text, { inline_keyboard: kbRows });
+  else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+}
+
+function simulateAllocation(pst) {
+  const amt = Number(pst.bayar_amount || 0);
+  if (pst.mode === "po" && pst.selectedPo) {
+    const h = pst.selectedPo;
+    const sisaSblm = Number(h.sisa || 0);
+    const alok = Math.min(amt, sisaSblm);
+    const sisaSsdh = Math.max(0, sisaSblm - alok);
+    return [
+      {
+        po_uid: h.po_uid || `PO-${h.po_id || h.id}`,
+        tanggal: h.tanggal || "-",
+        sisaSblm,
+        alok,
+        sisaSsdh,
+        lunas: sisaSsdh <= 0,
+      },
+    ];
+  }
+  const ordered = [...pst.unpaidPos].sort((a, b) => {
+    if (pst.priority === "smallest") {
+      if (Number(a.sisa) !== Number(b.sisa)) return Number(a.sisa) - Number(b.sisa);
+    }
+    return String(a.tanggal || "").localeCompare(String(b.tanggal || "")) || Number(a.id) - Number(b.id);
+  });
+  let rem = amt;
+  const rows = [];
+  for (const h of ordered) {
+    if (rem <= 0) break;
+    const sisaSblm = Number(h.sisa || 0);
+    const alok = Math.min(rem, sisaSblm);
+    const sisaSsdh = Math.max(0, sisaSblm - alok);
+    rows.push({
+      po_uid: h.po_uid || `PO-${h.po_id || h.id}`,
+      tanggal: h.tanggal || "-",
+      sisaSblm,
+      alok,
+      sisaSsdh,
+      lunas: sisaSsdh <= 0,
+    });
+    rem -= alok;
+  }
+  return rows;
+}
+
+async function renderPayPreview(chatId, messageId, pst, finalConfirm = false) {
+  const sim = simulateAllocation(pst);
+  const sisaSupplierSesudah = Math.max(0, Number(pst.totalSisa || 0) - Number(pst.bayar_amount || 0));
+
+  const simLines = sim.map(
+    (r, i) =>
+      `${i + 1}. <code>${escHtml(r.po_uid)}</code> (${escHtml(r.tanggal)})\n` +
+      `   └ Dibayar: <b>${fmtRp(r.alok)}</b> → ${r.lunas ? "✅ <b>LUNAS</b>" : `🟡 Sisa ${fmtRp(r.sisaSsdh)}`}`
+  );
+
+  const header = finalConfirm
+    ? `⚠️ <b>KONFIRMASI AKHIR — CATAT PEMBAYARAN HUTANG?</b>`
+    : `📋 <b>PREVIEW SIMULASI PEMBAGIAN PEMBAYARAN</b>`;
+
+  const modeLabel =
+    pst.mode === "po"
+      ? `Per 1 Invoice PO (${pst.selectedPo?.po_uid || "-"})`
+      : `Total Supplier Auto-Bagi (${pst.priority === "smallest" ? "Sisa Terkecil Dulu" : "FIFO PO Terlama Dulu"})`;
+
+  const text =
+    `${header}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• <b>Supplier</b>     : <b>${escHtml(pst.supplier_nama)}</b>\n` +
+    `• <b>Mode Bayar</b>   : ${escHtml(modeLabel)}\n` +
+    `• <b>Nominal Dana</b> : <b>${fmtRp(pst.bayar_amount)}</b>\n` +
+    `• <b>Metode</b>       : ${escHtml(pst.metode)}\n` +
+    `• <b>Tanggal</b>      : ${escHtml(pst.tanggal)}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🧮 <b>Simulasi Alokasi Otomatis (${sim.length} Invoice PO):</b>\n` +
+    simLines.join("\n") +
+    `\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Sisa Hutang Sebelum : ${fmtRp(pst.totalSisa)}\n` +
+    `• <b>Sisa Hutang Sesudah : ${fmtRp(sisaSupplierSesudah)}</b>`;
+
+  const kb = finalConfirm
+    ? {
+        inline_keyboard: [
+          [{ text: "✅ YA, CATAT PEMBAYARAN SEKARANG", callback_data: "pay:commit" }],
+          [{ text: "⬅️ TIDAK (Kembali ke Preview)", callback_data: "pay:preview" }],
+          [{ text: "❌ Batalkan", callback_data: "pay:cancel" }],
+        ],
+      }
+    : {
+        inline_keyboard: [
+          [{ text: "✅ SETUJU & LANJUT KONFIRMASI", callback_data: "pay:askconfirm" }],
+          [
+            { text: `🏦 ${pst.metode}`, callback_data: "pay:togglemetode" },
+            ...(pst.mode === "supplier"
+              ? [{ text: `📊 ${pst.priority === "fifo" ? "FIFO Terlama" : "Sisa Terkecil"}`, callback_data: "pay:toggleprio" }]
+              : []),
+          ],
+          [
+            { text: "✏️ Ubah Nominal", callback_data: "pay:editamt" },
+            { text: "❌ Batal", callback_data: "pay:cancel" },
+          ],
+        ],
+      };
+
+  if (messageId) await editMsg(chatId, messageId, text, kb);
+  else await sendMsg(chatId, text, kb);
+}
+
+async function commitPayHutang(chatId, messageId, pst) {
+  await editMsg(chatId, messageId, "⏳ Mencatat pembayaran hutang & menerbitkan nomor kuitansi di aplikasi...");
+  try {
+    const payload =
+      pst.mode === "supplier"
+        ? {
+            mode: "supplier",
+            supplier_id: pst.supplier_id,
+            priority: pst.priority,
+            bayar_amount: pst.bayar_amount,
+            metode: pst.metode,
+            tanggal: pst.tanggal,
+            catatan: pst.catatan,
+          }
+        : {
+            mode: "po",
+            id: pst.selectedPo.id,
+            bayar_amount: pst.bayar_amount,
+            metode: pst.metode,
+            tanggal: pst.tanggal,
+            catatan: pst.catatan,
+          };
+
+    const res = await apiFetch("/api/hutang", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    // Bersihkan cache hutang agar langsung sinkron real-time!
+    apiCache.delete("/api/hutang");
+    apiCache.delete("/api/hutang?includeUpah=true");
+
+    const inv = res?.invoice || {};
+    const alokLines = (Array.isArray(inv.alokasi) ? inv.alokasi : []).map(
+      (a, i) =>
+        `${i + 1}. <code>${escHtml(a.po_uid)}</code> → <b>${fmtRp(a.dibayar_tahap_ini)}</b> (${a.status_sesudah === "Lunas" ? "✅ LUNAS" : `Sisa ${fmtRp(a.sisa_po_sesudah)}`})`
+    );
+
+    paySessions.delete(chatId);
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>PEMBAYARAN HUTANG BERHASIL DICATAT!</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>No Invoice</b>  : <code>${escHtml(inv.no_invoice || "INV-HTG")}</code> (Tahap #${inv.tahap || 1})\n` +
+        `• <b>Supplier</b>    : <b>${escHtml(pst.supplier_nama)}</b>\n` +
+        `• <b>Nominal</b>     : <b>${fmtRp(pst.bayar_amount)}</b> (${escHtml(pst.metode)})\n` +
+        `• <b>Sisa Hutang</b> : <b>${fmtRp(res?.sisa ?? inv.sisa_hutang_supplier_sesudah ?? 0)}</b>\n` +
+        (alokLines.length ? `━━━━━━━━━━━━━━━━━━━━━━\n📄 <b>Rincian Alokasi PO:</b>\n${alokLines.join("\n")}\n` : "") +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Buku Hutang di aplikasi web otomatis terbarui & kuitansi PDF siap dicetak kapan saja!`,
+      {
+        inline_keyboard: [
+          [
+            { text: "💰 Cek Buku Hutang", callback_data: "hutpg:0" },
+            { text: "💸 Bayar Lagi", callback_data: "pay:start" },
+          ],
+          [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal mencatat pembayaran hutang: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+// ── Pengingat Deadline PO Jahit & Washing (Manual /deadline + Otomatis Harian WIB) ──
+function getJakartaDateStr() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value;
+  const m = parts.find((p) => p.type === "month")?.value;
+  const d = parts.find((p) => p.type === "day")?.value;
+  return `${y}-${m}-${d}`;
+}
+
+async function buildDeadlineReport(forceFresh = true) {
+  const master = await fetchMasterData(forceFresh);
+  const todayStr = getJakartaDateStr();
+  const todayMs = new Date(`${todayStr}T00:00:00+07:00`).getTime();
+
+  const active = master.poList.filter((p) => isPoActive(p));
+  const overdue = [];
+  const near = [];
+  const safe = [];
+
+  for (const p of active) {
+    const dl = String(p.target_selesai || p.deadline || "").slice(0, 10);
+    if (!dl || !/^\d{4}-\d{2}-\d{2}$/.test(dl)) continue;
+    const dlMs = new Date(`${dl}T00:00:00+07:00`).getTime();
+    const diffDays = Math.round((dlMs - todayMs) / 86400000);
+    const vendorObj = master.vendorList.find((v) => Number(v.id) === Number(p.vendorId ?? p.vendor_id));
+    const vNama = vendorObj?.nama || p.vendor_nama || "-";
+    const tot = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
+    const done = Number(p.totalDisetujui ?? p.jumlah_selesai ?? 0);
+    const sisaPcs = Math.max(0, tot - done);
+    const pctCmt = Number(p.pctDisetujui ?? (tot > 0 ? Math.round((done / tot) * 100) : 0));
+    const pctWash = Number(p.pctWashing ?? 0);
+    const pctWashAcc = Number(p.pctWashingACC ?? 0);
+    const tahap = pctWash > 0 && pctWashAcc < 100 ? `Washing (${pctWashAcc}%)` : `Jahit CMT (${pctCmt}%)`;
+
+    const item = {
+      id: p.id,
+      noPo: p.noPo || `PO-${p.id}`,
+      vendor: vNama,
+      model: p.model || p.nama_barang || "-",
+      dl,
+      diffDays,
+      sisaPcs,
+      tot,
+      tahap,
+    };
+
+    if (diffDays < 0) overdue.push(item);
+    else if (diffDays <= 3) near.push(item);
+    else safe.push(item);
+  }
+
+  overdue.sort((a, b) => a.diffDays - b.diffDays);
+  near.sort((a, b) => a.diffDays - b.diffDays);
+  safe.sort((a, b) => a.diffDays - b.diffDays);
+
+  return { todayStr, overdue, near, safe, totalActive: active.length };
+}
+
+async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = false) {
+  let msgId = messageId;
+  if (!msgId && !isAutoAlert) {
+    const m = await sendMsg(chatId, "⏳ Memindai seluruh jadwal deadline PO Jahit & Washing...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const rep = await buildDeadlineReport(true);
+    if (isAutoAlert && rep.overdue.length === 0 && rep.near.length === 0) {
+      return; // Jangan spam notifikasi otomatis jika semua PO aman!
+    }
+
+    const fmtRow = (x) => {
+      const hariTag =
+        x.diffDays < 0
+          ? `🔴 <b>LEWAT ${Math.abs(x.diffDays)} HARI</b>`
+          : x.diffDays === 0
+            ? `🟠 <b>JATUH TEMPO HARI INI!</b>`
+            : `🟠 <b>H-${x.diffDays}</b> (${x.dl})`;
+      return (
+        `• <code>${escHtml(x.noPo)}</code> · <b>${escHtml(x.vendor)}</b>\n` +
+        `  ├ ${escHtml(x.model)} · Sisa <b>${fmtNum(x.sisaPcs)}/${fmtNum(x.tot)} pcs</b> · ${escHtml(x.tahap)}\n` +
+        `  └ ${hariTag}`
+      );
+    };
+
+    let body =
+      `${isAutoAlert ? "🔔 <b>PENGINGAT OTOMATIS DEADLINE PRODUKSI</b>" : "⏰ <b>MONITORING DEADLINE PO JAHIT &amp; WASHING</b>"}\n` +
+      `Tanggal: <b>${rep.todayStr}</b> · Total PO Aktif: <b>${rep.totalActive} PO</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    if (rep.overdue.length > 0) {
+      body += `🔴 <b>LEWAT DEADLINE — WAJIB TAGIH (${rep.overdue.length} PO):</b>\n` + rep.overdue.slice(0, 8).map(fmtRow).join("\n\n") + `\n\n`;
+    }
+    if (rep.near.length > 0) {
+      body += `🟠 <b>MENDEKATI DEADLINE H-3 s/d HARI INI (${rep.near.length} PO):</b>\n` + rep.near.slice(0, 8).map(fmtRow).join("\n\n") + `\n\n`;
+    }
+    if (rep.overdue.length === 0 && rep.near.length === 0) {
+      body += `🟢 <b>Semua PO aktif aman!</b> Tidak ada PO yang lewat atau mendekati deadline (H-3).\n\n`;
+    }
+    if (rep.safe.length > 0) {
+      const nextClosest = rep.safe[0];
+      body += `🟢 <b>PO Aman (> 3 hari):</b> ${rep.safe.length} PO · Terdekat: <code>${escHtml(nextClosest.noPo)}</code> (${escHtml(nextClosest.vendor)}, H-${nextClosest.diffDays} · ${nextClosest.dl})`;
+    }
+
+    const kbRows = [];
+    const urgent = [...rep.overdue, ...rep.near].slice(0, 4);
+    for (let i = 0; i < urgent.length; i += 2) {
+      kbRows.push(
+        urgent.slice(i, i + 2).map((u) => ({
+          text: `🖨️ Cetak ${u.noPo}`,
+          callback_data: `printpo:${u.id}`,
+        }))
+      );
+    }
+    kbRows.push([
+      { text: "🔄 Cek Ulang", callback_data: "cmd:deadline" },
+      { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
+    ]);
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, body, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+  } catch (e) {
+    if (!isAutoAlert) {
+      const err = `❌ Gagal memuat pengingat deadline: <code>${escHtml(e.message)}</code>`;
+      if (msgId) await editMsg(chatId, msgId, err);
+      else await sendMsg(chatId, err);
+    }
+  }
+}
+
 // ── Message & Callback Handlers ──
 async function handleMessage(msg) {
   const chatId = msg.chat?.id;
@@ -2325,6 +2802,27 @@ async function handleMessage(msg) {
       chatId,
       `🔒 Akses ditolak. Tambahkan Chat ID <code>${chatId}</code> ke <code>allowedChatIds</code> di PC Windows jika ingin mengizinkan akun ini.`
     );
+    return;
+  }
+
+  const pst = paySessions.get(chatId);
+  if (pst?.awaitingText === "nominal") {
+    const amt = parseRupiahText(text);
+    const maxAmt = pst.mode === "po" && pst.selectedPo ? Number(pst.selectedPo.sisa || 0) : Number(pst.totalSisa || 0);
+    if (amt <= 0) {
+      await sendMsg(chatId, "⚠️ Nominal tidak valid. Contoh ketik: <code>50jt</code>, <code>125,5jt</code>, atau <code>50000000</code>.");
+      return;
+    }
+    if (amt > maxAmt) {
+      await sendMsg(
+        chatId,
+        `⚠️ Nominal <b>${fmtRp(amt)}</b> melebihi sisa tagihan (maksimal <b>${fmtRp(maxAmt)}</b>). Ketik ulang nominal yang sesuai:`
+      );
+      return;
+    }
+    pst.bayar_amount = amt;
+    pst.awaitingText = null;
+    await renderPayPreview(chatId, null, pst, false);
     return;
   }
 
@@ -2391,6 +2889,8 @@ async function handleMessage(msg) {
     return;
   }
   if (text === "/beli") return startBeliWizard(chatId, null);
+  if (text === "/bayar") return startPayHutang(chatId, null);
+  if (text === "/deadline") return sendDeadlineReminder(chatId, null, false);
   if (text === "/ringkasan") return sendRingkasan(chatId);
   if (text === "/kain") return sendStokKain(chatId, null, 0);
   if (text === "/bahan") return sendBahanPendukung(chatId, null, 0);
@@ -2493,6 +2993,96 @@ async function handleCallback(cb) {
     sessions.delete(chatId);
     await editMsg(chatId, messageId, "❌ Dibatalkan. Ketik angka (misal <code>2</code>) atau <code>/menu</code>.");
     return;
+  }
+
+  if (data === "pay:start") {
+    return startPayHutang(chatId, messageId);
+  }
+  if (data === "pay:cancel") {
+    paySessions.delete(chatId);
+    await editMsg(chatId, messageId, "❌ Pembayaran hutang dibatalkan. Tidak ada data yang diubah.");
+    return;
+  }
+  if (data.startsWith("paysup:")) {
+    return openSupplierHutangDetail(chatId, messageId, data.slice(7));
+  }
+  if (data === "pay:modesup") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    pst.mode = "supplier";
+    pst.selectedPo = null;
+    return promptNominalBayar(chatId, messageId, pst);
+  }
+  if (data === "pay:modepo") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    pst.mode = "po";
+    const rows = pst.unpaidPos.slice(0, 12).map((h) => [
+      {
+        text: `📄 ${h.po_uid || `PO-${h.po_id || h.id}`} (${h.tanggal || "-"}) · Sisa ${fmtRp(h.sisa)}`,
+        callback_data: `paypo:${h.id}`,
+      },
+    ]);
+    rows.push([{ text: "⬅️ Kembali", callback_data: `paysup:${pst.supplier_id}` }, { text: "❌ Batal", callback_data: "pay:cancel" }]);
+    await editMsg(
+      chatId,
+      messageId,
+      `📄 <b>PILIH 1 INVOICE PO (${escHtml(pst.supplier_nama)})</b>\nKlik invoice PO yang ingin dibayar:`,
+      { inline_keyboard: rows }
+    );
+    return;
+  }
+  if (data.startsWith("paypo:")) {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    const h = pst.unpaidPos.find((x) => String(x.id) === data.slice(6));
+    if (!h) return;
+    pst.mode = "po";
+    pst.selectedPo = h;
+    return promptNominalBayar(chatId, messageId, pst);
+  }
+  if (data.startsWith("payamt:")) {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    const amt = Number(data.slice(7)) || 0;
+    if (amt <= 0) return;
+    pst.bayar_amount = amt;
+    pst.awaitingText = null;
+    return renderPayPreview(chatId, messageId, pst, false);
+  }
+  if (data === "pay:editamt") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    return promptNominalBayar(chatId, messageId, pst);
+  }
+  if (data === "pay:togglemetode") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    const list = ["Transfer Bank", "Tunai", "Giro / Cek"];
+    const nextIdx = (list.indexOf(pst.metode) + 1) % list.length;
+    pst.metode = list[nextIdx];
+    return renderPayPreview(chatId, messageId, pst, false);
+  }
+  if (data === "pay:toggleprio") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    pst.priority = pst.priority === "fifo" ? "smallest" : "fifo";
+    return renderPayPreview(chatId, messageId, pst, false);
+  }
+  if (data === "pay:preview") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    return renderPayPreview(chatId, messageId, pst, false);
+  }
+  if (data === "pay:askconfirm") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    return renderPayPreview(chatId, messageId, pst, true);
+  }
+  if (data === "pay:commit") {
+    const pst = paySessions.get(chatId);
+    if (!pst) return;
+    return commitPayHutang(chatId, messageId, pst);
   }
 
   if (data === "beli:start") {
@@ -2917,6 +3507,35 @@ async function poll() {
   };
   warmCache();
   setInterval(warmCache, 45000);
+
+  // Pengingat Otomatis Deadline PO Jahit & Washing (setiap 08:00 WIB & 16:00 WIB jika ada yang lewat/H-3)
+  let lastAutoAlertSlot = "";
+  setInterval(async () => {
+    try {
+      if (cfg.allowedChatIds.length === 0) return;
+      const nowWib = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date());
+      // Format: "DD/MM/YYYY, HH:MM"
+      const m = nowWib.match(/(\d{2}\/\d{2}\/\d{4}),\s*(\d{2}):(\d{2})/);
+      if (!m) return;
+      const [, datePart, hourStr, minStr] = m;
+      const isSlot = (hourStr === "08" || hourStr === "16") && Number(minStr) < 5;
+      const slotKey = `${datePart}-${hourStr}`;
+      if (isSlot && lastAutoAlertSlot !== slotKey) {
+        lastAutoAlertSlot = slotKey;
+        for (const cid of cfg.allowedChatIds) {
+          await sendDeadlineReminder(cid, null, true);
+        }
+      }
+    } catch {}
+  }, 60000);
 
   while (true) {
     try {
