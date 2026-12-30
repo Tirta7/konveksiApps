@@ -3483,15 +3483,18 @@ function getKategoriTechSpecs(kategoriList, modelNama) {
   const kat = (Array.isArray(kategoriList) ? kategoriList : []).find(
     (k) => String(k.nama || "").trim().toLowerCase() === String(modelNama || "").trim().toLowerCase()
   );
-  if (!kat) return { jenis_jahitan: "", tipe_benang: "", tipe_resleting: "", catatan_jahitan: "" };
-  const benangArr = Array.isArray(kat.tipe_benang_options) ? kat.tipe_benang_options : [];
-  const reslArr = Array.isArray(kat.tipe_resleting_options) ? kat.tipe_resleting_options : [];
-  const jahitArr = Array.isArray(kat.jenis_jahitan_options) ? kat.jenis_jahitan_options : [];
+  if (!kat) return { jenis_jahitan: "", tipe_benang: "", tipe_resleting: "", catatan_jahitan: "", target_warna: "" };
+  const warnaArr = Array.isArray(kat.template_warna) && kat.template_warna.length > 0
+    ? kat.template_warna
+    : Array.isArray(kat.warna_options)
+      ? kat.warna_options
+      : [];
   return {
-    jenis_jahitan: kat.jenis_jahitan || jahitArr[0] || "",
-    tipe_benang: kat.tipe_benang || benangArr[0] || "",
-    tipe_resleting: kat.tipe_resleting || reslArr[0] || "",
-    catatan_jahitan: kat.catatan_jahitan || "",
+    jenis_jahitan: kat.default_jenis_jahitan || kat.jenis_jahitan || "",
+    tipe_benang: kat.default_tipe_benang || kat.tipe_benang || "",
+    tipe_resleting: kat.default_tipe_resleting || kat.tipe_resleting || "",
+    catatan_jahitan: kat.default_catatan_jahitan || kat.catatan_jahitan || "",
+    target_warna: warnaArr.join(", "),
   };
 }
 
@@ -3597,7 +3600,26 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
       : "";
 
   const poLabel = dst.custom_po_number ? formatPoNo(dst.custom_po_number) : "(Auto Nomor Berikutnya)";
-  const techSpecs = [dst.tipe_benang, dst.tipe_resleting, dst.jenis_jahitan].filter(Boolean).join(" · ");
+  const techLines = [];
+  if (dst.jenis_jahitan) techLines.push(`Jahit: ${dst.jenis_jahitan}`);
+  if (dst.tipe_benang) techLines.push(`Benang: ${dst.tipe_benang}`);
+  if (dst.tipe_resleting) techLines.push(`Resleting: ${dst.tipe_resleting}`);
+  const techSpecs = techLines.join(" · ");
+
+  const bahanUsed = Array.isArray(dst.item_pendukung_used) ? dst.item_pendukung_used : [];
+  const totalBahanRp = bahanUsed.reduce((s, b) => s + Math.round(Number(b.qty || 0) * Number(b.harga_beli || 0)), 0);
+  const bahanBlock =
+    bahanUsed.length > 0
+      ? `🧷 <b>Bahan Pendukung (${bahanUsed.length} item · Est. ${fmtRp(totalBahanRp)}):</b>\n` +
+        bahanUsed
+          .map((b, i) => {
+            const srcLbl = b.sumber === "gudang" ? "📦Gudang" : b.sumber === "cmt" ? "🏭CMT" : "🛒Beli Order";
+            return `  ${i + 1}. ${escHtml(b.nama_item)}: <b>${fmtNum(b.qty)} ${escHtml(b.satuan || "Pcs")}</b> (${srcLbl})`;
+          })
+          .join("\n") +
+        `\n`
+      : `🧷 <b>Bahan Pendukung:</b> <i>Belum dipilih (opsional — klik 🧷 Bahan Pendukung)</i>\n`;
+
   const canSave = Boolean(dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
   const canPublish = Boolean(canSave && effMeter > 0 && isOwner(chatId));
 
@@ -3624,11 +3646,13 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
     `• <b>Nama Kain</b>     : <b>${escHtml(dst.nama_barang || "⚠️ Belum dipilih")}</b>\n` +
     `• <b>Model Pola</b>    : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>\n` +
     (dst.cmt_nama ? `• <b>Rencana CMT</b>   : ${escHtml(dst.cmt_nama)}\n` : "") +
+    (dst.target_warna ? `• <b>Warna Kategori</b>: <i>${escHtml(dst.target_warna.slice(0, 100))}</i>\n` : "") +
     `• <b>Meter / Pakai</b> : <b>${effMeter > 0 ? `${effMeter.toLocaleString("id-ID")} m` : "0 m"}</b>${pemakaianCm > 0 ? ` (~${pemakaianCm} cm/pcs)` : ""}\n` +
-    (techSpecs ? `• <b>Spek Kategori</b> : <i>${escHtml(techSpecs.slice(0, 120))}</i>\n` : "") +
+    (techSpecs ? `• <b>Spek Kategori</b> : <i>${escHtml(techSpecs.slice(0, 180))}</i>\n` : "") +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🧵 <b>Roll Dipakai (${rollsArr.length} Roll):</b>\n${rollLines}\n` +
     `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n${sizeLines}\n` +
+    bahanBlock +
     warnBlock +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     statusNote;
@@ -3671,14 +3695,17 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
           { text: "🧵 Edit / Hapus Roll", callback_data: "spkdraft:editroll" },
         ],
         [
+          { text: `🧷 Bahan Pendukung (${bahanUsed.length})`, callback_data: "spkdraft:bahan" },
           { text: "🔢 Ubah No PO", callback_data: "spkdraft:editpo" },
-          { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
         ],
         [
+          { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
           { text: "🧵 Ganti Kain", callback_data: "spkdraft:pickkain" },
-          { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
         ],
-        [{ text: "❌ Batal", callback_data: "spkdraft:cancel" }],
+        [
+          { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
+          { text: "❌ Batal", callback_data: "spkdraft:cancel" },
+        ],
       ],
     };
   }
@@ -3724,6 +3751,8 @@ async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Dr
       sizeBreakdown: sb,
       status: isFinal ? "Selesai" : "Draft",
       selectedRolls,
+      target_warna: dst.target_warna || "",
+      item_pendukung_used: Array.isArray(dst.item_pendukung_used) ? dst.item_pendukung_used : [],
       ...(dst.custom_po_number ? { custom_po_number: Number(dst.custom_po_number) } : {}),
       jenis_jahitan: dst.jenis_jahitan || "",
       tipe_benang: dst.tipe_benang || "",
@@ -4498,6 +4527,28 @@ async function handleMessage(msg) {
     dst.meter_kain = Math.round(dst.rollsUsed.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
     dst.awaitingText = null;
     await sendMsg(chatId, `✅ <b>Daftar Roll SPK Diperbarui:</b>\n${infoLine}`);
+    await renderSpkDraftPreview(chatId, null, dst, "preview");
+    return;
+  }
+  if (dst?.awaitingText === "bahan_qty") {
+    const qty = Number(text.replace(/[^0-9]/g, ""));
+    if (!(qty > 0) || !dst.pendingBahan) {
+      await sendMsg(chatId, "⚠️ Ketik angka jumlah bahan pendukung yang valid (contoh: <code>612</code>).");
+      return;
+    }
+    const pb = dst.pendingBahan;
+    if (!Array.isArray(dst.item_pendukung_used)) dst.item_pendukung_used = [];
+    dst.item_pendukung_used.push({
+      item_id: pb.id,
+      nama_item: pb.nama,
+      kategori: pb.kategori || "Aksesoris",
+      qty,
+      satuan: pb.satuan || "Pcs",
+      sumber: dst.pendingBahanSrc || "beli_order",
+      harga_beli: Number(pb.harga_beli || 0),
+    });
+    dst.pendingBahan = null;
+    dst.awaitingText = null;
     await renderSpkDraftPreview(chatId, null, dst, "preview");
     return;
   }
@@ -5520,6 +5571,125 @@ async function handleCallback(cb) {
     await editMsg(chatId, messageId, "📐 Pilih <b>Model Pola</b> (otomatis isi spek benang/resleting/jahitan):", { inline_keyboard: rows });
     return;
   }
+  if (data === "spkdraft:bahan") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const bahanList = await apiFetch("/api/item-pendukung").catch(() => []);
+    dst.bahanCatalog = Array.isArray(bahanList) ? bahanList : [];
+    const cur = Array.isArray(dst.item_pendukung_used) ? dst.item_pendukung_used : [];
+    const rows = [];
+    cur.forEach((b, idx) => {
+      rows.push([{ text: `🗑️ Hapus: ${b.nama_item} (${fmtNum(b.qty)} ${b.satuan || "Pcs"})`, callback_data: `spkdb_del:${idx}` }]);
+    });
+    dst.bahanCatalog.slice(0, 14).forEach((ip) => {
+      rows.push([{ text: `➕ ${ip.nama} (${ip.satuan || "Pcs"} · Stok ${fmtNum(ip.stok || 0)})`, callback_data: `spkdb_pick:${ip.id}` }]);
+    });
+    rows.push([{ text: "⬅️ Kembali ke Preview SPK", callback_data: "spkdraft:preview" }]);
+    await editMsg(
+      chatId,
+      messageId,
+      `🧷 <b>BAHAN PENDUKUNG (SURAT JALAN GUDANG)</b>\n` +
+        `Pilih item bahan pendukung untuk ditambahkan (tersedia tombol perkalian <b>×1, ×2, ×3, ×4, ×6</b> otomatis dari Total Pcs!):`,
+      { inline_keyboard: rows }
+    );
+    return;
+  }
+  if (data.startsWith("spkdb_del:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const idx = Number(data.slice(10));
+    if (Array.isArray(dst.item_pendukung_used) && idx >= 0 && idx < dst.item_pendukung_used.length) {
+      dst.item_pendukung_used.splice(idx, 1);
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
+    return;
+  }
+  if (data.startsWith("spkdb_pick:") || data.startsWith("spkdb_src:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    if (data.startsWith("spkdb_pick:")) {
+      const id = data.slice(11);
+      const found = (dst.bahanCatalog || []).find((x) => String(x.id) === id);
+      if (!found) return;
+      dst.pendingBahan = found;
+      dst.pendingBahanSrc = dst.pendingBahanSrc || "beli_order";
+    } else {
+      dst.pendingBahanSrc = data.slice(10);
+    }
+    const pb = dst.pendingBahan;
+    if (!pb) return;
+    const totPcs = (dst.sizeBreakdown || []).reduce((s, x) => s + Number(x.jumlah || 0), 0);
+    const src = dst.pendingBahanSrc || "beli_order";
+    const srcLabel = src === "gudang" ? "📦 Stok Gudang" : src === "cmt" ? "🏭 Dari CMT" : "🛒 Beli Sesuai Order";
+    const multRow1 = totPcs > 0
+      ? [
+          { text: `×1 (${fmtNum(totPcs)})`, callback_data: "spkdb_mult:1" },
+          { text: `×2 (${fmtNum(totPcs * 2)})`, callback_data: "spkdb_mult:2" },
+          { text: `×3 (${fmtNum(totPcs * 3)})`, callback_data: "spkdb_mult:3" },
+        ]
+      : [];
+    const multRow2 = totPcs > 0
+      ? [
+          { text: `×4 (${fmtNum(totPcs * 4)})`, callback_data: "spkdb_mult:4" },
+          { text: `×6 (${fmtNum(totPcs * 6)})`, callback_data: "spkdb_mult:6" },
+          { text: "✏️ Ketik Manual", callback_data: "spkdb_manual" },
+        ]
+      : [{ text: "✏️ Ketik Jumlah Manual", callback_data: "spkdb_manual" }];
+
+    await editMsg(
+      chatId,
+      messageId,
+      `🧷 <b>ATUR JUMLAH &amp; SUMBER BAHAN PENDUKUNG</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• Item   : <b>${escHtml(pb.nama)}</b> (${escHtml(pb.satuan || "Pcs")})\n` +
+        `• Harga  : ${fmtRp(pb.harga_beli || 0)} · Stok Gudang: <b>${fmtNum(pb.stok || 0)}</b>\n` +
+        `• Target : <b>${fmtNum(totPcs)} pcs</b>\n` +
+        `• Sumber : <b>${srcLabel}</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Pilih <b>Sumber</b> lalu klik <b>Perkalian (×1 s/d ×6)</b>:`,
+      {
+        inline_keyboard: [
+          [
+            { text: `${src === "beli_order" ? "• " : ""}🛒 Beli Order`, callback_data: "spkdb_src:beli_order" },
+            { text: `${src === "cmt" ? "• " : ""}🏭 Dari CMT`, callback_data: "spkdb_src:cmt" },
+            { text: `${src === "gudang" ? "• " : ""}📦 Gudang`, callback_data: "spkdb_src:gudang" },
+          ],
+          ...(multRow1.length ? [multRow1] : []),
+          multRow2,
+          [{ text: "⬅️ Kembali", callback_data: "spkdraft:bahan" }],
+        ],
+      }
+    );
+    return;
+  }
+  if (data.startsWith("spkdb_mult:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst || !dst.pendingBahan) return;
+    const mult = Number(data.slice(11)) || 1;
+    const totPcs = (dst.sizeBreakdown || []).reduce((s, x) => s + Number(x.jumlah || 0), 0);
+    const qty = Math.max(1, totPcs * mult);
+    const pb = dst.pendingBahan;
+    if (!Array.isArray(dst.item_pendukung_used)) dst.item_pendukung_used = [];
+    dst.item_pendukung_used.push({
+      item_id: pb.id,
+      nama_item: pb.nama,
+      kategori: pb.kategori || "Aksesoris",
+      qty,
+      satuan: pb.satuan || "Pcs",
+      sumber: dst.pendingBahanSrc || "beli_order",
+      harga_beli: Number(pb.harga_beli || 0),
+    });
+    dst.pendingBahan = null;
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
+    return;
+  }
+  if (data === "spkdb_manual") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst || !dst.pendingBahan) return;
+    dst.awaitingText = "bahan_qty";
+    await sendMsg(chatId, `✏️ Ketik jumlah <b>${escHtml(dst.pendingBahan.nama)}</b> (${escHtml(dst.pendingBahan.satuan || "Pcs")}):`);
+    return;
+  }
   if (data.startsWith("spkdmod:")) {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
@@ -5531,6 +5701,7 @@ async function handleCallback(cb) {
       dst.tipe_benang = specs.tipe_benang;
       dst.tipe_resleting = specs.tipe_resleting;
       dst.catatan_jahitan = specs.catatan_jahitan;
+      dst.target_warna = specs.target_warna;
     }
     await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
