@@ -504,6 +504,13 @@ async function getBridgeStatus() {
 const sessions = new Map();
 const bahanPhotoSessions = new Map();
 const spkDraftSessions = new Map();
+const inFlightPrints = new Set(); // Anti double-click / double-print lock
+
+function findLastPrintRecord(docCode) {
+  const target = String(docCode || "").trim().toUpperCase();
+  if (!target) return null;
+  return readHistory().find((h) => String(h?.docNo || "").trim().toUpperCase() === target) || null;
+}
 
 function getUserRole(chatId) {
   const sid = String(chatId);
@@ -1343,26 +1350,32 @@ async function previewExistingSpkPotong(chatId, messageId, potId) {
     const totPcs = sb.reduce((s, x) => s + (Number(x.jumlah) || 0), 0);
     const sizeText = sb.length > 0 ? sb.map((x) => `${x.size}:${x.jumlah}`).join(" · ") : "-";
     const paperLbl = cfg.paperSize === "full" ? "Full A4 / 11\"" : "Half Letter (1/2 Kertas)";
+    const docCode = formatPoNo(pot.id);
+    const prevPrint = findLastPrintRecord(docCode);
+    const prevWarn = prevPrint
+      ? `\n⚠️ <b>PERINGATAN: <code>${escHtml(docCode)}</code> SUDAH PERNAH DICETAK</b> pada <code>${escHtml(prevPrint.at || "-")}</code>!\n<i>Hanya cetak lagi jika memang butuh salinan (kertas rusak/hilang).</i>\n`
+      : "";
 
     await editMsg(
       chatId,
       messageId,
       `📄 <b>PREVIEW CETAK SPK POTONG (EPSON LQ-310)</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `• <b>No SPK</b>        : <code>${formatPoNo(pot.id)}</code>\n` +
+        `• <b>No SPK</b>        : <code>${docCode}</code>\n` +
         `• <b>Tanggal</b>       : ${escHtml(pot.tanggal || "-")}\n` +
         `• <b>Tukang Potong</b> : <b>${escHtml(tkNama)}</b>\n` +
         `• <b>Nama Kain</b>     : ${escHtml(pot.nama_barang || "-")}\n` +
         `• <b>Model Pola</b>    : <b>${escHtml(pot.model || "-")}</b>\n` +
         `• <b>Total Potong</b>  : <b>${fmtNum(totPcs)} pcs</b>\n` +
         `• <b>Rincian Size</b>  : <code>${escHtml(sizeText)}</code>\n` +
-        `• <b>Kertas</b>        : ${paperLbl}\n` +
+        `• <b>Kertas</b>        : ${paperLbl} (<b>1× Cetak</b>)\n` +
+        prevWarn +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Apakah Anda yakin ingin <b>MENCETAK</b> SPK Potong ini sekarang?`,
       {
         inline_keyboard: [
           [
-            { text: "✅ YES, CETAK SEKARANG", callback_data: `printpot_yes:${pot.id}` },
+            { text: prevPrint ? "⚠️ YES, CETAK ULANG (COPY)" : "✅ YES, CETAK 1× SEKARANG", callback_data: `printpot_yes:${pot.id}` },
             { text: "❌ NO, BATAL", callback_data: "potpg:all:0" },
           ],
         ],
@@ -1374,7 +1387,10 @@ async function previewExistingSpkPotong(chatId, messageId, potId) {
 }
 
 async function printExistingSpkPotong(chatId, messageId, potId) {
-  await editMsg(chatId, messageId, `⏳ Mencetak ulang <code>${formatPoNo(potId)}</code> ke Epson LQ-310...`);
+  const lockKey = `pot:${potId}`;
+  if (inFlightPrints.has(lockKey)) return; // Anti double-tap!
+  inFlightPrints.add(lockKey);
+  await editMsg(chatId, messageId, `⏳ Mencetak 1× <code>${formatPoNo(potId)}</code> ke Epson LQ-310...`);
   try {
     const [master, bridge] = await Promise.all([fetchMasterData(), getBridgeStatus()]);
     if (!bridge?.detectedLq310) throw new Error("Printer Epson LQ-310 belum terdeteksi di Print Bridge");
@@ -1419,6 +1435,8 @@ async function printExistingSpkPotong(chatId, messageId, potId) {
     );
   } catch (e) {
     await editMsg(chatId, messageId, `❌ Gagal cetak SPK Potong: <code>${escHtml(e.message)}</code>`);
+  } finally {
+    inFlightPrints.delete(lockKey);
   }
 }
 
@@ -1512,25 +1530,31 @@ async function previewExistingPoJahit(chatId, messageId, poId) {
     const sb = Array.isArray(po.sizeBreakdown) ? po.sizeBreakdown : [];
     const sizeText = sb.length > 0 ? sb.map((x) => `${x.size}:${x.jumlah}`).join(" · ") : "-";
     const paperLbl = cfg.paperSize === "full" ? "Full A4 / 11\"" : "Half Letter (1/2 Kertas)";
+    const docCode = po.noPo || `PO-${po.id}`;
+    const prevPrint = findLastPrintRecord(docCode);
+    const prevWarn = prevPrint
+      ? `\n⚠️ <b>PERINGATAN: <code>${escHtml(docCode)}</code> SUDAH PERNAH DICETAK</b> pada <code>${escHtml(prevPrint.at || "-")}</code>!\n<i>Hanya cetak lagi jika memang butuh salinan (kertas rusak/hilang).</i>\n`
+      : "";
 
     await editMsg(
       chatId,
       messageId,
       `📋 <b>PREVIEW CETAK PO / SPK JAHIT (EPSON LQ-310)</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `• <b>No PO</b>         : <code>${escHtml(po.noPo || `PO-${po.id}`)}</code>\n` +
+        `• <b>No PO</b>         : <code>${escHtml(docCode)}</code>\n` +
         `• <b>Vendor CMT</b>    : <b>${escHtml(vNama)}</b>\n` +
         `• <b>Model Pola</b>    : <b>${escHtml(po.model || "-")}</b>\n` +
         `• <b>Jumlah / Sisa</b> : <b>${fmtNum(tot)} pcs</b> (Sisa ${fmtNum(sisa)} pcs)\n` +
         `• <b>Target Selesai</b>: ${escHtml(po.targetSelesai || po.target_selesai || "-")}\n` +
         `• <b>Rincian Size</b>  : <code>${escHtml(sizeText)}</code>\n` +
-        `• <b>Kertas</b>        : ${paperLbl}\n` +
+        `• <b>Kertas</b>        : ${paperLbl} (<b>1× Cetak</b>)\n` +
+        prevWarn +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Apakah Anda yakin ingin <b>MENCETAK</b> SPK Jahit ini sekarang?`,
       {
         inline_keyboard: [
           [
-            { text: "✅ YES, CETAK SEKARANG", callback_data: `printpo_yes:${po.id}` },
+            { text: prevPrint ? "⚠️ YES, CETAK ULANG (COPY)" : "✅ YES, CETAK 1× SEKARANG", callback_data: `printpo_yes:${po.id}` },
             { text: "❌ NO, BATAL", callback_data: "popg:aktif:0" },
           ],
         ],
@@ -1542,7 +1566,10 @@ async function previewExistingPoJahit(chatId, messageId, poId) {
 }
 
 async function printExistingPoJahit(chatId, messageId, poId) {
-  await editMsg(chatId, messageId, `⏳ Mencetak SPK Jahit ke Epson LQ-310...`);
+  const lockKey = `po:${poId}`;
+  if (inFlightPrints.has(lockKey)) return; // Anti double-tap!
+  inFlightPrints.add(lockKey);
+  await editMsg(chatId, messageId, `⏳ Mencetak 1× SPK Jahit ke Epson LQ-310...`);
   try {
     const [master, bridge] = await Promise.all([fetchMasterData(), getBridgeStatus()]);
     if (!bridge?.detectedLq310) throw new Error("Printer Epson LQ-310 belum terdeteksi di Print Bridge");
@@ -1588,6 +1615,8 @@ async function printExistingPoJahit(chatId, messageId, poId) {
     );
   } catch (e) {
     await editMsg(chatId, messageId, `❌ Gagal cetak SPK Jahit: <code>${escHtml(e.message)}</code>`);
+  } finally {
+    inFlightPrints.delete(lockKey);
   }
 }
 
