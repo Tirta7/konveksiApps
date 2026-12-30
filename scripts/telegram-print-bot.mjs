@@ -4680,7 +4680,14 @@ async function sendWashingList(chatId, messageId = null) {
     const lines = list.slice(0, 8).map((t, i) => {
       const warnaList = Array.isArray(t.washing_warna_breakdown) ? t.washing_warna_breakdown : [];
       const warnaStr = warnaList.length
-        ? warnaList.map((w) => `${w.warna}: ${w.jumlah}`).join(", ")
+        ? warnaList
+            .map((w) => {
+              const sb = w?.size_breakdown && typeof w.size_breakdown === "object"
+                ? Object.entries(w.size_breakdown).filter(([, q]) => Number(q) > 0).map(([sz, q]) => `${sz}:${q}`).join(" ")
+                : "";
+              return `${w.warna}: ${w.jumlah}${sb ? ` (${sb})` : ""}`;
+            })
+            .join(", ")
         : "⚠️ Belum dibagi warna (Washing terkunci)";
       return (
         `${i + 1}. <code>${escHtml(t.noPo)}</code> · <b>${escHtml(t.vendor_nama)}</b>\n` +
@@ -4716,10 +4723,35 @@ async function sendWashingList(chatId, messageId = null) {
 }
 
 function parseColorBreakdownText(raw, defaultModel = "") {
-  // Contoh: "Snow Black 100, Dark Indigo 150, Light Blue 80" atau "Retro Fold: 200\nBiowash: 100"
+  // Mendukung 2 format:
+  // 1) Per-Size spesifik: "Abu Jazz: S 40 M 60 L 50, Dark Indigo: S 60 M 90 L 100"
+  // 2) Total per Warna : "Snow Black 100, Dark Indigo 150, Light Blue 80"
   const parts = String(raw || "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
   const out = [];
   for (const p of parts) {
+    // Cek format per-size: "Nama Warna: S 40 M 60 L 50" (atau "Nama Warna: S=40 M=60")
+    const colonIdx = p.indexOf(":");
+    if (colonIdx > 0) {
+      const warna = p.slice(0, colonIdx).trim();
+      const rhs = p.slice(colonIdx + 1).trim();
+      const sizePairs = [...rhs.matchAll(/([A-Za-z0-9/+-]{1,6})\s*[=:\s]\s*(\d+)/g)];
+      if (warna && sizePairs.length > 0 && !/^\d+\s*(?:pcs)?$/i.test(rhs)) {
+        const sb = {};
+        let sum = 0;
+        for (const sm of sizePairs) {
+          const sz = sm[1].toUpperCase();
+          const qty = Math.round(Number(sm[2]) || 0);
+          if (sz && qty > 0) {
+            sb[sz] = (sb[sz] || 0) + qty;
+            sum += qty;
+          }
+        }
+        if (sum > 0) {
+          out.push({ warna, model: defaultModel, jumlah: sum, size_breakdown: sb, sumber: "manual" });
+          continue;
+        }
+      }
+    }
     const m = p.match(/^(.+?)[\s:=]+(\d+)\s*(?:pcs)?$/i);
     if (m) {
       const warna = m[1].trim();
@@ -5062,7 +5094,12 @@ async function handleMessage(msg) {
     }
     wst.breakdown = parsedColors;
     wst.awaitingText = null;
-    const lines = parsedColors.map((c, i) => `${i + 1}. <b>${escHtml(c.warna)}</b>: ${fmtNum(c.jumlah)} pcs`);
+    const lines = parsedColors.map((c, i) => {
+      const sbStr = c.size_breakdown
+        ? ` (${Object.entries(c.size_breakdown).map(([sz, q]) => `${sz}:${q}`).join(" · ")})`
+        : "";
+      return `${i + 1}. <b>${escHtml(c.warna)}</b>: <b>${fmtNum(c.jumlah)} pcs</b>${escHtml(sbStr)}`;
+    });
     await sendMsg(
       chatId,
       `🎨 <b>PREVIEW PEMBAGIAN WARNA WASHING</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -5434,6 +5471,12 @@ async function handleCallback(cb) {
     if (!tf) return editMsg(chatId, messageId, "⚠️ Data kiriman Washing tidak ditemukan.");
     const kat = (Array.isArray(katRes) ? katRes : []).find((k) => String(k.nama || "").toLowerCase() === String(tf.model || "").toLowerCase());
     const opts = Array.isArray(kat?.warna_options) && kat.warna_options.length ? kat.warna_options : ["Snow Black", "Dark Indigo", "Light Blue", "Medium Blue"];
+    const tfSizes = Array.isArray(tf.sizeBreakdown) && tf.sizeBreakdown.length > 0
+      ? tf.sizeBreakdown
+      : Array.isArray(tf.po_size_breakdown)
+        ? tf.po_size_breakdown
+        : [];
+    const sizeQuotaStr = tfSizes.length > 0 ? tfSizes.map((s) => `${s.size}:${s.jumlah}`).join(" · ") : "-";
     washSessions.set(chatId, { transfer: tf, breakdown: [], awaitingText: "colors" });
     await editMsg(
       chatId,
@@ -5441,8 +5484,11 @@ async function handleCallback(cb) {
       `🎨 <b>BAGI WARNA WASHING: <code>${escHtml(tf.noPo)}</code></b>\n` +
         `• Vendor: <b>${escHtml(tf.vendor_nama)}</b> · Model: <b>${escHtml(tf.model || "-")}</b>\n` +
         `• Jumlah Kiriman: <b>${fmtNum(tf.jumlah_kirim)} pcs</b>\n` +
+        `• Kuota per Size: <code>${escHtml(sizeQuotaStr)}</code>\n` +
         `• Warna Kategori: <i>${escHtml(opts.join(", "))}</i>\n\n` +
-        `Ketik pembagian warna (contoh: <code>${escHtml(opts[0])} 100, ${escHtml(opts[1] || "Dark Indigo")} 150</code>):`,
+        `Ketik pembagian warna (bisa <b>per-size spesifik</b> atau <b>total per warna</b>):\n` +
+        `• Per-Size: <code>${escHtml(opts[0])}: S 40 M 60 L 50, ${escHtml(opts[1] || "Dark Indigo")}: S 60 M 90 L 100</code>\n` +
+        `• Total: <code>${escHtml(opts[0])} 100, ${escHtml(opts[1] || "Dark Indigo")} 150</code>`,
       { inline_keyboard: [[{ text: "❌ Batal", callback_data: "wash:cancel" }]] }
     );
     return;
@@ -5453,7 +5499,7 @@ async function handleCallback(cb) {
     await editMsg(chatId, messageId, "⏳ Menyimpan pembagian warna ke server...");
     try {
       await apiFetch("/api/produksi-transfer", {
-        method: "PUT",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: wst.transfer.id,

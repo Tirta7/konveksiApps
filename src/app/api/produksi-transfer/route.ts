@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
     const h = holdingOf(data, t);
     const isSource = !!h || isOpenPool(t);
     const reservations = isSource ? reservationsFor(data, t.id) : [];
-    return { ...t, noPo: po?.noPo || "-", model: po?.model || "-", vendor_nama: vendor?.nama || "-", progress, sisa_sizes, holding: h ? { kind: h.kind, total: h.total, sizes: h.sizes } : null, reservations, rev: Number(t.rev || 0) };
+    return { ...t, noPo: po?.noPo || "-", model: po?.model || "-", po_size_breakdown: Array.isArray(po?.sizeBreakdown) ? po.sizeBreakdown : [], vendor_nama: vendor?.nama || "-", progress, sisa_sizes, holding: h ? { kind: h.kind, total: h.total, sizes: h.sizes } : null, reservations, rev: Number(t.rev || 0) };
   }).reverse();
   return NextResponse.json(enriched);
 }
@@ -346,17 +346,33 @@ export async function PATCH(req: NextRequest) {
   const t = data.produksi_transfers[idx];
   const nowIso = new Date().toISOString();
 
-  // ── 0. ATUR PEMBAGIAN WARNA & MODEL WASHING OLEH ADMIN ──
+  // ── 0. ATUR PEMBAGIAN WARNA & MODEL WASHING OLEH ADMIN (MENDUKUNG PER-SIZE MATRIKS) ──
   if (action === "set_washing_warna") {
     const rawList = Array.isArray(body.washing_warna_breakdown) ? body.washing_warna_breakdown : [];
     const cleaned = rawList
-      .map((item: any) => ({
-        warna: String(item?.warna || "").trim(),
-        model: String(item?.model || "").trim(),
-        jumlah: Math.max(0, Math.round(Number(item?.jumlah || 0))),
-        catatan: String(item?.catatan || "").trim(),
-        sumber: item?.sumber === "marketplace_api" ? "marketplace_api" : "manual",
-      }))
+      .map((item: any) => {
+        const rawSb = item?.size_breakdown && typeof item.size_breakdown === "object" ? item.size_breakdown : null;
+        let cleanSb: Record<string, number> | undefined;
+        let sumFromSb = 0;
+        if (rawSb) {
+          const entries = Object.entries(rawSb)
+            .map(([sz, q]) => [String(sz).trim().toUpperCase(), Math.max(0, Math.round(Number(q || 0)))] as const)
+            .filter(([sz, q]) => sz && q > 0);
+          if (entries.length > 0) {
+            cleanSb = Object.fromEntries(entries);
+            sumFromSb = entries.reduce((s, [, q]) => s + q, 0);
+          }
+        }
+        const jumlah = sumFromSb > 0 ? sumFromSb : Math.max(0, Math.round(Number(item?.jumlah || 0)));
+        return {
+          warna: String(item?.warna || "").trim(),
+          model: String(item?.model || "").trim(),
+          jumlah,
+          ...(cleanSb ? { size_breakdown: cleanSb } : {}),
+          catatan: String(item?.catatan || "").trim(),
+          sumber: item?.sumber === "marketplace_api" ? "marketplace_api" : "manual",
+        };
+      })
       .filter((item: any) => item.warna && item.jumlah > 0);
 
     const totalWarna = cleaned.reduce((s: number, it: any) => s + it.jumlah, 0);
@@ -369,6 +385,32 @@ export async function PATCH(req: NextRequest) {
         { error: `Total pembagian warna (${totalWarna} pcs) melebihi jumlah kiriman (${maxKirim} pcs).` },
         { status: 400 }
       );
+    }
+
+    // Validasi kuota per-size jika transfer memiliki sizeBreakdown dan admin mengirim rincian per-size
+    const hasPerSize = cleaned.some((it: any) => it.size_breakdown && Object.keys(it.size_breakdown).length > 0);
+    const tfSizes: any[] = Array.isArray(t.sizeBreakdown) ? t.sizeBreakdown : [];
+    if (hasPerSize && tfSizes.length > 0) {
+      const quotaMap: Record<string, number> = {};
+      for (const s of tfSizes) {
+        const key = String(s?.size || "").trim().toUpperCase();
+        if (key) quotaMap[key] = (quotaMap[key] || 0) + Math.max(0, Math.round(Number(s?.jumlah || 0)));
+      }
+      const usedPerSize: Record<string, number> = {};
+      for (const it of cleaned) {
+        if (!it.size_breakdown) continue;
+        for (const [sz, qty] of Object.entries(it.size_breakdown as Record<string, number>)) {
+          usedPerSize[sz] = (usedPerSize[sz] || 0) + Number(qty || 0);
+        }
+      }
+      for (const [sz, usedQty] of Object.entries(usedPerSize)) {
+        if (quotaMap[sz] !== undefined && usedQty > quotaMap[sz]) {
+          return NextResponse.json(
+            { error: `Total warna untuk size ${sz} (${usedQty} pcs) melebihi kuota kiriman (${quotaMap[sz]} pcs).` },
+            { status: 400 }
+          );
+        }
+      }
     }
 
     t.washing_warna_breakdown = cleaned;

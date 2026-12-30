@@ -217,7 +217,8 @@ export default function AlurProduksiPage() {
   // Modal Atur Pembagian Warna & Model Washing
   const [kategoriList, setKategoriList] = useState<any[]>([]);
   const [washingWarnaModal, setWashingWarnaModal] = useState<{ tf: any; po: any } | null>(null);
-  const [washingWarnaRows, setWashingWarnaRows] = useState<{ warna: string; model: string; jumlah: string; catatan: string }[]>([]);
+  const [washingWarnaMode, setWashingWarnaMode] = useState<"matrix" | "simple">("matrix");
+  const [washingWarnaRows, setWashingWarnaRows] = useState<{ warna: string; model: string; jumlah: string; sizes: Record<string, string>; catatan: string }[]>([]);
   const [washingWarnaCatatan, setWashingWarnaCatatan] = useState("");
   const [savingWashingWarna, setSavingWashingWarna] = useState(false);
 
@@ -235,16 +236,45 @@ export default function AlurProduksiPage() {
     return [];
   };
 
+  const getTransferSizeQuotas = (tf: any, po: any): { size: string; qty: number }[] => {
+    const raw: any[] =
+      Array.isArray(tf?.sizeBreakdown) && tf.sizeBreakdown.length > 0
+        ? tf.sizeBreakdown
+        : Array.isArray(po?.sizeBreakdown) && po.sizeBreakdown.length > 0
+          ? po.sizeBreakdown
+          : [];
+    const map = new Map<string, number>();
+    for (const s of raw) {
+      const sz = String(s?.size || "").trim().toUpperCase();
+      const q = Math.max(0, Math.round(Number(s?.jumlah || 0)));
+      if (sz && q > 0) map.set(sz, (map.get(sz) || 0) + q);
+    }
+    return [...map.entries()].map(([size, qty]) => ({ size, qty }));
+  };
+
   const openWashingWarnaModal = (tf: any, po: any) => {
+    const quotas = getTransferSizeQuotas(tf, po);
     const existing = Array.isArray(tf.washing_warna_breakdown) ? tf.washing_warna_breakdown : [];
+    const hasExistingMatrix = existing.some((w: any) => w?.size_breakdown && Object.keys(w.size_breakdown).length > 0);
+    setWashingWarnaMode(quotas.length > 0 && (existing.length === 0 || hasExistingMatrix) ? "matrix" : "simple");
+
     if (existing.length > 0) {
       setWashingWarnaRows(
-        existing.map((w: any) => ({
-          warna: String(w.warna || ""),
-          model: String(w.model || po?.model || ""),
-          jumlah: String(w.jumlah || ""),
-          catatan: String(w.catatan || ""),
-        }))
+        existing.map((w: any) => {
+          const sizesObj: Record<string, string> = {};
+          if (w?.size_breakdown && typeof w.size_breakdown === "object") {
+            for (const [k, v] of Object.entries(w.size_breakdown)) {
+              sizesObj[String(k).toUpperCase()] = Number(v || 0) > 0 ? String(v) : "";
+            }
+          }
+          return {
+            warna: String(w.warna || ""),
+            model: String(w.model || po?.model || ""),
+            jumlah: String(w.jumlah || ""),
+            sizes: sizesObj,
+            catatan: String(w.catatan || ""),
+          };
+        })
       );
     } else {
       const katColors = getKategoriColorsForModel(po?.model);
@@ -254,18 +284,39 @@ export default function AlurProduksiPage() {
         .filter(Boolean);
       const seedColors = katColors.length > 0 ? katColors : poColors;
       if (seedColors.length > 0) {
-        const total = Number(tf.jumlah_kirim || 0);
-        const base = Math.floor(total / seedColors.length);
-        let rem = total - base * seedColors.length;
-        setWashingWarnaRows(
-          seedColors.map((c) => {
-            const q = base + (rem > 0 ? 1 : 0);
-            if (rem > 0) rem -= 1;
-            return { warna: c, model: po?.model || "", jumlah: q > 0 ? String(q) : "", catatan: "" };
-          })
-        );
+        if (quotas.length > 0) {
+          const perColorSizes: Record<string, string>[] = seedColors.map(() => ({}));
+          for (const q of quotas) {
+            const base = Math.floor(q.qty / seedColors.length);
+            let rem = q.qty - base * seedColors.length;
+            seedColors.forEach((_, idx) => {
+              const v = base + (rem > 0 ? 1 : 0);
+              if (rem > 0) rem -= 1;
+              perColorSizes[idx][q.size] = v > 0 ? String(v) : "";
+            });
+          }
+          setWashingWarnaRows(
+            seedColors.map((c, idx) => {
+              const rowTot = Object.values(perColorSizes[idx]).reduce((s, v) => s + (Number(v) || 0), 0);
+              return { warna: c, model: po?.model || "", jumlah: rowTot > 0 ? String(rowTot) : "", sizes: perColorSizes[idx], catatan: "" };
+            })
+          );
+        } else {
+          const total = Number(tf.jumlah_kirim || 0);
+          const base = Math.floor(total / seedColors.length);
+          let rem = total - base * seedColors.length;
+          setWashingWarnaRows(
+            seedColors.map((c) => {
+              const q = base + (rem > 0 ? 1 : 0);
+              if (rem > 0) rem -= 1;
+              return { warna: c, model: po?.model || "", jumlah: q > 0 ? String(q) : "", sizes: {}, catatan: "" };
+            })
+          );
+        }
       } else {
-        setWashingWarnaRows([{ warna: "", model: po?.model || "", jumlah: String(tf.jumlah_kirim || ""), catatan: "" }]);
+        const initSizes: Record<string, string> = {};
+        for (const q of quotas) initSizes[q.size] = String(q.qty);
+        setWashingWarnaRows([{ warna: "", model: po?.model || "", jumlah: String(tf.jumlah_kirim || ""), sizes: initSizes, catatan: "" }]);
       }
     }
     setWashingWarnaCatatan(tf.washing_warna_catatan || "");
@@ -275,15 +326,41 @@ export default function AlurProduksiPage() {
   const handleSaveWashingWarna = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!washingWarnaModal) return;
-    const { tf } = washingWarnaModal;
+    const { tf, po } = washingWarnaModal;
+    const quotas = getTransferSizeQuotas(tf, po);
+    const useMatrix = washingWarnaMode === "matrix" && quotas.length > 0;
+
     const cleaned = washingWarnaRows
-      .map((r) => ({
-        warna: r.warna.trim(),
-        model: r.model.trim(),
-        jumlah: Math.max(0, Math.round(Number(r.jumlah || 0))),
-        catatan: r.catatan.trim(),
-      }))
+      .map((r) => {
+        if (useMatrix) {
+          const sb: Record<string, number> = {};
+          let rowSum = 0;
+          for (const q of quotas) {
+            const val = Math.max(0, Math.round(Number(r.sizes?.[q.size] || 0)));
+            if (val > 0) {
+              sb[q.size] = val;
+              rowSum += val;
+            }
+          }
+          return {
+            warna: r.warna.trim(),
+            model: r.model.trim(),
+            jumlah: rowSum,
+            size_breakdown: sb,
+            catatan: r.catatan.trim(),
+            sumber: "manual",
+          };
+        }
+        return {
+          warna: r.warna.trim(),
+          model: r.model.trim(),
+          jumlah: Math.max(0, Math.round(Number(r.jumlah || 0))),
+          catatan: r.catatan.trim(),
+          sumber: "manual",
+        };
+      })
       .filter((r) => r.warna && r.jumlah > 0);
+
     const total = cleaned.reduce((s, r) => s + r.jumlah, 0);
     const maxKirim = Number(tf.jumlah_kirim || 0);
     if (cleaned.length === 0 || total <= 0) {
@@ -293,6 +370,15 @@ export default function AlurProduksiPage() {
     if (maxKirim > 0 && total > maxKirim) {
       toast.error(`Total warna (${total} pcs) melebihi jumlah kiriman (${maxKirim} pcs).`);
       return;
+    }
+    if (useMatrix) {
+      for (const q of quotas) {
+        const used = cleaned.reduce((s, r: any) => s + Number(r.size_breakdown?.[q.size] || 0), 0);
+        if (used > q.qty) {
+          toast.error(`Total warna untuk size ${q.size} (${used} pcs) melebihi kuota (${q.qty} pcs).`);
+          return;
+        }
+      }
     }
     setSavingWashingWarna(true);
     try {
@@ -2925,11 +3011,20 @@ export default function AlurProduksiPage() {
                                           if (wTotal > 0) {
                                             return (
                                               <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
-                                                {wList.map((w, wi) => (
-                                                  <span key={wi} style={{ fontSize: 9.5, fontWeight: 800, background: "#E0F2FE", color: "#0369A1", border: "1px solid #BAE6FD", padding: "1px 6px", borderRadius: 4 }}>
-                                                    🎨 {w.warna}: {w.jumlah} pcs
-                                                  </span>
-                                                ))}
+                                                {wList.map((w, wi) => {
+                                                  const sbStr =
+                                                    w?.size_breakdown && typeof w.size_breakdown === "object"
+                                                      ? Object.entries(w.size_breakdown)
+                                                          .filter(([, q]) => Number(q || 0) > 0)
+                                                          .map(([sz, q]) => `${sz}:${q}`)
+                                                          .join(" ")
+                                                      : "";
+                                                  return (
+                                                    <span key={wi} style={{ fontSize: 9.5, fontWeight: 800, background: "#E0F2FE", color: "#0369A1", border: "1px solid #BAE6FD", padding: "1px 6px", borderRadius: 4 }}>
+                                                      🎨 {w.warna}: {w.jumlah} pcs{sbStr ? ` (${sbStr})` : ""}
+                                                    </span>
+                                                  );
+                                                })}
                                               </div>
                                             );
                                           }
@@ -4196,12 +4291,25 @@ export default function AlurProduksiPage() {
         </div>
       )}
 
-      {/* Modal Atur Pembagian Warna & Model Washing */}
+      {/* Modal Atur Pembagian Warna & Model Washing (Matriks Warna x Size & Cepat) */}
       {washingWarnaModal && (() => {
         const { tf, po } = washingWarnaModal;
         const maxKirim = Number(tf.jumlah_kirim || 0);
-        const totalAlloc = washingWarnaRows.reduce((s, r) => s + (Math.round(Number(r.jumlah || 0)) || 0), 0);
+        const quotas = getTransferSizeQuotas(tf, po);
+        const isMatrix = washingWarnaMode === "matrix" && quotas.length > 0;
+        const rowTotals = washingWarnaRows.map((r) =>
+          isMatrix
+            ? quotas.reduce((s, q) => s + Math.max(0, Math.round(Number(r.sizes?.[q.size] || 0))), 0)
+            : Math.max(0, Math.round(Number(r.jumlah || 0)))
+        );
+        const totalAlloc = rowTotals.reduce((s, v) => s + v, 0);
         const sisaAlloc = maxKirim - totalAlloc;
+        const sizeOverflow = isMatrix
+          ? quotas.some((q) => {
+              const used = washingWarnaRows.reduce((s, r) => s + Math.max(0, Math.round(Number(r.sizes?.[q.size] || 0))), 0);
+              return used > q.qty;
+            })
+          : false;
         const vendorName = getVendorName(tf.vendor_id);
 
         return (
@@ -4210,7 +4318,7 @@ export default function AlurProduksiPage() {
             onClick={() => setWashingWarnaModal(null)}
           >
             <div
-              style={{ background: "#FFFFFF", borderRadius: 18, width: "100%", maxWidth: 680, maxHeight: "90vh", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 60px rgba(0,0,0,0.28)" }}
+              style={{ background: "#FFFFFF", borderRadius: 18, width: "100%", maxWidth: isMatrix ? 900 : 680, maxHeight: "90vh", overflow: "hidden", display: "flex", flexDirection: "column", boxShadow: "0 24px 60px rgba(0,0,0,0.28)" }}
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{ padding: "18px 22px", background: "linear-gradient(135deg, #0C4A6E 0%, #0284C7 100%)", display: "flex", justifyContent: "space-between", alignItems: "center", color: "white" }}>
@@ -4230,6 +4338,49 @@ export default function AlurProduksiPage() {
               </div>
 
               <form onSubmit={handleSaveWashingWarna} style={{ padding: 20, overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}>
+                {/* TOGGLE MODE: MATRIKS PER-SIZE vs CEPAT PER-WARNA */}
+                {quotas.length > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div style={{ display: "inline-flex", background: "#F1F5F9", padding: 3, borderRadius: 10, border: "1px solid #E2E8F0" }}>
+                      <button
+                        type="button"
+                        onClick={() => setWashingWarnaMode("matrix")}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 7,
+                          border: "none",
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          cursor: "pointer",
+                          background: isMatrix ? "#0284C7" : "transparent",
+                          color: isMatrix ? "#FFFFFF" : "#475569",
+                        }}
+                      >
+                        📊 Per Warna &amp; Size (Matriks PO Online)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWashingWarnaMode("simple")}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 7,
+                          border: "none",
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          cursor: "pointer",
+                          background: !isMatrix ? "#0284C7" : "transparent",
+                          color: !isMatrix ? "#FFFFFF" : "#475569",
+                        }}
+                      >
+                        🎨 Total per Warna (Cepat)
+                      </button>
+                    </div>
+                    <span style={{ fontSize: 11, color: "#64748B", fontWeight: 600 }}>
+                      Kuota PO: {quotas.map((q) => `${q.size}:${q.qty}`).join(" · ")}
+                    </span>
+                  </div>
+                )}
+
                 {/* PILIH CEPAT VARIASI WARNA DARI MASTER KATEGORI */}
                 {(() => {
                   const katColors = getKategoriColorsForModel(po?.model);
@@ -4258,12 +4409,11 @@ export default function AlurProduksiPage() {
                                     }
                                   } else {
                                     setWashingWarnaRows((prev) => {
-                                      // Replace first empty row if any, otherwise append
                                       const emptyIdx = prev.findIndex((r) => !r.warna.trim());
                                       if (emptyIdx !== -1) {
                                         return prev.map((r, i) => (i === emptyIdx ? { ...r, warna: w } : r));
                                       }
-                                      return [...prev, { warna: w, model: po?.model || "", jumlah: sisaAlloc > 0 ? String(sisaAlloc) : "", catatan: "" }];
+                                      return [...prev, { warna: w, model: po?.model || "", jumlah: !isMatrix && sisaAlloc > 0 ? String(sisaAlloc) : "", sizes: {}, catatan: "" }];
                                     });
                                   }
                                 }}
@@ -4298,33 +4448,52 @@ export default function AlurProduksiPage() {
                   ))}
                 </datalist>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, background: sisaAlloc < 0 ? "#FEF2F2" : sisaAlloc === 0 ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${sisaAlloc < 0 ? "#FECACA" : sisaAlloc === 0 ? "#A7F3D0" : "#FDE68A"}`, fontSize: 12 }}>
-                  <div style={{ fontWeight: 800, color: sisaAlloc < 0 ? "#DC2626" : sisaAlloc === 0 ? "#047857" : "#B45309" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 12px", borderRadius: 10, background: sisaAlloc < 0 || sizeOverflow ? "#FEF2F2" : sisaAlloc === 0 ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${sisaAlloc < 0 || sizeOverflow ? "#FECACA" : sisaAlloc === 0 ? "#A7F3D0" : "#FDE68A"}`, fontSize: 12 }}>
+                  <div style={{ fontWeight: 800, color: sisaAlloc < 0 || sizeOverflow ? "#DC2626" : sisaAlloc === 0 ? "#047857" : "#B45309" }}>
                     Teralokasi: {totalAlloc.toLocaleString("id-ID")} / {maxKirim.toLocaleString("id-ID")} pcs
-                    {sisaAlloc > 0 ? ` (Sisa ${sisaAlloc.toLocaleString("id-ID")} pcs)` : sisaAlloc < 0 ? ` (Kelebihan ${Math.abs(sisaAlloc)} pcs!)` : " ✓ Pas 100%"}
+                    {sizeOverflow ? " · ⚠️ Ada size melebihi kuota!" : sisaAlloc > 0 ? ` (Sisa ${sisaAlloc.toLocaleString("id-ID")} pcs)` : sisaAlloc < 0 ? ` (Kelebihan ${Math.abs(sisaAlloc)} pcs!)` : " ✓ Pas 100%"}
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"
                       onClick={() => {
                         const validCount = washingWarnaRows.length || 1;
-                        const base = Math.floor(maxKirim / validCount);
-                        let rem = maxKirim - base * validCount;
-                        setWashingWarnaRows((prev) =>
-                          prev.map((r) => {
-                            const q = base + (rem > 0 ? 1 : 0);
-                            if (rem > 0) rem -= 1;
-                            return { ...r, jumlah: String(q) };
-                          })
-                        );
+                        if (isMatrix) {
+                          const nextSizes: Record<string, string>[] = washingWarnaRows.map(() => ({}));
+                          for (const q of quotas) {
+                            const base = Math.floor(q.qty / validCount);
+                            let rem = q.qty - base * validCount;
+                            washingWarnaRows.forEach((_, idx) => {
+                              const v = base + (rem > 0 ? 1 : 0);
+                              if (rem > 0) rem -= 1;
+                              nextSizes[idx][q.size] = v > 0 ? String(v) : "";
+                            });
+                          }
+                          setWashingWarnaRows((prev) =>
+                            prev.map((r, idx) => {
+                              const rowSum = Object.values(nextSizes[idx]).reduce((s, v) => s + (Number(v) || 0), 0);
+                              return { ...r, sizes: nextSizes[idx], jumlah: String(rowSum) };
+                            })
+                          );
+                        } else {
+                          const base = Math.floor(maxKirim / validCount);
+                          let rem = maxKirim - base * validCount;
+                          setWashingWarnaRows((prev) =>
+                            prev.map((r) => {
+                              const q = base + (rem > 0 ? 1 : 0);
+                              if (rem > 0) rem -= 1;
+                              return { ...r, jumlah: String(q) };
+                            })
+                          );
+                        }
                       }}
                       style={{ fontSize: 11, fontWeight: 800, padding: "4px 9px", borderRadius: 6, border: "1px solid #93C5FD", background: "#EFF6FF", color: "#1D4ED8", cursor: "pointer" }}
                     >
-                      ⚖️ Bagi Rata
+                      ⚖️ {isMatrix ? "Bagi Rata per Size" : "Bagi Rata"}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setWashingWarnaRows((prev) => [...prev, { warna: "", model: po?.model || "", jumlah: sisaAlloc > 0 ? String(sisaAlloc) : "", catatan: "" }])}
+                      onClick={() => setWashingWarnaRows((prev) => [...prev, { warna: "", model: po?.model || "", jumlah: !isMatrix && sisaAlloc > 0 ? String(sisaAlloc) : "", sizes: {}, catatan: "" }])}
                       style={{ fontSize: 11, fontWeight: 800, padding: "4px 9px", borderRadius: 6, border: "1px solid #A7F3D0", background: "#ECFDF5", color: "#047857", cursor: "pointer" }}
                     >
                       + Tambah Warna
@@ -4332,65 +4501,157 @@ export default function AlurProduksiPage() {
                   </div>
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {washingWarnaRows.map((row, idx) => (
-                    <div key={idx} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.1fr 90px 1.2fr 28px", gap: 8, alignItems: "center", background: "#F8FAFC", padding: "8px 10px", borderRadius: 10, border: "1px solid #E2E8F0" }}>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Varian Warna (mis. Raw Denim)"
-                        value={row.warna}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, warna: v } : x)));
-                        }}
-                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 700 }}
-                      />
-                      <input
-                        type="text"
-                        list="washing-kategori-models"
-                        placeholder="Model / Pola"
-                        value={row.model}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, model: v } : x)));
-                        }}
-                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12 }}
-                      />
-                      <input
-                        type="number"
-                        min={1}
-                        required
-                        placeholder="Pcs"
-                        value={row.jumlah}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, jumlah: v } : x)));
-                        }}
-                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 800, textAlign: "right" }}
-                      />
-                      <input
-                        type="text"
-                        placeholder="Catatan warna (opsional)"
-                        value={row.catatan}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, catatan: v } : x)));
-                        }}
-                        style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 11.5 }}
-                      />
-                      {washingWarnaRows.length > 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => setWashingWarnaRows((prev) => prev.filter((_, i) => i !== idx))}
-                          style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", padding: 4 }}
-                        >
-                          <X size={15} />
-                        </button>
-                      ) : <span />}
-                    </div>
-                  ))}
-                </div>
+                {isMatrix ? (
+                  <div style={{ overflowX: "auto", borderRadius: 12, border: "1px solid #CBD5E1" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ background: "#F1F5F9", borderBottom: "1px solid #CBD5E1" }}>
+                          <th style={{ textAlign: "left", padding: "8px 10px", fontWeight: 800, color: "#334155", minWidth: 150 }}>Varian Warna</th>
+                          {quotas.map((q) => (
+                            <th key={q.size} style={{ textAlign: "center", padding: "8px 6px", fontWeight: 800, color: "#0F172A", minWidth: 66 }}>
+                              <div>{q.size}</div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: "#64748B" }}>Kuota: {q.qty}</div>
+                            </th>
+                          ))}
+                          <th style={{ textAlign: "right", padding: "8px 10px", fontWeight: 800, color: "#0369A1", minWidth: 70 }}>Total</th>
+                          <th style={{ width: 30 }} />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {washingWarnaRows.map((row, idx) => (
+                          <tr key={idx} style={{ borderBottom: "1px solid #E2E8F0", background: idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC" }}>
+                            <td style={{ padding: "6px 8px" }}>
+                              <input
+                                type="text"
+                                required
+                                placeholder="Nama Warna (mis. Abu Jazz)"
+                                value={row.warna}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, warna: v } : x)));
+                                }}
+                                style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 12, fontWeight: 700, boxSizing: "border-box" }}
+                              />
+                            </td>
+                            {quotas.map((q) => (
+                              <td key={q.size} style={{ padding: "6px 4px", textAlign: "center" }}>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={q.qty}
+                                  placeholder="0"
+                                  value={row.sizes?.[q.size] ?? ""}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setWashingWarnaRows((prev) =>
+                                      prev.map((x, i) => {
+                                        if (i !== idx) return x;
+                                        const nextSz = { ...(x.sizes || {}), [q.size]: v };
+                                        const sum = quotas.reduce((s, qt) => s + Math.max(0, Math.round(Number(nextSz[qt.size] || 0))), 0);
+                                        return { ...x, sizes: nextSz, jumlah: String(sum) };
+                                      })
+                                    );
+                                  }}
+                                  style={{ width: 58, padding: "6px 4px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 12, fontWeight: 800, textAlign: "center" }}
+                                />
+                              </td>
+                            ))}
+                            <td style={{ padding: "6px 10px", textAlign: "right", fontWeight: 900, color: "#0369A1" }}>
+                              {rowTotals[idx].toLocaleString("id-ID")}
+                            </td>
+                            <td style={{ textAlign: "center" }}>
+                              {washingWarnaRows.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWashingWarnaRows((prev) => prev.filter((_, i) => i !== idx))}
+                                  style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", padding: 4 }}
+                                >
+                                  <X size={14} />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr style={{ background: "#F8FAFC", borderTop: "2px solid #CBD5E1", fontWeight: 900 }}>
+                          <td style={{ padding: "8px 10px", color: "#334155", fontSize: 11.5 }}>Terbagi / Kuota</td>
+                          {quotas.map((q) => {
+                            const used = washingWarnaRows.reduce((s, r) => s + Math.max(0, Math.round(Number(r.sizes?.[q.size] || 0))), 0);
+                            const colColor = used > q.qty ? "#DC2626" : used === q.qty ? "#047857" : "#B45309";
+                            return (
+                              <td key={q.size} style={{ textAlign: "center", padding: "8px 4px", fontSize: 11, color: colColor }}>
+                                {used}/{q.qty} {used === q.qty ? "✓" : used > q.qty ? "⚠️" : ""}
+                              </td>
+                            );
+                          })}
+                          <td style={{ textAlign: "right", padding: "8px 10px", fontSize: 12, color: sisaAlloc < 0 || sizeOverflow ? "#DC2626" : sisaAlloc === 0 ? "#047857" : "#B45309" }}>
+                            {totalAlloc}/{maxKirim}
+                          </td>
+                          <td />
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {washingWarnaRows.map((row, idx) => (
+                      <div key={idx} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.1fr 90px 1.2fr 28px", gap: 8, alignItems: "center", background: "#F8FAFC", padding: "8px 10px", borderRadius: 10, border: "1px solid #E2E8F0" }}>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Varian Warna (mis. Raw Denim)"
+                          value={row.warna}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, warna: v } : x)));
+                          }}
+                          style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 700 }}
+                        />
+                        <input
+                          type="text"
+                          list="washing-kategori-models"
+                          placeholder="Model / Pola"
+                          value={row.model}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, model: v } : x)));
+                          }}
+                          style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12 }}
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          placeholder="Pcs"
+                          value={row.jumlah}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, jumlah: v } : x)));
+                          }}
+                          style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 12.5, fontWeight: 800, textAlign: "right" }}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Catatan warna (opsional)"
+                          value={row.catatan}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setWashingWarnaRows((prev) => prev.map((x, i) => (i === idx ? { ...x, catatan: v } : x)));
+                          }}
+                          style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid #CBD5E1", fontSize: 11.5 }}
+                        />
+                        {washingWarnaRows.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setWashingWarnaRows((prev) => prev.filter((_, i) => i !== idx))}
+                            style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", padding: 4 }}
+                          >
+                            <X size={15} />
+                          </button>
+                        ) : <span />}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 <div>
                   <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: "#475569", marginBottom: 4 }}>
@@ -4415,7 +4676,7 @@ export default function AlurProduksiPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0}
+                    disabled={savingWashingWarna || sisaAlloc < 0 || sizeOverflow || totalAlloc <= 0}
                     style={{
                       padding: "9px 18px",
                       borderRadius: 9,
@@ -4424,8 +4685,8 @@ export default function AlurProduksiPage() {
                       color: "#FFFFFF",
                       fontSize: 12.5,
                       fontWeight: 800,
-                      cursor: savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0 ? "not-allowed" : "pointer",
-                      opacity: savingWashingWarna || sisaAlloc < 0 || totalAlloc <= 0 ? 0.6 : 1,
+                      cursor: savingWashingWarna || sisaAlloc < 0 || sizeOverflow || totalAlloc <= 0 ? "not-allowed" : "pointer",
+                      opacity: savingWashingWarna || sisaAlloc < 0 || sizeOverflow || totalAlloc <= 0 ? 0.6 : 1,
                     }}
                   >
                     {savingWashingWarna ? "Menyimpan..." : "Simpan & Buka Akses Mulai Washing"}

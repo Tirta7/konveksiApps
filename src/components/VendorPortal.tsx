@@ -2171,40 +2171,118 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                                 </span>
                               )}
                             </div>
-                            {warnaTotal > 0 ? (
-                              <>
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                  {warnaList.map((w, wIdx) => (
-                                    <div
-                                      key={wIdx}
-                                      style={{
-                                        background: "#0F172A",
-                                        border: "1px solid #334155",
-                                        borderRadius: 8,
-                                        padding: "5px 10px",
-                                        fontSize: 11.5,
-                                        color: "#F8FAFC",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: 6,
-                                      }}
-                                    >
-                                      <span style={{ fontWeight: 800, color: "#38BDF8" }}>{w.warna}</span>
-                                      {w.model && w.model !== po.model && (
-                                        <span style={{ fontSize: 10.5, color: "#94A3B8" }}>({w.model})</span>
-                                      )}
-                                      <strong style={{ color: "#34D399" }}>{Number(w.jumlah || 0).toLocaleString("id-ID")} pcs</strong>
-                                      {w.catatan && <span style={{ fontSize: 10, color: "#CBD5E1" }}>· {w.catatan}</span>}
+                            {warnaTotal > 0 ? (() => {
+                              // Kumpulkan semua kolom size unik bila admin membagi warna per-size spesifik
+                              const poSizeOrder = Array.isArray(po.sizeBreakdown)
+                                ? po.sizeBreakdown.map((s: any) => String(s?.size || "").trim().toUpperCase()).filter(Boolean)
+                                : [];
+                              const matrixSizesSet = new Set<string>();
+                              for (const w of warnaList) {
+                                if (w?.size_breakdown && typeof w.size_breakdown === "object") {
+                                  for (const [sz, q] of Object.entries(w.size_breakdown)) {
+                                    if (Number(q || 0) > 0) matrixSizesSet.add(String(sz).trim().toUpperCase());
+                                  }
+                                }
+                              }
+                              const matrixSizes = [
+                                ...poSizeOrder.filter((sz: string) => matrixSizesSet.has(sz)),
+                                ...[...matrixSizesSet].filter((sz) => !poSizeOrder.includes(sz)),
+                              ];
+
+                              return (
+                                <>
+                                  {matrixSizes.length > 0 ? (
+                                    <div style={{ overflowX: "auto", borderRadius: 8, border: "1px solid #334155", background: "#0F172A" }}>
+                                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5, color: "#F8FAFC" }}>
+                                        <thead>
+                                          <tr style={{ background: "rgba(30, 41, 59, 0.9)", borderBottom: "1px solid #334155" }}>
+                                            <th style={{ textAlign: "left", padding: "7px 10px", fontWeight: 800, color: "#94A3B8" }}>WARNA WASHING</th>
+                                            {matrixSizes.map((sz) => (
+                                              <th key={sz} style={{ textAlign: "center", padding: "7px 8px", fontWeight: 800, color: "#CBD5E1", minWidth: 42 }}>{sz}</th>
+                                            ))}
+                                            <th style={{ textAlign: "right", padding: "7px 10px", fontWeight: 800, color: "#34D399" }}>TOTAL</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {warnaList.map((w, wIdx) => {
+                                            const sb = w?.size_breakdown && typeof w.size_breakdown === "object" ? w.size_breakdown : {};
+                                            return (
+                                              <tr key={wIdx} style={{ borderBottom: "1px solid rgba(51, 65, 85, 0.6)" }}>
+                                                <td style={{ padding: "7px 10px", fontWeight: 800, color: "#38BDF8" }}>
+                                                  {w.warna}
+                                                  {w.model && w.model !== po.model && (
+                                                    <span style={{ fontSize: 10, color: "#94A3B8", marginLeft: 5 }}>({w.model})</span>
+                                                  )}
+                                                  {w.catatan && (
+                                                    <div style={{ fontSize: 10, fontWeight: 500, color: "#94A3B8", marginTop: 1 }}>{w.catatan}</div>
+                                                  )}
+                                                </td>
+                                                {matrixSizes.map((sz) => {
+                                                  const q = Number(sb[sz] || 0);
+                                                  return (
+                                                    <td key={sz} style={{ textAlign: "center", padding: "7px 8px", fontWeight: q > 0 ? 800 : 400, color: q > 0 ? "#F8FAFC" : "#475569" }}>
+                                                      {q > 0 ? q.toLocaleString("id-ID") : "—"}
+                                                    </td>
+                                                  );
+                                                })}
+                                                <td style={{ textAlign: "right", padding: "7px 10px", fontWeight: 900, color: "#34D399" }}>
+                                                  {Number(w.jumlah || 0).toLocaleString("id-ID")} pcs
+                                                </td>
+                                              </tr>
+                                            );
+                                          })}
+                                          <tr style={{ background: "rgba(15, 23, 42, 0.95)", fontWeight: 900 }}>
+                                            <td style={{ padding: "7px 10px", color: "#CBD5E1" }}>TOTAL</td>
+                                            {matrixSizes.map((sz) => {
+                                              const colTot = warnaList.reduce((s, w) => s + Number(w?.size_breakdown?.[sz] || 0), 0);
+                                              return (
+                                                <td key={sz} style={{ textAlign: "center", padding: "7px 8px", color: "#38BDF8" }}>
+                                                  {colTot.toLocaleString("id-ID")}
+                                                </td>
+                                              );
+                                            })}
+                                            <td style={{ textAlign: "right", padding: "7px 10px", color: "#34D399" }}>
+                                              {warnaTotal.toLocaleString("id-ID")} pcs
+                                            </td>
+                                          </tr>
+                                        </tbody>
+                                      </table>
                                     </div>
-                                  ))}
-                                </div>
-                                {po.washing_warna_catatan && (
-                                  <div style={{ marginTop: 6, fontSize: 11, color: "#CBD5E1" }}>
-                                    <strong>Catatan Admin:</strong> {po.washing_warna_catatan}
-                                  </div>
-                                )}
-                              </>
-                            ) : (
+                                  ) : (
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                      {warnaList.map((w, wIdx) => (
+                                        <div
+                                          key={wIdx}
+                                          style={{
+                                            background: "#0F172A",
+                                            border: "1px solid #334155",
+                                            borderRadius: 8,
+                                            padding: "5px 10px",
+                                            fontSize: 11.5,
+                                            color: "#F8FAFC",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: 6,
+                                          }}
+                                        >
+                                          <span style={{ fontWeight: 800, color: "#38BDF8" }}>{w.warna}</span>
+                                          {w.model && w.model !== po.model && (
+                                            <span style={{ fontSize: 10.5, color: "#94A3B8" }}>({w.model})</span>
+                                          )}
+                                          <strong style={{ color: "#34D399" }}>{Number(w.jumlah || 0).toLocaleString("id-ID")} pcs</strong>
+                                          {w.catatan && <span style={{ fontSize: 10, color: "#CBD5E1" }}>· {w.catatan}</span>}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {po.washing_warna_catatan && (
+                                    <div style={{ marginTop: 6, fontSize: 11, color: "#CBD5E1" }}>
+                                      <strong>Catatan Admin:</strong> {po.washing_warna_catatan}
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })() : (
                               <div style={{ fontSize: 11.5, color: "#FDE68A", lineHeight: 1.45 }}>
                                 {!isReceived
                                   ? "Klik tombol 'Barang Diterima' setelah barang fisik sampai di lokasi Washing. Tombol Mulai Mengerjakan akan aktif otomatis setelah Admin membagikan rincian warna."
