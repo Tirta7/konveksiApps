@@ -750,7 +750,7 @@ async function renderSummary(chatId, messageId, st) {
 
   // Deteksi duplikat nomor PO di rentang cetak terhadap SPK Potong (Draft/Terbit) & Antrean Cetak
   const potList = Array.isArray(st.master?.potList) ? st.master.potList : [];
-  const qItems = Array.isArray(qRes?.items) ? qRes.items : [];
+  const qItems = Array.isArray(qRes?.queue) ? qRes.queue : Array.isArray(qRes?.items) ? qRes.items : [];
   const conflicts = [];
   for (let i = 0; i < st.qty; i++) {
     const n = st.startSeq + i;
@@ -766,6 +766,7 @@ async function renderSummary(chatId, messageId, st) {
     }
   }
   const safeNextSeq = Math.max(
+    Number(qRes?.lastPrintedNum || 0) + 1,
     Number(qRes?.nextPoNum || 0),
     ...potList.map((p) => Number(p.id || 0) + 1),
     ...qItems.map((q) => Number(q.poNum || 0) + 1),
@@ -3668,27 +3669,35 @@ async function startSpkFromCeklist(chatId, messageId = null) {
       fetchMasterData(),
       apiFetch(`/api/nota-potong-queue?_fresh=1&_t=${Date.now()}`).catch(() => ({})),
     ]);
-    const queueItems = Array.isArray(qRes?.items) ? qRes.items : [];
+    const queueItems = Array.isArray(qRes?.queue) ? qRes.queue : Array.isArray(qRes?.items) ? qRes.items : [];
     const kbRows = [];
-    for (let i = 0; i < Math.min(queueItems.length, 8); i += 2) {
+    for (let i = 0; i < Math.min(queueItems.length, 10); i += 2) {
       kbRows.push(
-        queueItems.slice(i, i + 2).map((q) => ({
-          text: `📄 ${q.noPo || formatPoNo(q.poNum)}${q.modelNama ? ` · ${String(q.modelNama).slice(0, 10)}` : ""}`,
-          callback_data: `spkdq:${q.poNum}`,
-        }))
+        queueItems.slice(i, i + 2).map((q) => {
+          const code = q.code || q.noPo || formatPoNo(q.poNum);
+          return {
+            text: `📄 ${code}${q.modelNama ? ` · ${String(q.modelNama).slice(0, 10)}` : ""}`,
+            callback_data: `spkdq:${q.poNum}`,
+          };
+        })
       );
     }
-    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+    kbRows.push([
+      { text: "🔄 Refresh Antrean", callback_data: "spkdraft:start" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
 
     const qText =
       queueItems.length > 0
-        ? `\n📋 <b>Antrean Ceklist Tercetak (${queueItems.length} PO):</b>\n` +
+        ? `\n📋 <b>Nota Kain Sudah Dicetak &amp; Belum Diinput (${queueItems.length} lembar) — Klik untuk isi otomatis:</b>\n` +
           queueItems
-            .slice(0, 8)
-            .map((q) => `• <code>${escHtml(q.noPo || formatPoNo(q.poNum))}</code> · ${escHtml(q.tukangNama || "-")} · ${escHtml(q.kainNama || "-")} (${escHtml(q.modelNama || "-")})`)
-            .join("\n") +
-          `\n\n<i>Atau klik salah satu nomor PO di bawah untuk langsung buat Preview SPK dari antrean cetak:</i>`
-        : `\n<i>(Belum ada antrean ceklist tercetak — tetap bisa langsung kirim foto Ceklist Potong!)</i>`;
+            .slice(0, 10)
+            .map((q) => {
+              const code = q.code || q.noPo || formatPoNo(q.poNum);
+              return `• <code>${escHtml(code)}</code> · ${escHtml(q.tukangNama || "-")} · ${escHtml(q.kainNama || "-")} (${escHtml(q.modelNama || "-")})`;
+            })
+            .join("\n")
+        : `\n<i>(Belum ada nota ceklist tercetak yang belum diinput — tetap bisa langsung kirim foto Ceklist Potong!)</i>`;
 
     const text =
       `📸 <b>BUAT SPK POTONG DARI FOTO CEKLIST</b>\n` +
@@ -4178,7 +4187,7 @@ async function handlePhotoMessage(msg, opts = {}) {
     ]);
     const suppliers = Array.isArray(supRes) ? supRes : [];
     const bahanList = Array.isArray(bahanRes) ? bahanRes : [];
-    const queueItems = Array.isArray(queueRes?.items) ? queueRes.items : [];
+    const queueItems = Array.isArray(queueRes?.queue) ? queueRes.queue : Array.isArray(queueRes?.items) ? queueRes.items : [];
     const activeBeli = beliSessions.get(chatId);
 
     const ctx = {
@@ -4189,11 +4198,11 @@ async function handlePhotoMessage(msg, opts = {}) {
       vendors_cmt: master.vendorList.map((v) => v.nama),
       antrean_ceklist_tercetak: queueItems.slice(0, 25).map((q) => ({
         poNum: q.poNum,
-        noPo: q.noPo,
+        noPo: q.code || q.noPo || formatPoNo(q.poNum),
         tukang: q.tukangNama,
         kain: q.kainNama,
         model: q.modelNama,
-        cmt: q.cmtNama,
+        cmt: q.cmtNama || "",
       })),
       bahan_pendukung: bahanList.slice(0, 60).map((b) => ({ id: b.id, nama: b.nama, kategori: b.kategori, satuan: b.satuan, harga: b.harga_beli })),
       sedang_input_kain: Boolean(activeBeli),
@@ -5891,8 +5900,10 @@ async function handleCallback(cb) {
       fetchMasterData(),
       apiFetch(`/api/nota-potong-queue?_fresh=1&_t=${Date.now()}`).catch(() => ({})),
     ]);
-    const qHit = (Array.isArray(qRes?.items) ? qRes.items : []).find((q) => Number(q.poNum) === poNum);
+    const qArr = Array.isArray(qRes?.queue) ? qRes.queue : Array.isArray(qRes?.items) ? qRes.items : [];
+    const qHit = qArr.find((q) => Number(q.poNum) === poNum);
     const tukang =
+      (qHit?.tukangId ? master.tukangList.find((t) => Number(t.id) === Number(qHit.tukangId)) : null) ||
       (qHit?.tukangNama
         ? master.tukangList.find((t) => String(qHit.tukangNama).toLowerCase().includes(String(t.nama || "").toLowerCase()))
         : null) || master.tukangList[0];
