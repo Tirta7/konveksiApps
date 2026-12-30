@@ -3440,6 +3440,14 @@ async function handleMessage(msg) {
     return;
   }
 
+  // Jika user mengetik perintah slash (/start, /menu, /bayar, dll.), langsung batalkan mode input teks agar tidak pernah terjebak!
+  if (text.startsWith("/")) {
+    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions]) {
+      const s = mp.get(chatId);
+      if (s && s.awaitingText) s.awaitingText = null;
+    }
+  }
+
   // Input teks untuk Bagi Warna Washing
   const wst = washSessions.get(chatId);
   if (wst?.awaitingText === "colors") {
