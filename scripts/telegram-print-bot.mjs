@@ -3888,13 +3888,16 @@ async function handlePhotoMessage(msg) {
       `  "cmt_nama": string | null,\n` +
       `  "meter_kain": number | null,\n` +
       `  "rolls_used": number[],\n` +
+      `  "tot_meter_tertulis": number | null,\n` +
+      `  "tot_pcs_tertulis": number | null,\n` +
       `  "size_breakdown": [{ "size": string, "jumlah": number }],\n` +
       `  "uncertain_sizes": [{ "size": string, "reason": string }],\n` +
       `  "ringkasan": string\n` +
       `}\n` +
       `ATURAN KHUSUS CEKLIST POTONG ("ceklist_potong"):\n` +
       `- Baca Nomor PO (ambil angkanya saja ke "po_num", misal "SJ-0544" atau "PO-POT-0544" -> 544) dan cocokkan dengan antrean_ceklist_tercetak jika ada.\n` +
-      `- Jika tukang potong menuliskan daftar panjang roll kain yang terpakai (misal 105, 112.5, 98), masukkan semua angka meteran roll tersebut ke "rolls_used".\n` +
+      `- Jika tukang potong menuliskan daftar panjang roll kain yang terpakai di baris 1..8 (misal 105, 112.5, 98), masukkan semua angka meteran roll tersebut ke "rolls_used" (JANGAN masukkan baris TOT ke rolls_used).\n` +
+      `- Jika baris "TOT" di bagian bawah tabel diisi angka total meter atau total pcs, masukkan ke "tot_meter_tertulis" dan "tot_pcs_tertulis" untuk cross-check akurasi otomatis.\n` +
       `- Baca semua baris ukuran yang ada angka pcs-nya ke "size_breakdown" (contoh: [{"size":"S","jumlah":80},{"size":"M","jumlah":120}]). Abaikan baris size yang kosong/0.\n` +
       `- Jika ada tulisan tangan jumlah pcs pada size tertentu yang buram/dicoret/ragu, masukkan ke "uncertain_sizes".\n` +
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
@@ -3975,12 +3978,26 @@ async function handlePhotoMessage(msg) {
         awaitingText: null,
         master,
       };
+      const totMeterTertulis = Number(parsed.tot_meter_tertulis || 0);
+      const totPcsTertulis = Number(parsed.tot_pcs_tertulis || 0);
+      const sumSizePcs = rawSizes.reduce((s, x) => s + Number(x.jumlah || 0), 0);
+      let totCheckLine = "";
+      if (totMeterTertulis > 0 || totPcsTertulis > 0) {
+        const mOk = !totMeterTertulis || Math.abs(totMeterTertulis - (sumRollMeter || Number(parsed.meter_kain || 0))) < 0.5;
+        const pOk = !totPcsTertulis || totPcsTertulis === sumSizePcs;
+        totCheckLine =
+          mOk && pOk
+            ? `\n✅ <b>CROSS-CHECK BARIS TOT COCOK 100%!</b>`
+            : `\n⚠️ <b>CEK SELISIH BARIS TOT:</b> Tertulis TOT ${totMeterTertulis ? `${totMeterTertulis}m` : "-"} / ${totPcsTertulis ? `${totPcsTertulis} pcs` : "-"}, terbaca ${sumRollMeter}m / ${sumSizePcs} pcs. Cek &amp; edit di preview!`;
+      }
+
       spkDraftSessions.set(chatId, dst);
       await editMsg(
         chatId,
         waitId,
         `📸 <b>Foto Ceklist Potong Terbaca!</b> (Model: <code>${escHtml(usedModel)}</code>)` +
-          (qHit ? `\n🔗 <i>Otomatis sinkron dengan antrean cetak <code>${escHtml(qHit.noPo || formatPoNo(poNum))}</code>!</i>` : "")
+          (qHit ? `\n🔗 <i>Otomatis sinkron dengan antrean cetak <code>${escHtml(qHit.noPo || formatPoNo(poNum))}</code>!</i>` : "") +
+          totCheckLine
       );
       await renderSpkDraftPreview(chatId, null, dst, "preview");
       return;

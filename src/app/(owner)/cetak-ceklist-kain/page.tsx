@@ -1169,7 +1169,7 @@ function CetakCeklistKainInner() {
               });
           });
           const totalStokM = chosenKains.reduce((s, k) => s + (Number(k.stok_meter) || 0), 0);
-          const totalRows = paperSize === "half" ? 10 : 16;
+          const totalRows = paperSize === "half" ? 8 : 14;
 
           return (
             <div
@@ -1191,7 +1191,7 @@ function CetakCeklistKainInner() {
                     <span style={{ fontSize: 14, fontWeight: 900, textTransform: "uppercase" }}>
                       {pengaturan.nama_usaha || "KONVEKSI APPS"}
                     </span>
-                    <span style={{ fontSize: 10.5, fontWeight: 900, border: "1px solid #000", padding: "1px 6px" }}>
+                    <span style={{ fontSize: 12, fontWeight: 900, border: "2px solid #000", padding: "2px 8px", letterSpacing: "0.04em" }}>
                       NO: {noPotongDisplay}
                     </span>
                   </div>
@@ -1247,22 +1247,22 @@ function CetakCeklistKainInner() {
                 <tbody>
                   {Array.from({ length: totalRows }).map((_, idx) => (
                     <tr key={idx}>
-                      <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", fontWeight: 800, fontSize: 10.5 }}>{idx + 1}</td>
                       <td style={{ border: "1px solid #000", padding: "4px 4px", textAlign: "right" }}></td>
                       <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
                       <td style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center" }}></td>
                       {activeSizes.map((sz) => (
-                        <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 22 }}></td>
+                        <td key={sz} style={{ border: "1px solid #000", padding: "4px 2px", textAlign: "center", height: 30 }}></td>
                       ))}
                     </tr>
                   ))}
                   <tr style={{ background: "#F1F5F9", fontWeight: 900 }}>
-                    <td style={{ border: "1.5px solid #000", padding: "4px 2px", textAlign: "center", fontSize: 9.5 }}>TOT</td>
-                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
-                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
-                    <td style={{ border: "1.5px solid #000", padding: "4px 4px" }}></td>
+                    <td style={{ border: "2px solid #000", padding: "5px 2px", textAlign: "center", fontSize: 10 }}>TOT</td>
+                    <td style={{ border: "2px solid #000", padding: "5px 4px", height: 28 }}></td>
+                    <td style={{ border: "2px solid #000", padding: "5px 4px" }}></td>
+                    <td style={{ border: "2px solid #000", padding: "5px 4px" }}></td>
                     {activeSizes.map((sz) => (
-                      <td key={sz} style={{ border: "1.5px solid #000", padding: "4px 2px" }}></td>
+                      <td key={sz} style={{ border: "2px solid #000", padding: "5px 2px" }}></td>
                     ))}
                   </tr>
                 </tbody>
@@ -1287,8 +1287,8 @@ function CetakCeklistKainInner() {
                 </div>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#475569", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
-                <span>Tikel = jumlah bolak-balik gelaran 1 roll kain. Serahkan ke Admin setelah potong.</span>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#334155", borderTop: "1px dotted #94A3B8", marginTop: 8, paddingTop: 4 }}>
+                <span><strong>Panduan Tulis (OCR):</strong> 1 roll/baris, angka tegak &amp; jelas, wajib isi baris <strong>TOT</strong>. Salah? Coret 1 garis, JANGAN ditimpa.</span>
                 <span>Epson LQ-310 Ready · CF {paperSize === "half" ? '9.5" × 5.5"' : '9.5" × 11"'}</span>
               </div>
             </div>

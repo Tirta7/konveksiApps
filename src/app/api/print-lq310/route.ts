@@ -784,21 +784,21 @@ function buildEscpCeklistKain(payload: {
   lines.push(`${BOLD_ON}   |  (m)   |  (Lapisan)   |     |${sizeSubHeader}${BOLD_OFF}`);
   lines.push(hrSingle);
 
-  // Cukup 10 baris di Half (5.5") agar kotak tulis tangan lega & pas 1 lembar
-  const maxRows = paperSize === "half" ? 10 : 16;
+  // 8 baris lega di Half (5.5") / 14 baris di Full (11") + nomor urut 1..N agar tulisan tangan rapi & mudah dibaca OCR!
+  const maxRows = paperSize === "half" ? 8 : 14;
   const blankSizeCells = sizeCols.map(() => " ".repeat(eachSizeW)).join("|");
 
   for (let i = 0; i < maxRows; i++) {
-    const noBlankStr = "   "; // 3 char - kolom NO dikosongkan (diisi manual)
+    const noStr = centerText(String(i + 1), 3); // 3 char - nomor baris tercetak otomatis 1..8
     const rollStr = "        "; // 8 char
     const tikelStr = "              "; // 14 char - lebar untuk tulis tikel/lapisan
     const pcsStr = "     "; // 5 char
-    lines.push(`${noBlankStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
+    lines.push(`${noStr}|${rollStr}|${tikelStr}|${pcsStr}|${blankSizeCells}`);
   }
 
-  lines.push(hrSingle);
+  lines.push(hrDouble);
   lines.push(`${BOLD_ON}TOT|        |              |     |${blankSizeCells}${BOLD_OFF}`);
-  lines.push(hrSingle);
+  lines.push(hrDouble);
 
   // TANDA TANGAN 3 PIHAK
   const colW = 32;
@@ -809,7 +809,7 @@ function buildEscpCeklistKain(payload: {
   lines.push(
     `${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}${centerText("( ................ )", colW)}`
   );
-  const footL = "Tikel = jml bolak-balik gelaran 1 roll. Serahkan ke Admin setelah potong.";
+  const footL = "Tulis angka TEGAK (1 roll/baris) & isi TOT. Salah? Coret 1 garis, JANGAN ditimpa.";
   const footR = paperSize === "half" ? "CF 9.5x5.5\"" : "CF 9.5x11\"";
   lines.push(`${padR(footL, W - footR.length)}${footR}`);
 
@@ -818,9 +818,9 @@ function buildEscpCeklistKain(payload: {
   }
 
   const targetUnits180 = paperSize === "half" ? 990 : 1980;
-  const safeContentUnits = paperSize === "half" ? 915 : 1840;
+  const safeContentUnits = paperSize === "half" ? 920 : 1850;
   const totalLines = lines.length;
-  const maxStep = paperSize === "half" ? 34 : 36; // ekstra lega untuk tulis tangan pulpen per baris!
+  const maxStep = paperSize === "half" ? 42 : 42; // ekstra lega untuk tulis tangan pulpen per baris!
   const minStep = 22;
   const step180 = Math.max(minStep, Math.min(maxStep, Math.floor(safeContentUnits / Math.max(1, totalLines))));
   const pageLengthLines = Math.max(totalLines + 1, Math.min(127, Math.round(targetUnits180 / step180)));
