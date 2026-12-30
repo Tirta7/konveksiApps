@@ -540,13 +540,10 @@ function buildMainMenuKeyboard() {
       ],
       [
         { text: "💰 Buku Hutang & Bayar", callback_data: "hutpg:0" },
-        { text: "⏰ Pengingat Deadline", callback_data: "cmd:deadline" },
-      ],
-      [
         { text: "💳 Buku Piutang", callback_data: "piupg:0" },
-        { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
       ],
       [
+        { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
         { text: "🖨️ Status Printer", callback_data: "cmd:status" },
       ],
     ],
@@ -2115,6 +2112,62 @@ async function commitBeliToServer(chatId, messageId, bst) {
 }
 
 // ── Mesin Voice Note (VN) AI Gemini (Multimodal Audio Native + Wajib Konfirmasi!) ──
+// ── Helper Gemini AI dengan Multi-Model Auto-Fallback (Anti Error "High Demand") ──
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+];
+
+async function callGeminiJson(parts, timeoutMs = 35000) {
+  let lastErr = "AI tidak mengembalikan hasil";
+  for (let round = 0; round < 2; round++) {
+    for (const model of GEMINI_FALLBACK_MODELS) {
+      try {
+        const res = await fetchWithRetry(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": cfg.geminiApiKey,
+            },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: 0.1,
+              },
+            }),
+          },
+          1,
+          timeoutMs
+        );
+        const data = await res.json().catch(() => ({}));
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        if (rawText) {
+          const clean = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+          return { parsed: JSON.parse(clean), model };
+        }
+        const errMsg = data?.error?.message || `HTTP ${res.status}`;
+        lastErr = `${model}: ${errMsg}`;
+        const retryable =
+          res.status === 429 ||
+          res.status === 503 ||
+          res.status === 500 ||
+          res.status === 404 ||
+          /high demand|overload|quota|rate|unavailable|not found/i.test(errMsg);
+        if (!retryable) throw new Error(errMsg);
+      } catch (e) {
+        lastErr = `${model}: ${e.message}`;
+      }
+    }
+    if (round === 0) await new Promise((r) => setTimeout(r, 1500));
+  }
+  throw new Error(lastErr);
+}
+
 async function handleVoiceMessage(msg) {
   const chatId = msg.chat?.id;
   if (!chatId || !isAuthorized(chatId)) return;
@@ -2203,40 +2256,13 @@ async function handleVoiceMessage(msg) {
       `- Jika user ingin mencatat biaya/pengeluaran operasional (misal "catat ongkir 250 ribu ke CMT Supri" atau "beli lakban 150 ribu"), gunakan intent "catat_pengeluaran", isi nominal_rupiah, kategori_opex (pilih dari kategori_opex), dan keterangan.\n` +
       `- Jika user bertanya bebas tentang kondisi konveksi (misal "berapa total hutang ke HW Textile?" atau "kain mana stok terbanyak?"), gunakan intent "tanya_ai" dan tulis jawaban singkat, akurat, berbasis data live di field "jawaban_ai".`;
 
-    // Semua key Google AI Studio Free Tier (baik format baru AQ.Ab8... maupun AIza...) memakai endpoint generativelanguage + header x-goog-api-key
-    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`;
-
-    const gemRes = await fetchWithRetry(
-      geminiEndpoint,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": cfg.geminiApiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: "audio/ogg", data: audioBase64 } },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.1,
-          },
-        }),
-      },
-      2,
-      25000
+    const { parsed } = await callGeminiJson(
+      [
+        { text: prompt },
+        { inline_data: { mime_type: "audio/ogg", data: audioBase64 } },
+      ],
+      28000
     );
-    const gemData = await gemRes.json().catch(() => ({}));
-    const rawJson = gemData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    if (!rawJson) throw new Error(gemData?.error?.message || "AI tidak mengembalikan hasil");
-    const parsed = JSON.parse(rawJson);
 
     const transcriptLine = `🎙️ <i>"${escHtml(parsed.transcript || "-")}"</i>\n\n`;
 
@@ -2970,7 +2996,7 @@ async function handlePhotoMessage(msg) {
     };
 
     const prompt =
-      `Baca foto nota pembelian kain / daftar roll kain ini dengan sangat teliti.\n` +
+      `Baca foto nota pembelian kain / Packing List daftar roll kain ini dengan sangat teliti (perhatikan jika foto miring/terputar 90 derajat, baca dalam orientasi tegak yang benar!).\n` +
       `Cocokkan supplier dan kain dengan daftar master:\n${JSON.stringify(ctx)}\n` +
       `Kembalikan HANYA JSON valid:\n` +
       `{\n` +
@@ -2978,33 +3004,24 @@ async function handlePhotoMessage(msg) {
       `  "kain_id": number | null,\n` +
       `  "nama_kain": string | null,\n` +
       `  "harga_meter": number | null,\n` +
+      `  "satuan": "Meter" | "Yds",\n` +
+      `  "total_roll_nota": number | null,\n` +
+      `  "total_qty_nota": number | null,\n` +
       `  "rolls": number[],\n` +
       `  "ringkasan": string\n` +
       `}\n` +
-      `Ekstrak SEMUA angka panjang meteran roll secara berurutan ke array "rolls" (ubah koma desimal menjadi titik, misal 130,8 -> 130.8). Jangan masukkan angka total/subtotal/nomor urut ke dalam array rolls.`;
+      `ATURAN WAJIB PACKING LIST:\n` +
+      `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60), baca SEMUA kolom dari No 1 sampai terakhir secara berurutan.\n` +
+      `- Ambil HANYA kolom panjang roll (Yds / Meter / Panjang), JANGAN ambil nomor urut, Lot, Grade, atau baris Ttl/Subtotal/Total Qty.\n` +
+      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dan total_qty_nota dari total yang tercetak di bawah nota untuk cross-check akurasi.`;
 
-    const gemRes = await fetchWithRetry(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.geminiApiKey },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: imgBase64 } }],
-            },
-          ],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
-        }),
-      },
-      2,
-      30000
+    const { parsed, model: usedModel } = await callGeminiJson(
+      [
+        { text: prompt },
+        { inline_data: { mime_type: "image/jpeg", data: imgBase64 } },
+      ],
+      45000
     );
-    const gemData = await gemRes.json().catch(() => ({}));
-    const rawJson = gemData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    if (!rawJson) throw new Error(gemData?.error?.message || "AI Vision tidak mengembalikan hasil");
-    const parsed = JSON.parse(rawJson);
     const rolls = (Array.isArray(parsed.rolls) ? parsed.rolls : [])
       .map((n) => Math.round(Number(n) * 100) / 100)
       .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
@@ -3014,10 +3031,25 @@ async function handlePhotoMessage(msg) {
       return;
     }
 
+    const sumRolls = Math.round(rolls.reduce((s, v) => s + v, 0) * 100) / 100;
+    const notaRoll = Number(parsed.total_roll_nota || 0);
+    const notaQty = Number(parsed.total_qty_nota || 0);
+    const satuanLbl = parsed.satuan === "Yds" ? "Yds" : "m";
+    let checkLine = `\n🤖 Model: <code>${escHtml(usedModel)}</code> · Total dibaca: <b>${rolls.length} Roll (${fmtNum(sumRolls)} ${satuanLbl})</b>`;
+    if (notaRoll > 0 || notaQty > 0) {
+      const rollOk = !notaRoll || notaRoll === rolls.length;
+      const qtyOk = !notaQty || Math.abs(notaQty - sumRolls) < 0.5;
+      if (rollOk && qtyOk) {
+        checkLine += `\n✅ <b>CROSS-CHECK NOTA COCOK 100%</b> (${notaRoll || rolls.length} Roll · ${fmtNum(notaQty || sumRolls)} ${satuanLbl})`;
+      } else {
+        checkLine += `\n⚠️ <b>CEK SELISIH OCR:</b> Di nota tertulis <b>${notaRoll || "?"} Roll / ${fmtNum(notaQty)} ${satuanLbl}</b>, terbaca <b>${rolls.length} Roll / ${fmtNum(sumRolls)} ${satuanLbl}</b>. Harap periksa ulang di preview!`;
+      }
+    }
+
     if (activeBeli) {
       activeBeli.rolls.push(...rolls);
       activeBeli.awaitingText = null;
-      await editMsg(chatId, waitId, `📸 Berhasil membaca <b>+${rolls.length} Roll</b> dari foto nota!`);
+      await editMsg(chatId, waitId, `📸 Berhasil membaca <b>+${rolls.length} Roll</b> dari foto nota!${checkLine}`);
       await renderBeliPreview(chatId, null, activeBeli, "preview");
       return;
     }
@@ -3041,7 +3073,7 @@ async function handlePhotoMessage(msg) {
       awaitingText: null,
     };
     beliSessions.set(chatId, bst);
-    await editMsg(chatId, waitId, `📸 <b>Berhasil membaca ${rolls.length} Roll dari Foto Nota!</b> Periksa detail sebelum simpan:`);
+    await editMsg(chatId, waitId, `📸 <b>Berhasil membaca ${rolls.length} Roll dari Foto Nota!</b>${checkLine}\n\nPeriksa detail sebelum simpan:`);
     await renderBeliPreview(chatId, null, bst, "preview");
   } catch (e) {
     await editMsg(chatId, waitId, `❌ Gagal membaca foto nota: <code>${escHtml(e.message)}</code>`);
