@@ -4151,13 +4151,13 @@ async function handleCallback(cb) {
     return startBeliWizard(chatId, messageId);
   }
   if (data === "beli:cancel") {
-    // Jika berasal dari Draft, hapus otomatis dari daftar draft setelah sukses simpan permanen
-    if (bst.draftId) {
-      writeBeliDrafts(readBeliDrafts().filter((d) => d.draftId !== bst.draftId));
-    }
-
     beliSessions.delete(chatId);
-    await editMsg(chatId, messageId, "❌ Input pembelian kain dibatalkan. Tidak ada data yang disimpan ke aplikasi.");
+    await editMsg(
+      chatId,
+      messageId,
+      "❌ Input pembelian kain dibatalkan. Tidak ada data yang disimpan ke aplikasi.",
+      { inline_keyboard: [[{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
+    );
     return;
   }
   if (data.startsWith("bsup:")) {
