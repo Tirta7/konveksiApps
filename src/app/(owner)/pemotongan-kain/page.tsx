@@ -443,7 +443,16 @@ export default function PemotonganKainPage() {
         body: JSON.stringify(payload)
       });
       if (res.ok) {
-        toast.success(targetStatus === "Draft" ? "Order pemotongan disimpan sebagai Draft (Roll status BOOKED)!" : "Data pemotongan berhasil disimpan & SPK diterbitkan!");
+        const resJson = await res.json().catch(() => ({}));
+        const ds = resJson?.deadlineSync;
+        if (ds && (ds.updatedPos > 0 || ds.updatedTransfers > 0)) {
+          const poListTxt = Array.isArray(ds.affectedPoNos) && ds.affectedPoNos.length ? ` (${ds.affectedPoNos.join(", ")})` : "";
+          toast.success(
+            `Data disimpan & Target Selesai otomatis disinkronkan ke ${ds.updatedPos} PO CMT${poListTxt}${ds.updatedTransfers > 0 ? ` + ${ds.updatedTransfers} transfer` : ""}!`
+          );
+        } else {
+          toast.success(targetStatus === "Draft" ? "Order pemotongan disimpan sebagai Draft (Roll status BOOKED)!" : "Data pemotongan berhasil disimpan & SPK diterbitkan!");
+        }
         if (!form.id && form.custom_po_number) {
           const usedNum = Number(form.custom_po_number);
           if (usedNum > 0) removePrintedQueueItem(usedNum);

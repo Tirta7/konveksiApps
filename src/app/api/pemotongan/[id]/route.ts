@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { readData, writeData } from "@/lib/data-store";
 import { findKainIndex, isRollUsed, syncAllKainAndRolls } from "@/lib/kain-sync";
+import { cascadeDeadlineFromPemotongan } from "@/lib/deadline-sync";
+import { emitEvent } from "@/lib/realtime-hub";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const body = await req.json();
@@ -124,10 +126,30 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     isi_per_bundle: body.isi_per_bundle !== undefined ? Number(body.isi_per_bundle) : (existingData.isi_per_bundle || 20)
   };
 
+  const oldTargetSelesai = existingData.target_selesai || null;
   data.pemotongan_kain[index] = updatedPemotongan;
+
+  // Cascade target_selesai ke semua PO CMT, po_pipeline, & produksi_transfers aktif yang terhubung!
+  let deadlineSync = null;
+  if (body.target_selesai !== undefined && (updatedPemotongan.target_selesai || null) !== oldTargetSelesai) {
+    deadlineSync = cascadeDeadlineFromPemotongan(data, id, oldTargetSelesai, updatedPemotongan.target_selesai || null);
+  }
+
   syncAllKainAndRolls(data);
   writeData(data);
-  return NextResponse.json({ success: true });
+
+  if (deadlineSync && (deadlineSync.updatedPos > 0 || deadlineSync.updatedTransfers > 0)) {
+    emitEvent("poUpdated", {
+      pemotongan_id: Number(id),
+      target_selesai: updatedPemotongan.target_selesai || null,
+      updated_pos: deadlineSync.updatedPos,
+      updated_transfers: deadlineSync.updatedTransfers,
+      affected_vendor_ids: deadlineSync.affectedVendorIds,
+      affected_po_nos: deadlineSync.affectedPoNos,
+    });
+  }
+
+  return NextResponse.json({ success: true, deadlineSync });
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {

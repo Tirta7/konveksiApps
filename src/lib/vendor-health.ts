@@ -48,7 +48,8 @@ export function computeVendorHealth(data: any, vendorId: number | string): Vendo
     activePoCount++;
     totalTerbit += terbit;
     totalSelesai += done;
-    const dl = p.targetSelesai || p.target_selesai || "";
+    const pemo = (data.pemotongan_kain || []).find((pm: any) => String(pm.id) === String(p.pemotongan_id ?? p.pemotonganId));
+    const dl = p.target_selesai || p.targetSelesai || pemo?.target_selesai || "";
     if (dl && sisa > 0) {
       const dlMs = new Date(String(dl).slice(0, 10)).getTime();
       if (!Number.isNaN(dlMs) && todayMs > dlMs) {
@@ -79,7 +80,8 @@ export function computeVendorHealth(data: any, vendorId: number | string): Vendo
     totalTerbit += terbit;
     totalSelesai += approved;
     const po = (data.po_produksi || []).find((p: any) => Number(p.id) === Number(t.po_id));
-    const dl = t.target_selesai || po?.targetSelesai || "";
+    const pemo = po ? (data.pemotongan_kain || []).find((pm: any) => String(pm.id) === String(po.pemotongan_id ?? po.pemotonganId)) : null;
+    const dl = t.target_selesai || po?.target_selesai || po?.targetSelesai || pemo?.target_selesai || "";
     if (dl && sisa > 0) {
       const dlMs = new Date(String(dl).slice(0, 10)).getTime();
       if (!Number.isNaN(dlMs) && todayMs > dlMs) {

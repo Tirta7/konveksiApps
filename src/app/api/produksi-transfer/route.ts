@@ -431,6 +431,30 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true, transfer: t });
   }
 
+  // ── 0b. UPDATE TARGET SELESAI TRANSFER (WASHING / FINISHING) ──
+  if (action === "update_target_selesai") {
+    const newTarget = body.target_selesai ? String(body.target_selesai).trim() : null;
+    t.target_selesai = newTarget;
+    data.produksi_transfers[idx] = t;
+    const keNorm = normalizeStage(t.ke);
+    for (const st of data.po_pipeline || []) {
+      if (String(st.po_id) === String(t.po_id) && normalizeStage(st.tahap) === keNorm && String(st.status || "").toLowerCase() !== "selesai") {
+        st.target_selesai = newTarget;
+      }
+    }
+    writeData(data);
+    const po = (data.po_produksi || []).find((p: any) => Number(p.id) === Number(t.po_id));
+    emitEvent("poolAllocated", {
+      transfer_id: t.id,
+      po_id: t.po_id,
+      no_po: po?.noPo || "",
+      vendor_id: t.vendor_id,
+      action: "update_target_selesai",
+      target_selesai: newTarget,
+    });
+    return NextResponse.json({ success: true, transfer: t });
+  }
+
   // ── 1. JIKA ADA RETUR PERBAIKAN (REWORK) ──
   let reworkTransferObj: any = null;
   if (retur_perbaikan && Number(retur_perbaikan.jumlah_retur) > 0) {

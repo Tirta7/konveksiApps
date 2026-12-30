@@ -3,6 +3,8 @@ export const dynamic = "force-dynamic";
 import { readData, writeData, nextId } from "@/lib/data-store";
 import { getCmtCompletion, cmtReports } from "@/lib/po-lifecycle";
 import { vendorStageSummary } from "@/lib/stock";
+import { cascadeDeadlineFromPo } from "@/lib/deadline-sync";
+import { emitEvent } from "@/lib/realtime-hub";
 import crypto from "crypto";
 import QRCode from "qrcode";
 
@@ -354,4 +356,41 @@ export async function POST(req: NextRequest) {
 
   writeData(data);
   return NextResponse.json(newPo);
+}
+
+// PATCH: Update target_selesai / catatan pada PO Jahit secara langsung & cascade ke SPK Potong, Pipeline, & Transfer aktif
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { id, target_selesai, catatan } = body || {};
+    if (!id) {
+      return NextResponse.json({ error: "ID PO wajib diisi" }, { status: 400 });
+    }
+    const data = readData();
+    const po = (data.po_produksi || []).find((p: any) => String(p.id) === String(id));
+    if (!po) {
+      return NextResponse.json({ error: "PO tidak ditemukan" }, { status: 404 });
+    }
+    if (catatan !== undefined) {
+      po.catatan = String(catatan || "");
+    }
+    let deadlineSync = null;
+    if (target_selesai !== undefined) {
+      deadlineSync = cascadeDeadlineFromPo(data, id, target_selesai, body.sync_pemotongan !== false);
+    }
+    writeData(data);
+    if (deadlineSync) {
+      emitEvent("poUpdated", {
+        po_id: Number(id),
+        no_po: po.noPo || "",
+        target_selesai: po.target_selesai || null,
+        updated_transfers: deadlineSync.updatedTransfers,
+        updated_pemotongan: deadlineSync.updatedPemotongan,
+        affected_vendor_ids: deadlineSync.affectedVendorIds,
+      });
+    }
+    return NextResponse.json({ success: true, po, deadlineSync });
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || "Gagal memperbarui PO" }, { status: 500 });
+  }
 }
