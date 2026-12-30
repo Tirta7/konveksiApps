@@ -3600,6 +3600,18 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
       : "";
 
   const poLabel = dst.custom_po_number ? formatPoNo(dst.custom_po_number) : "(Auto Nomor Berikutnya)";
+  const existingPo = dst.custom_po_number
+    ? (dst.master?.potList || []).find((p) => Number(p.id) === Number(dst.custom_po_number))
+    : null;
+  let dupBlock = "";
+  if (existingPo) {
+    const isDraftDup = String(existingPo.status || "").toLowerCase() === "draft";
+    const dupTot = (Array.isArray(existingPo.sizeBreakdown) ? existingPo.sizeBreakdown : []).reduce((s, x) => s + Number(x.jumlah || 0), 0);
+    dupBlock =
+      `\n${isDraftDup ? "🟡" : "🔴"} <b>PERINGATAN DUPLIKAT — ${escHtml(poLabel)} SUDAH ADA (${isDraftDup ? "DRAFT" : "SUDAH DITERBITKAN"})!</b>\n` +
+      `• Data tersimpan: ${escHtml(existingPo.tanggal || "-")} · <b>${escHtml(existingPo.model || "-")}</b> · ${fmtNum(dupTot || existingPo.total_pcs || 0)} pcs (${escHtml(existingPo.tukang_potong_nama || "-")})\n` +
+      `🚫 <i>Tombol Simpan dikunci otomatis agar tidak terjadi input ganda. Klik <b>🔢 Ubah No PO</b> jika ingin memakai nomor lain, atau klik <b>❌ Batal</b> jika foto ini sudah pernah diinput.</i>\n`;
+  }
   const techLines = [];
   if (dst.jenis_jahitan) techLines.push(`Jahit: ${dst.jenis_jahitan}`);
   if (dst.tipe_benang) techLines.push(`Benang: ${dst.tipe_benang}`);
@@ -3620,7 +3632,7 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
         `\n`
       : `🧷 <b>Bahan Pendukung:</b> <i>Belum dipilih (opsional — klik 🧷 Bahan Pendukung)</i>\n`;
 
-  const canSave = Boolean(dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
+  const canSave = Boolean(!existingPo && dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
   const canPublish = Boolean(canSave && effMeter > 0 && isOwner(chatId));
 
   const header =
@@ -3654,6 +3666,7 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
     `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n${sizeLines}\n` +
     bahanBlock +
     warnBlock +
+    dupBlock +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     statusNote;
 
