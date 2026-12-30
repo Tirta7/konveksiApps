@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   Zap,
   Info,
+  Lock,
   AlertOctagon,
   MessageCircle,
   RotateCcw,
@@ -978,31 +979,65 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
             </div>
           )}
 
-          <button
-            type="button"
-            className="mobile-touch-btn"
-            onClick={() => setShowRequestModal(true)}
-            style={{
-              background: isBlocked
-                ? "linear-gradient(135deg, #D97706 0%, #B45309 100%)"
-                : "linear-gradient(135deg, #10B981 0%, #059669 100%)",
-              color: "white",
-              border: "none",
-              padding: "8px 14px",
-              borderRadius: 8,
-              fontWeight: 800,
-              fontSize: 12,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              minHeight: 38,
-              boxShadow: isBlocked ? "0 4px 12px rgba(217,119,6,0.3)" : "0 4px 12px rgba(16,185,129,0.3)"
-            }}
-          >
-            <PlusCircle size={15} />
-            <span>Minta Kerjaan</span>
-          </button>
+          {(() => {
+            const isLockedZero = Boolean(bi && bi.totalJumlahTerbit > 0 && bi.overallPct === 0);
+            const tooManyPending = pendingRequests.length >= 2;
+            const disabled = isLockedZero || tooManyPending;
+            const btnLabel = isLockedZero
+              ? "Terkunci (Progres 0%)"
+              : tooManyPending
+                ? `Tunggu ACC (${pendingRequests.length} Pending)`
+                : isBlocked
+                  ? `Ajukan Dispensasi (${bi?.overallPct ?? 0}%)`
+                  : "Minta Kerjaan";
+            return (
+              <button
+                type="button"
+                className="mobile-touch-btn"
+                title={
+                  isLockedZero
+                    ? `Terkunci: Progres pekerjaan aktif masih 0% (0/${bi?.totalJumlahTerbit} pcs). Selesaikan & lapor progres dulu.`
+                    : tooManyPending
+                      ? `Masih ada ${pendingRequests.length} permohonan menunggu ACC Admin.`
+                      : undefined
+                }
+                onClick={() => {
+                  if (isLockedZero) {
+                    toast.error(`Permintaan dikunci: progres pekerjaan aktif masih 0% (0/${bi?.totalJumlahTerbit} pcs). Setor & laporkan progres dulu!`);
+                    return;
+                  }
+                  if (tooManyPending) {
+                    toast.error(`Masih ada ${pendingRequests.length} permohonan yang menunggu diproses Admin.`);
+                    return;
+                  }
+                  setShowRequestModal(true);
+                }}
+                style={{
+                  background: disabled
+                    ? "#334155"
+                    : isBlocked
+                      ? "linear-gradient(135deg, #D97706 0%, #B45309 100%)"
+                      : "linear-gradient(135deg, #10B981 0%, #059669 100%)",
+                  color: disabled ? "#94A3B8" : "white",
+                  border: disabled ? "1px solid #475569" : "none",
+                  padding: "8px 14px",
+                  borderRadius: 8,
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: disabled ? "not-allowed" : "pointer",
+                  opacity: disabled ? 0.85 : 1,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  minHeight: 38,
+                  boxShadow: disabled ? "none" : isBlocked ? "0 4px 12px rgba(217,119,6,0.3)" : "0 4px 12px rgba(16,185,129,0.3)"
+                }}
+              >
+                {disabled ? <Lock size={14} /> : <PlusCircle size={15} />}
+                <span>{btnLabel}</span>
+              </button>
+            );
+          })()}
         </div>
       </header>
 
@@ -4244,21 +4279,22 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 })()}
               </div>
 
-              {/* Step 3: Catatan */}
+              {/* Step 3: Catatan / Alasan (WAJIB >= 10 karakter jika Permohonan Dispensasi!) */}
               <div>
-                <label style={{ display: "block", fontSize: 11, fontWeight: 800, color: "#94A3B8", textTransform: "uppercase", marginBottom: 5 }}>
-                  3. Catatan / Alasan:
+                <label style={{ display: "block", fontSize: 11, fontWeight: 800, color: isBlocked ? "#FCD34D" : "#94A3B8", textTransform: "uppercase", marginBottom: 5 }}>
+                  3. {isBlocked ? "Alasan Permohonan Dispensasi (Wajib min. 10 karakter):" : "Catatan / Alasan:"} {isBlocked && <span style={{ color: "#EF4444" }}>*</span>}
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Misal: Tim siap mulai hari ini..."
+                  required={Boolean(isBlocked)}
+                  placeholder={isBlocked ? "Jelaskan alasan meminta kerjaan sebelum target tercapai (min. 10 karakter)..." : "Misal: Tim siap mulai hari ini..."}
                   value={requestForm.catatan}
                   onChange={(e) => setRequestForm({ ...requestForm, catatan: e.target.value })}
                   style={{
                     width: "100%",
                     padding: "8px 10px",
                     borderRadius: 8,
-                    border: "1px solid #334155",
+                    border: isBlocked && requestForm.catatan.trim().length < 10 ? "1.5px solid #F59E0B" : "1px solid #334155",
                     background: "#0F172A",
                     color: "white",
                     fontSize: 16, // iOS safe
@@ -4266,6 +4302,11 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                     resize: "none"
                   }}
                 />
+                {isBlocked && requestForm.catatan.trim().length < 10 && (
+                  <div style={{ fontSize: 10.5, color: "#FCD34D", marginTop: 4 }}>
+                    Ketik {10 - requestForm.catatan.trim().length} karakter lagi agar tombol Kirim aktif.
+                  </div>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
@@ -4290,11 +4331,16 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 <button
                   type="submit"
                   className="mobile-touch-btn"
-                  disabled={submitting}
+                  disabled={submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10)}
                   style={{
                     flex: 2,
                     padding: 10,
-                    background: "linear-gradient(135deg, #10B981, #059669)",
+                    background:
+                      submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10)
+                        ? "#475569"
+                        : isBlocked
+                          ? "linear-gradient(135deg, #D97706, #B45309)"
+                          : "linear-gradient(135deg, #10B981, #059669)",
                     color: "white",
                     border: "none",
                     borderRadius: 8,

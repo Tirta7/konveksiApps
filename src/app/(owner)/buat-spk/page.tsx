@@ -2653,15 +2653,28 @@ export default function BuatPOProduksi() {
                                       <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 6px", borderRadius: 4, background: "#DBEAFE", color: "#1D4ED8" }}>⭐ Paling Layak</span>
                                     )}
                                     {vReq && (
-                                      <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 6px", borderRadius: 4, background: "#FEF3C7", color: "#92400E", border: "1px solid #FCD34D" }}>
-                                        📥 Req ({Math.max(0, Number(vReq.total_request || 0) - Number(vReq.total_dipenuhi || 0))} pcs)
+                                      <span style={{ fontSize: 9.5, fontWeight: 800, padding: "1px 6px", borderRadius: 4, background: vReq.is_dispensasi ? "#FEF2F2" : "#FEF3C7", color: vReq.is_dispensasi ? "#B91C1C" : "#92400E", border: `1px solid ${vReq.is_dispensasi ? "#FCA5A5" : "#FCD34D"}` }}>
+                                        {vReq.is_dispensasi ? "⚠️ Req Dispensasi" : "📥 Req"} ({Math.max(0, Number(vReq.total_request || 0) - Number(vReq.total_dipenuhi || 0))} pcs)
                                       </span>
                                     )}
                                   </div>
 
-                                  {/* Indikator Beban Kerja Pills */}
+                                  {/* Indikator Beban Kerja & Throttle Progres Live */}
                                   <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
                                     <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 6px", borderRadius: 4, background: c.chip, color: c.fg }}>{c.icon} {w.capacityLabel}</span>
+                                    {(() => {
+                                      const vRaw = allVendors.find(v => v.id === w.vendorId);
+                                      const vh = vRaw?.health;
+                                      if (!vh || vh.activePoCount <= 0) return null;
+                                      const bg = vh.lockedZero ? "#FEE2E2" : vh.blocked ? "#FEF3C7" : "#DCFCE7";
+                                      const fg = vh.lockedZero ? "#B91C1C" : vh.blocked ? "#B45309" : "#166534";
+                                      const bd = vh.lockedZero ? "#FCA5A5" : vh.blocked ? "#FCD34D" : "#86EFAC";
+                                      return (
+                                        <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 6px", borderRadius: 4, background: bg, color: fg, border: `1px solid ${bd}` }}>
+                                          {vh.lockedZero ? "🔒" : vh.blocked ? "⚠️" : "✅"} Progres {vh.overallPct}% / Target {vh.effectiveMinPct}%
+                                        </span>
+                                      );
+                                    })()}
                                     <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#F8FAFC", color: "#334155", border: "1px solid #E2E8F0" }}>{w.totalActivePO} PO aktif</span>
                                     <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#F8FAFC", color: w.totalPcsUnfinished ? "#B91C1C" : "#166534", border: "1px solid #E2E8F0" }}>
                                       {w.totalPcsUnfinished.toLocaleString("id-ID")} pcs tertahan
@@ -2689,6 +2702,17 @@ export default function BuatPOProduksi() {
                                       );
                                     })()}
                                   </div>
+                                  {selected && (() => {
+                                    const vRaw = allVendors.find(v => v.id === w.vendorId);
+                                    const vh = vRaw?.health;
+                                    if (!vh || (!vh.lockedZero && !vh.blocked)) return null;
+                                    return (
+                                      <div style={{ marginTop: 6, padding: "6px 9px", borderRadius: 7, fontSize: 11, fontWeight: 700, background: vh.lockedZero ? "#FEF2F2" : "#FFFBEB", border: `1px solid ${vh.lockedZero ? "#FCA5A5" : "#FCD34D"}`, color: vh.lockedZero ? "#B91C1C" : "#92400E" }}>
+                                        {vh.lockedZero ? "🚨 PERINGATAN ADMIN (PROGRES 0%): " : "⚠️ CATATAN THROTTLE ADMIN: "}
+                                        {vh.reason}
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
 
                                 {/* Skor Kelayakan */}

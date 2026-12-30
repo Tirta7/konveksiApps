@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { readData, writeData, nextId } from "@/lib/data-store";
 import { poolAvailability, OPEN_REQUEST, requestRemaining } from "@/lib/pool-guard";
+import { computeVendorHealth } from "@/lib/vendor-health";
 import { emitEvent } from "@/lib/realtime-hub";
 import { getSessionFromRequest } from "@/lib/auth";
 
@@ -58,11 +59,14 @@ export async function GET(req: Request) {
       };
     }
 
+    const vendorHealth = computeVendorHealth(data, r.vendor_id);
+
     return {
       ...r,
       vendor_nama: vendor?.nama || "Unknown",
       vendor_kode: vendor?.kode || "-",
       vendor_tipe: vendor?.tipe || "cmt",
+      vendor_health: vendorHealth,
       pemotongan: mockPemotongan,
     };
   }).reverse();
@@ -89,6 +93,39 @@ export async function POST(req: Request) {
   }
   const vendor = (data.vendors || []).find((v: any) => String(v.id) === String(vendor_id));
   const qty = Number(total_request);
+
+  // Smart Throttle Enforcement di Backend (tidak bisa diakali dari client!)
+  const health = computeVendorHealth(data, vendor_id);
+  if (health.lockedZero) {
+    return NextResponse.json(
+      {
+        code: "THROTTLE_ZERO_LOCKED",
+        error: `Permintaan dikunci: progres pekerjaan aktif Anda masih 0% (0/${health.totalTerbit} pcs). Selesaikan & laporkan sebagian progres terlebih dahulu sebelum meminta kerjaan baru.`,
+        vendor_health: health,
+      },
+      { status: 403 }
+    );
+  }
+  if (health.pendingRequestCount >= 2) {
+    return NextResponse.json(
+      {
+        code: "TOO_MANY_PENDING",
+        error: `Anda masih memiliki ${health.pendingRequestCount} permohonan yang menunggu diproses Admin (${health.pendingRequestPcs} pcs). Tunggu diproses terlebih dahulu.`,
+        vendor_health: health,
+      },
+      { status: 429 }
+    );
+  }
+  if (health.blocked && String(catatan || "").trim().length < 10) {
+    return NextResponse.json(
+      {
+        code: "DISPENSASI_REASON_REQUIRED",
+        error: `Progres saat ini ${health.overallPct}% (target ${health.effectiveMinPct}%). Wajib isi alasan permohonan dispensasi minimal 10 karakter agar Admin dapat meninjau.`,
+        vendor_health: health,
+      },
+      { status: 400 }
+    );
+  }
 
   let poId: number | null = null;
   if (transfer_id) {
@@ -136,6 +173,9 @@ export async function POST(req: Request) {
     total_request: qty,
     total_dipenuhi: 0,
     catatan: catatan || "",
+    is_dispensasi: health.blocked,
+    progress_at_request: health.overallPct,
+    target_pct_at_request: health.effectiveMinPct,
     pemotongan_id: pemotongan_id ? Number(pemotongan_id) : null, transfer_id: transfer_id ? Number(transfer_id) : null,
     status: "Pending",
     createdAt: new Date().toISOString()
@@ -148,6 +188,10 @@ export async function POST(req: Request) {
     vendor_id: Number(vendor_id),
     vendor_nama: vendor?.nama || "Vendor",
     vendor_tipe: vendor?.tipe || "",
+    is_dispensasi: health.blocked,
+    overall_pct: health.overallPct,
+    effective_min_pct: health.effectiveMinPct,
+    overdue_count: health.overduePoCount,
     total: qty,
     transfer_id: transfer_id ? Number(transfer_id) : null,
     po_id: poId,

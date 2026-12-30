@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { readData, writeData } from "@/lib/data-store";
 import { getCmtCompletion, getTransferCompletion, isVendorTransferActive } from "@/lib/po-lifecycle";
+import { computeVendorHealth } from "@/lib/vendor-health";
 import { hashPassword } from "@/lib/auth-core";
 import { publicVendor } from "@/lib/auth";
 
@@ -52,7 +53,8 @@ export async function GET() {
     currentThrottle -= maxOverdueDays;
     if (currentThrottle < 0) currentThrottle = 0;
 
-    return { ...publicVendor(v), throttle: currentThrottle, maxOverdueDays, activeJobCount: activePoCount + activeTransferCount };
+    const health = computeVendorHealth(data, v.id);
+    return { ...publicVendor(v), throttle: currentThrottle, maxOverdueDays, activeJobCount: activePoCount + activeTransferCount, health };
   });
 
   return NextResponse.json(enrichedVendors);

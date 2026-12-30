@@ -4916,10 +4916,14 @@ function startRealtimeEventWatcher() {
             } else if (currentEvent === "vendorRequest") {
               try {
                 const d = JSON.parse(payloadStr);
+                const dispTag = d.is_dispensasi
+                  ? `\n⚠️ <b>PERMOHONAN DISPENSASI</b> (Progres ${Number(d.overall_pct || 0)}% / Target ${Number(d.effective_min_pct || 70)}%${Number(d.overdue_count || 0) > 0 ? ` · ${d.overdue_count} PO telat` : ""})`
+                  : "";
                 for (const cid of cfg.allowedChatIds) {
                   await sendMsg(
                     cid,
-                    `📥 <b>PERMINTAAN STOK VENDOR</b>\n• Vendor: <b>${escHtml(d.vendor_nama || "Vendor")}</b>\n• PO: <code>${escHtml(d.no_po || "-")}</code>\n• Meminta: <b>${fmtNum(d.total || 0)} pcs</b>`
+                    `📥 <b>PERMINTAAN STOK VENDOR</b>\n• Vendor: <b>${escHtml(d.vendor_nama || "Vendor")}</b>\n• PO: <code>${escHtml(d.no_po || "-")}</code>\n• Meminta: <b>${fmtNum(d.total || d.total_request || 0)} pcs</b>${dispTag}`,
+                    { inline_keyboard: [[{ text: "🏭 Cek Beban CMT", callback_data: "cmtpg:0" }, { text: "🔄 Alur Produksi", callback_data: "alurpg:0" }]] }
                   );
                 }
               } catch {}

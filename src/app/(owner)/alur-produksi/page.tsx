@@ -3982,12 +3982,36 @@ export default function AlurProduksiPage() {
                                       </div>
                                       <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
                                         <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 5, background: c.chip, color: c.fg }}>{c.icon} {w.capacityLabel}</span>
+                                        {(() => {
+                                          const vRaw = vendors.find((v: any) => v.id === w.vendorId);
+                                          const vh = vRaw?.health;
+                                          if (!vh || vh.activePoCount <= 0) return null;
+                                          const bg = vh.lockedZero ? "#FEE2E2" : vh.blocked ? "#FEF3C7" : "#DCFCE7";
+                                          const fg = vh.lockedZero ? "#B91C1C" : vh.blocked ? "#B45309" : "#166534";
+                                          const bd = vh.lockedZero ? "#FCA5A5" : vh.blocked ? "#FCD34D" : "#86EFAC";
+                                          return (
+                                            <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 5, background: bg, color: fg, border: `1px solid ${bd}` }}>
+                                              {vh.lockedZero ? "🔒" : vh.blocked ? "⚠️" : "✅"} Progres {vh.overallPct}% / Target {vh.effectiveMinPct}%
+                                            </span>
+                                          );
+                                        })()}
                                         <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: "#F8FAFC", color: "#334155", border: "1px solid #E2E8F0" }}>{w.totalActivePO} pekerjaan aktif</span>
                                         <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 7px", borderRadius: 5, background: "#F8FAFC", color: w.totalPcsUnfinished ? "#B91C1C" : "#166534", border: "1px solid #E2E8F0" }}>{w.totalPcsUnfinished.toLocaleString("id-ID")} pcs belum selesai</span>
                                         {w.hasOverdue && (
                                           <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 7px", borderRadius: 5, background: "#FEE2E2", color: "#DC2626", border: "1px solid #FCA5A5" }}>🚨 {w.overdueCount} terlambat · maks +{w.maxOverdueDays} hr</span>
                                         )}
                                       </div>
+                                      {selected && (() => {
+                                        const vRaw = vendors.find((v: any) => v.id === w.vendorId);
+                                        const vh = vRaw?.health;
+                                        if (!vh || (!vh.lockedZero && !vh.blocked)) return null;
+                                        return (
+                                          <div style={{ marginTop: 6, fontSize: 11, color: vh.lockedZero ? "#B91C1C" : "#92400E", background: vh.lockedZero ? "#FEF2F2" : "#FFFBEB", padding: "5px 9px", borderRadius: 6, border: `1px solid ${vh.lockedZero ? "#FCA5A5" : "#FCD34D"}`, fontWeight: 700 }}>
+                                            {vh.lockedZero ? "🚨 PERINGATAN ADMIN (PROGRES 0%): " : "⚠️ CATATAN THROTTLE ADMIN: "}
+                                            {vh.reason}
+                                          </div>
+                                        );
+                                      })()}
                                       {selected && (() => {
                                         const vReq = cmtRequests.find((r: any) => r.po_id === transferModal?.po?.id && r.vendor_id === w.vendorId && (r.status === "Pending" || r.status === "Sebagian"));
                                         if (!vReq) return null;
