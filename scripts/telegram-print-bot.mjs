@@ -326,6 +326,7 @@ async function registerBotCommands() {
     commands: [
       { command: "menu", description: "Buka menu utama & tombol cepat" },
       { command: "cetak", description: "Cetak Ceklist Potong LQ-310" },
+      { command: "buatspk", description: "Buat SPK Potong dari Foto Ceklist / Antrean Cetak" },
       { command: "beli", description: "Input Pembelian Kain Masuk & Roll (Preview + Konfirmasi)" },
       { command: "ringkasan", description: "Ringkasan operasional harian" },
       { command: "tutuphari", description: "Rekap Tutup Hari (Arus Kas, Omzet & Produksi)" },
@@ -532,19 +533,22 @@ function buildMainMenuKeyboard(chatId = null) {
           { text: "🖨️ 3 Ceklist", callback_data: "qty:3" },
         ],
         [
+          { text: "📸 Buat SPK (Foto Ceklist)", callback_data: "spkdraft:start" },
           { text: "📥 Input Roll (Draft)", callback_data: "beli:start" },
+        ],
+        [
           { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
-        ],
-        [
           { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+        ],
+        [
           { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
-        ],
-        [
           { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
-          { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
         ],
         [
+          { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
           { text: "🏷️ Cetak Label Zebra", callback_data: "lbl:start" },
+        ],
+        [
           { text: "🖨️ Status Printer", callback_data: "cmd:status" },
         ],
       ],
@@ -558,12 +562,16 @@ function buildMainMenuKeyboard(chatId = null) {
         { text: "🖨️ 3 Ceklist", callback_data: "qty:3" },
       ],
       [
+        { text: "📸 Buat SPK (Foto Ceklist)", callback_data: "spkdraft:start" },
         { text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" },
-        { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
       ],
       [
+        { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
         { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
+      ],
+      [
         { text: "🌙 Rekap Tutup Hari", callback_data: "cmd:tutuphari" },
+        { text: "⏰ Pengingat Deadline", callback_data: "cmd:deadline" },
       ],
       [
         { text: "💸 Bayar Hutang", callback_data: "pay:start" },
@@ -575,38 +583,37 @@ function buildMainMenuKeyboard(chatId = null) {
       ],
       [
         { text: "🧾 Catat Pengeluaran", callback_data: "opex:start" },
-        { text: "⏰ Pengingat Deadline", callback_data: "cmd:deadline" },
-      ],
-      [
         { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+      ],
+      [
         { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
-      ],
-      [
         { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
+      ],
+      [
         { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
-      ],
-      [
         { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
+      ],
+      [
         { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
-      ],
-      [
         { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
+      ],
+      [
         { text: "🛒 Pembelian Kain", callback_data: "belipg:0" },
-      ],
-      [
         { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
+      ],
+      [
         { text: "↩️ Retur Online", callback_data: "retpg:0" },
-      ],
-      [
         { text: "💰 Buku Hutang & Bayar", callback_data: "hutpg:0" },
+      ],
+      [
         { text: "💳 Buku Piutang", callback_data: "piupg:0" },
-      ],
-      [
         { text: "🏷️ Cetak Label Zebra", callback_data: "lbl:start" },
-        { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
       ],
       [
+        { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
         { text: "🖨️ Status Printer", callback_data: "cmd:status" },
+      ],
+      [
         { text: "🔄 Update Bot", callback_data: "upd:ask" },
       ],
     ],
@@ -3511,6 +3518,55 @@ function matchAvailableRollsForKain(kainObj, requestedMeters) {
   return matched;
 }
 
+async function startSpkFromCeklist(chatId, messageId = null) {
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat antrean Ceklist Potong yang sudah tercetak...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const [master, qRes] = await Promise.all([
+      fetchMasterData(),
+      apiFetch(`/api/nota-potong-queue?_fresh=1&_t=${Date.now()}`).catch(() => ({})),
+    ]);
+    const queueItems = Array.isArray(qRes?.items) ? qRes.items : [];
+    const kbRows = [];
+    for (let i = 0; i < Math.min(queueItems.length, 8); i += 2) {
+      kbRows.push(
+        queueItems.slice(i, i + 2).map((q) => ({
+          text: `📄 ${q.noPo || formatPoNo(q.poNum)}${q.modelNama ? ` · ${String(q.modelNama).slice(0, 10)}` : ""}`,
+          callback_data: `spkdq:${q.poNum}`,
+        }))
+      );
+    }
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    const qText =
+      queueItems.length > 0
+        ? `\n📋 <b>Antrean Ceklist Tercetak (${queueItems.length} PO):</b>\n` +
+          queueItems
+            .slice(0, 8)
+            .map((q) => `• <code>${escHtml(q.noPo || formatPoNo(q.poNum))}</code> · ${escHtml(q.tukangNama || "-")} · ${escHtml(q.kainNama || "-")} (${escHtml(q.modelNama || "-")})`)
+            .join("\n") +
+          `\n\n<i>Atau klik salah satu nomor PO di bawah untuk langsung buat Preview SPK dari antrean cetak:</i>`
+        : `\n<i>(Belum ada antrean ceklist tercetak — tetap bisa langsung kirim foto Ceklist Potong!)</i>`;
+
+    const text =
+      `📸 <b>BUAT SPK POTONG DARI FOTO CEKLIST</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `<b>Cara Tercepat:</b> Langsung <b>foto &amp; kirim</b> lembar Ceklist Potong yang sudah diisi tukang potong ke chat ini sekarang!\n` +
+      `AI OCR otomatis membaca No PO, Tukang, Kain, Model, Roll dipakai, &amp; Rincian Size → tampilkan Preview + tombol Edit &amp; Simpan (Draft / Terbitkan).` +
+      qText;
+
+    if (msgId) await editMsg(chatId, msgId, text, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat antrean ceklist: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
 async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") {
   // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const sb = Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : [];
@@ -4674,6 +4730,7 @@ async function handleMessage(msg) {
   };
 
   if (text === "/beli") return startBeliWizard(chatId, null);
+  if (text === "/buatspk") return startSpkFromCeklist(chatId, null);
   if (text === "/bayar") return isOwner(chatId) ? startPayHutang(chatId, null) : ownerOnlyDeny();
   if (text === "/terima") return isOwner(chatId) ? startTerimaPiutang(chatId, null) : ownerOnlyDeny();
   if (text === "/keluar") return isOwner(chatId) ? startOpexWizard(chatId, null) : ownerOnlyDeny();
@@ -5288,7 +5345,48 @@ async function handleCallback(cb) {
     await sendMsg(chatId, `💵 Ketik <b>Harga per Meter (Rp)</b> baru (saat ini ${fmtRp(bst.harga_meter)}):`);
     return;
   }
-  // ── Callbacks Draft SPK Potong (dari Foto Ceklist Potong) ──
+  // ── Callbacks Draft SPK Potong (dari Foto Ceklist Potong / Antrean Cetak) ──
+  if (data === "spkdraft:start") {
+    return startSpkFromCeklist(chatId, messageId);
+  }
+  if (data.startsWith("spkdq:")) {
+    const poNum = Number(data.slice(6));
+    const [master, qRes] = await Promise.all([
+      fetchMasterData(),
+      apiFetch(`/api/nota-potong-queue?_fresh=1&_t=${Date.now()}`).catch(() => ({})),
+    ]);
+    const qHit = (Array.isArray(qRes?.items) ? qRes.items : []).find((q) => Number(q.poNum) === poNum);
+    const tukang =
+      (qHit?.tukangNama
+        ? master.tukangList.find((t) => String(qHit.tukangNama).toLowerCase().includes(String(t.nama || "").toLowerCase()))
+        : null) || master.tukangList[0];
+    const kain = qHit?.kainNama
+      ? master.allKain.find((k) => String(k.nama_kain || "").toLowerCase() === String(qHit.kainNama).toLowerCase())
+      : null;
+    const modelNama = qHit?.modelNama || "";
+    const specs = getKategoriTechSpecs(master.kategoriList, modelNama);
+    const dst = {
+      tanggal: getJakartaDateStr(),
+      custom_po_number: poNum,
+      fromQueue: Boolean(qHit),
+      tukang_potong_id: tukang?.id || null,
+      tukang_nama: tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : qHit?.tukangNama || "",
+      kain_obj: kain || null,
+      nama_barang: kain?.nama_kain || qHit?.kainNama || "",
+      model: modelNama,
+      cmt_nama: qHit?.cmtNama || "",
+      meter_kain: 0,
+      rollsUsed: [],
+      sizeBreakdown: [],
+      sizeWarnings: {},
+      ...specs,
+      awaitingText: null,
+      master,
+    };
+    spkDraftSessions.set(chatId, dst);
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
+    return;
+  }
   if (data === "spkdraft:cancel") {
     spkDraftSessions.delete(chatId);
     await editMsg(chatId, messageId, "❌ Pembuatan Draft SPK Potong dibatalkan. Tidak ada data yang disimpan.", {
