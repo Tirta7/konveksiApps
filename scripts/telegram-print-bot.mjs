@@ -1982,10 +1982,44 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
   // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
   const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
-  const rollPreview =
-    bst.rolls.length > 0
-      ? bst.rolls.map((m, i) => `#${i + 1}: <code>${m.toLocaleString("id-ID")}m</code>`).join("  ")
-      : "<i>Belum ada roll dimasukkan</i>";
+  const warnings = bst.rollWarnings && typeof bst.rollWarnings === "object" ? bst.rollWarnings : {};
+
+  // Format daftar roll aman (TIDAK pernah memotong tag HTML <code> di tengah!)
+  let rollPreview = "<i>Belum ada roll dimasukkan</i>";
+  if (bst.rolls.length > 0) {
+    const items = bst.rolls.map((m, i) => {
+      const warn = warnings[i] ? "⚠️" : "";
+      return `#${i + 1}:${Number(m).toLocaleString("id-ID")}${warn}`;
+    });
+    const joined = items.join("  ");
+    if (joined.length <= 2400) {
+      rollPreview = `<code>${escHtml(joined)}</code>`;
+    } else {
+      // Ambil roll sebanyak mungkin yang muat + tampilkan 15 roll terakhir agar user tetap melihat tambahan terbaru
+      const head = items.slice(0, 120).join("  ");
+      const tail = items.slice(-15).join("  ");
+      rollPreview =
+        `<code>${escHtml(head)}</code>\n` +
+        `<i>... (+${Math.max(0, items.length - 135)} roll di tengah) ...</i>\n` +
+        `<code>${escHtml(tail)}</code>`;
+    }
+  }
+
+  // Ringkasan roll yang meragukan / buram / dicoret agar user langsung tahu nomor berapa yang harus dicek
+  const warnEntries = Object.entries(warnings)
+    .map(([k, reason]) => ({ idx: Number(k), reason: String(reason || "Perlu dicek") }))
+    .filter((w) => Number.isInteger(w.idx) && w.idx >= 0 && w.idx < bst.rolls.length)
+    .sort((a, b) => a.idx - b.idx);
+  const warnBlock =
+    warnEntries.length > 0
+      ? `\n\n⚠️ <b>PERINGATAN ROLL TIDAK JELAS / PERLU CEK (${warnEntries.length} Roll):</b>\n` +
+        warnEntries
+          .slice(0, 12)
+          .map((w) => `• <b>#${w.idx + 1}</b> (<code>${Number(bst.rolls[w.idx]).toLocaleString("id-ID")}m</code>): <i>${escHtml(w.reason)}</i>`)
+          .join("\n") +
+        (warnEntries.length > 12 ? `\n<i>...dan ${warnEntries.length - 12} roll lainnya bertanda ⚠️</i>` : "") +
+        `\n💡 <i>Klik <b>✏️ Edit / Hapus Roll</b> lalu ketik misal <code>#${warnEntries[0].idx + 1} 105</code> untuk koreksi cepat.</i>`
+      : "";
 
   const header =
     stage === "choose"
@@ -2023,7 +2057,7 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
     `• <b>Pembayaran</b>  : <b>${escHtml(bst.metode_pembayaran)}</b> · ${escHtml(bst.status)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🧵 <b>Daftar Roll (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m):</b>\n` +
-    `${rollPreview.slice(0, 1800)}${notaCheckLine}\n` +
+    `${rollPreview}${notaCheckLine}${warnBlock}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `💰 <b>TOTAL TAGIHAN: ${fmtRp(totalRp)}</b>\n` +
     impactLine;
@@ -3084,13 +3118,16 @@ async function handlePhotoMessage(msg) {
       `  "total_roll_nota": number | null,\n` +
       `  "total_qty_nota": number | null,\n` +
       `  "rolls": number[],\n` +
+      `  "uncertain_rolls": [{ "index": number, "value": number, "reason": string }],\n` +
       `  "ringkasan": string\n` +
       `}\n` +
-      `ATURAN WAJIB PACKING LIST:\n` +
-      `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
+      `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
+      `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60 atau 5 kolom tulisan tangan), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
       `- SANGAT PENTING: Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
+      `- Jika ada angka yang dicoret/diganti, ambil angka revisinya dan tandai di "uncertain_rolls".\n` +
+      `- SANGAT PENTING UNTUK AKURASI: Setiap roll yang tulisannya buram, tulisan tangan kurang jelas, terpotong, dilingkari, dicoret, atau meragukan (misal ragu antara 60/66 atau 92/82), WAJIB masukkan ke array "uncertain_rolls" dengan "index" (urutan 1-based di array rolls), "value", dan "reason" singkat bahasa Indonesia (misal "tulisan tangan buram", "angka dilingkari/dicoret").\n` +
       `- Ambil HANYA kolom panjang roll (Yds / Meter / Panjang), JANGAN ambil nomor urut, Lot, Grade, atau baris Ttl/Subtotal/Total Qty.\n` +
-      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak di bawah nota (misal "45 Roll") dan total_qty_nota dari total Yds/Meter yang tercetak di bawah nota untuk cross-check akurasi.`;
+      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak/tertulis di nota (misal "56 roll") dan total_qty_nota dari total Yds/Meter di nota untuk cross-check akurasi.`;
 
     const { parsed, model: usedModel } = await callGeminiJson(
       [
@@ -3108,6 +3145,30 @@ async function handlePhotoMessage(msg) {
       return;
     }
 
+    // Kumpulkan peringatan dari AI + deteksi otomatis angka anomali (terlalu kecil/besar dibanding median roll)
+    const sortedVals = [...rolls].sort((a, b) => a - b);
+    const medianVal = sortedVals[Math.floor(sortedVals.length / 2)] || 100;
+    const rawUncertain = Array.isArray(parsed.uncertain_rolls) ? parsed.uncertain_rolls : [];
+    const buildWarningsForOffset = (offset) => {
+      const map = {};
+      for (const u of rawUncertain) {
+        const idx0 = Number(u?.index) - 1;
+        if (Number.isInteger(idx0) && idx0 >= 0 && idx0 < rolls.length) {
+          map[offset + idx0] = String(u.reason || "Angka kurang jelas / meragukan").slice(0, 60);
+        }
+      }
+      rolls.forEach((v, i) => {
+        if (!map[offset + i]) {
+          if (v < 25 || (medianVal >= 60 && v < medianVal * 0.35)) {
+            map[offset + i] = `Angka terlalu kecil (${v}m) — cek takut salah baca`;
+          } else if (v > 300 || (medianVal <= 160 && v > medianVal * 2.2)) {
+            map[offset + i] = `Angka terlalu besar (${v}m) — cek takut salah baca`;
+          }
+        }
+      });
+      return map;
+    };
+
     const sumRolls = Math.round(rolls.reduce((s, v) => s + v, 0) * 100) / 100;
     const notaRoll = Number(parsed.total_roll_nota || 0);
     const notaQty = Number(parsed.total_qty_nota || 0);
@@ -3124,9 +3185,12 @@ async function handlePhotoMessage(msg) {
     }
 
     if (activeBeli) {
+      const offset = activeBeli.rolls.length;
+      const newWarnings = buildWarningsForOffset(offset);
       activeBeli.rolls.push(...rolls);
-      if (notaRoll > 0) activeBeli.notaTargetRolls = notaRoll;
-      if (notaQty > 0) activeBeli.notaTargetQty = notaQty;
+      activeBeli.rollWarnings = { ...(activeBeli.rollWarnings || {}), ...newWarnings };
+      if (notaRoll > 0) activeBeli.notaTargetRolls = (Number(activeBeli.notaTargetRolls || 0) || offset) + notaRoll;
+      if (notaQty > 0) activeBeli.notaTargetQty = Math.round(((Number(activeBeli.notaTargetQty || 0) || 0) + notaQty) * 100) / 100;
       activeBeli.awaitingText = null;
       await editMsg(chatId, waitId, `📸 Berhasil membaca <b>+${rolls.length} Roll</b> dari foto nota!${checkLine}`);
       await renderBeliPreview(chatId, null, activeBeli, "preview");
@@ -3146,6 +3210,7 @@ async function handlePhotoMessage(msg) {
       metode_pembayaran: "Tempo",
       status: "Diterima",
       rolls,
+      rollWarnings: buildWarningsForOffset(0),
       notaTargetRolls: notaRoll || 0,
       notaTargetQty: notaQty || 0,
       catatan: `Scan Foto Nota Telegram (${rolls.length} Roll)`,
@@ -3680,6 +3745,17 @@ async function handleMessage(msg) {
       return;
     }
     bst.rolls = res.next;
+    // Bersihkan peringatan pada roll yang sudah diedit / terhapus
+    if (bst.rollWarnings && typeof bst.rollWarnings === "object") {
+      if (res.deletedCount > 0) {
+        bst.rollWarnings = {};
+      } else {
+        for (const ch of res.changes) {
+          const m = ch.match(/#(\d+)/);
+          if (m) delete bst.rollWarnings[Number(m[1]) - 1];
+        }
+      }
+    }
     bst.awaitingText = null;
     await sendMsg(chatId, `✅ <b>Daftar Roll Diperbarui:</b>\n${res.changes.slice(0, 15).join("\n")}`);
     await renderBeliPreview(chatId, null, bst, "preview");
