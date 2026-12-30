@@ -1915,6 +1915,69 @@ async function startBeliWizard(chatId, messageId = null) {
   }
 }
 
+// ── Parser Edit / Hapus Roll Tertentu (misal: "#3 105,5", "3=105, 12=110", "hapus 46-60", "hapus 5") ──
+function applyRollEdits(rolls, rawText) {
+  const next = [...rolls];
+  const toDelete = new Set();
+  const changes = [];
+  const raw = String(rawText || "").trim();
+  if (!raw) return { next, changes, deletedCount: 0, ok: false };
+
+  // Cek format hapus rentang atau satuan: "hapus 46-60", "hapus 46, 48", "del 46-60"
+  const delPrefix = raw.match(/^(?:hapus|delete|del|buang)\s+(.+)$/i);
+  if (delPrefix) {
+    const tokens = delPrefix[1].split(/[,;\s]+/).filter(Boolean);
+    for (const tok of tokens) {
+      const clean = tok.replace(/#/g, "");
+      const rangeM = clean.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+      if (rangeM) {
+        const a = Math.min(Number(rangeM[1]), Number(rangeM[2]));
+        const b = Math.max(Number(rangeM[1]), Number(rangeM[2]));
+        for (let idx = a; idx <= b; idx++) {
+          if (idx >= 1 && idx <= next.length) toDelete.add(idx - 1);
+        }
+      } else if (/^\d+$/.test(clean)) {
+        const idx = Number(clean);
+        if (idx >= 1 && idx <= next.length) toDelete.add(idx - 1);
+      }
+    }
+    if (toDelete.size > 0) {
+      const filtered = next.filter((_, i) => !toDelete.has(i));
+      const sortedNums = [...toDelete].map((i) => i + 1).sort((a, b) => a - b);
+      const label =
+        sortedNums.length > 3
+          ? `#${sortedNums[0]}–#${sortedNums[sortedNums.length - 1]} (${sortedNums.length} roll)`
+          : sortedNums.map((n) => `#${n}`).join(", ");
+      changes.push(`🗑️ Hapus ${label}`);
+      return { next: filtered, changes, deletedCount: toDelete.size, ok: true };
+    }
+    return { next, changes, deletedCount: 0, ok: false };
+  }
+
+  // Format edit satu atau banyak roll: "#3 105,5", "3=105,5", "#3 105, #12 112,5", "#46 0" (hapus)
+  // Pisahkan berdasarkan newline, titik koma, atau koma yang diikuti # / angka= / angka spasi
+  const segments = raw.split(/\n|;|,(?=\s*(?:#?\d+\s*[=:]|\s*#\d+\s+\d))/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const m = seg.match(/^#?(\d+)\s*(?:[=:]|\s+)\s*([0-9]+(?:[.,][0-9]+)?)$/);
+    if (!m) continue;
+    const rollNo = Number(m[1]);
+    const val = Math.round(Number(m[2].replace(",", ".")) * 100) / 100;
+    if (rollNo < 1 || rollNo > next.length || !Number.isFinite(val)) continue;
+    if (val <= 0) {
+      toDelete.add(rollNo - 1);
+      changes.push(`🗑️ Hapus #${rollNo}`);
+    } else {
+      const oldVal = next[rollNo - 1];
+      next[rollNo - 1] = val;
+      changes.push(`✏️ #${rollNo}: ${oldVal}m → <b>${val}m</b>`);
+    }
+  }
+
+  if (changes.length === 0) return { next, changes, deletedCount: 0, ok: false };
+  const finalRolls = toDelete.size > 0 ? next.filter((_, i) => !toDelete.has(i)) : next;
+  return { next: finalRolls, changes, deletedCount: toDelete.size, ok: true };
+}
+
 async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
   // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
@@ -1940,6 +2003,16 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
         (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama)}` : ` (Tunai / Lunas)`) +
         `</i>`;
 
+  let notaCheckLine = "";
+  if (Number(bst.notaTargetRolls || 0) > 0 || Number(bst.notaTargetQty || 0) > 0) {
+    const rollOk = !bst.notaTargetRolls || bst.rolls.length === Number(bst.notaTargetRolls);
+    const qtyOk = !bst.notaTargetQty || Math.abs(totalMeter - Number(bst.notaTargetQty)) < 0.5;
+    notaCheckLine =
+      rollOk && qtyOk
+        ? `\n✅ <b>CROSS-CHECK NOTA COCOK 100%</b> (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m)`
+        : `\n⚠️ <i>Target Nota: ${bst.notaTargetRolls || "?"} Roll / ${Number(bst.notaTargetQty || 0).toLocaleString("id-ID")} · Saat ini: ${bst.rolls.length} Roll / ${totalMeter.toLocaleString("id-ID")}</i>`;
+  }
+
   const text =
     `${header}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -1950,7 +2023,7 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
     `• <b>Pembayaran</b>  : <b>${escHtml(bst.metode_pembayaran)}</b> · ${escHtml(bst.status)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🧵 <b>Daftar Roll (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m):</b>\n` +
-    `${rollPreview.slice(0, 1800)}\n` +
+    `${rollPreview.slice(0, 1800)}${notaCheckLine}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `💰 <b>TOTAL TAGIHAN: ${fmtRp(totalRp)}</b>\n` +
     impactLine;
@@ -1989,13 +2062,16 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
           : []),
         [
           { text: "➕ Tambah Roll (Ketik / VN)", callback_data: "beli:addroll" },
-          { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
+          { text: "✏️ Edit / Hapus Roll", callback_data: "beli:editroll" },
         ],
         [
+          { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
           { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
-          { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
         ],
-        [{ text: "❌ Batal", callback_data: "beli:cancel" }],
+        [
+          { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
+          { text: "❌ Batal", callback_data: "beli:cancel" },
+        ],
       ],
     };
   }
@@ -3011,9 +3087,10 @@ async function handlePhotoMessage(msg) {
       `  "ringkasan": string\n` +
       `}\n` +
       `ATURAN WAJIB PACKING LIST:\n` +
-      `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60), baca SEMUA kolom dari No 1 sampai terakhir secara berurutan.\n` +
+      `- Jika tabel memiliki beberapa kolom berdampingan (misal No 1-15, 16-30, 31-45, 46-60), baca SEMUA kolom yang TERISI angka Yds/Meter saja.\n` +
+      `- SANGAT PENTING: Jika baris No 46-60 (atau baris lain) kolom Yds/Meter-nya KOSONG, JANGAN masukkan nomor baris (46, 47, 48...) ke array "rolls"! Hanya ambil baris yang benar-benar ada angka panjang Yds/Meter-nya.\n` +
       `- Ambil HANYA kolom panjang roll (Yds / Meter / Panjang), JANGAN ambil nomor urut, Lot, Grade, atau baris Ttl/Subtotal/Total Qty.\n` +
-      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dan total_qty_nota dari total yang tercetak di bawah nota untuk cross-check akurasi.`;
+      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak di bawah nota (misal "45 Roll") dan total_qty_nota dari total Yds/Meter yang tercetak di bawah nota untuk cross-check akurasi.`;
 
     const { parsed, model: usedModel } = await callGeminiJson(
       [
@@ -3048,6 +3125,8 @@ async function handlePhotoMessage(msg) {
 
     if (activeBeli) {
       activeBeli.rolls.push(...rolls);
+      if (notaRoll > 0) activeBeli.notaTargetRolls = notaRoll;
+      if (notaQty > 0) activeBeli.notaTargetQty = notaQty;
       activeBeli.awaitingText = null;
       await editMsg(chatId, waitId, `📸 Berhasil membaca <b>+${rolls.length} Roll</b> dari foto nota!${checkLine}`);
       await renderBeliPreview(chatId, null, activeBeli, "preview");
@@ -3067,6 +3146,8 @@ async function handlePhotoMessage(msg) {
       metode_pembayaran: "Tempo",
       status: "Diterima",
       rolls,
+      notaTargetRolls: notaRoll || 0,
+      notaTargetQty: notaQty || 0,
       catatan: `Scan Foto Nota Telegram (${rolls.length} Roll)`,
       suppliers,
       kains: master.allKain,
@@ -3582,6 +3663,25 @@ async function handleMessage(msg) {
     }
     bst.rolls.push(...parsedRolls);
     bst.awaitingText = null;
+    await renderBeliPreview(chatId, null, bst, "preview");
+    return;
+  }
+  if (bst?.awaitingText === "editroll") {
+    const res = applyRollEdits(bst.rolls, text);
+    if (!res.ok) {
+      await sendMsg(
+        chatId,
+        `⚠️ Format edit tidak dikenali. Contoh:\n` +
+          `• Edit 1 roll: <code>#3 105,5</code> atau <code>3=105,5</code>\n` +
+          `• Edit banyak: <code>#3 105, #12 112,5</code>\n` +
+          `• Hapus 1 roll: <code>hapus 46</code>\n` +
+          `• Hapus rentang: <code>hapus 46-60</code>`
+      );
+      return;
+    }
+    bst.rolls = res.next;
+    bst.awaitingText = null;
+    await sendMsg(chatId, `✅ <b>Daftar Roll Diperbarui:</b>\n${res.changes.slice(0, 15).join("\n")}`);
     await renderBeliPreview(chatId, null, bst, "preview");
     return;
   }
@@ -4209,6 +4309,23 @@ async function handleCallback(cb) {
     if (!bst) return;
     bst.awaitingText = "rolls";
     await sendMsg(chatId, `➕ Ketik atau kirim <b>Voice Note (VN)</b> tambahan roll berikutnya (contoh: <code>118,5, 122, 115,4</code>):`);
+    return;
+  }
+  if (data === "beli:editroll") {
+    const bst = beliSessions.get(chatId);
+    if (!bst || bst.rolls.length === 0) return;
+    bst.awaitingText = "editroll";
+    await sendMsg(
+      chatId,
+      `✏️ <b>EDIT / HAPUS ROLL TERTENTU</b> (Total saat ini: ${bst.rolls.length} Roll)\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `Ketik perubahan yang Anda inginkan, setelah itu <b>Preview akan tampil ulang otomatis</b>:\n\n` +
+        `• <b>Edit 1 roll</b>: <code>#3 105,5</code> atau <code>3=105,5</code>\n` +
+        `• <b>Edit beberapa roll</b>: <code>#3 105, #12 112,5</code>\n` +
+        `• <b>Hapus 1 roll</b>: <code>hapus 46</code>\n` +
+        `• <b>Hapus banyak / rentang</b>: <code>hapus 46-60</code>`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "beli:preview" }]] }
+    );
     return;
   }
   if (data === "beli:poproll") {
