@@ -36,7 +36,29 @@ const CONFIG_PATH = process.env.TELEGRAM_BOT_CONFIG || path.join(__dirname, "tel
 const SEQ_PATH = path.join(__dirname, "telegram-bot-seq.json");
 const HISTORY_PATH = path.join(__dirname, "telegram-bot-history.json");
 const BELI_DRAFTS_PATH = path.join(__dirname, "telegram-beli-drafts.json");
+const SETTINGS_PATH = path.join(__dirname, "telegram-bot-settings.json");
 const PID_PATH = path.join(__dirname, "telegram-bot.pid");
+
+function readBotSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_PATH)) {
+      const s = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
+      return {
+        tutupHariTime: /^\d{2}:\d{2}$/.test(String(s?.tutupHariTime || "")) ? String(s.tutupHariTime) : "20:00",
+        tutupHariEnabled: s?.tutupHariEnabled !== false,
+      };
+    }
+  } catch {}
+  return { tutupHariTime: "20:00", tutupHariEnabled: true };
+}
+
+function writeBotSettings(patch) {
+  const next = { ...readBotSettings(), ...patch };
+  try {
+    fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), "utf8");
+  } catch {}
+  return next;
+}
 
 // Single-Instance Lock: pastikan HANYA 1 proses bot yang hidup (anti bentrok 2 proses saat watchdog + /updatebot!)
 try {
@@ -518,6 +540,8 @@ async function getBridgeStatus() {
 const sessions = new Map();
 const bahanPhotoSessions = new Map();
 const spkDraftSessions = new Map();
+const lastPhotoByChat = new Map(); // Simpan foto terakhir agar bisa 1-klik "🔄 Scan Ulang AI"
+const settingsAwaitingTime = new Set(); // Menunggu input jam custom HH:MM untuk Rekap Tutup Hari
 const inFlightPrints = new Set(); // Anti double-click / double-print lock
 
 function findLastPrintRecord(docCode) {
@@ -2375,7 +2399,10 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
           { text: bst.convertYardToMeter ? "📏 Mode: Yds→m (×0,9144)" : "📏 Mode: Meter (1:1)", callback_data: "beli:toggleunit" },
           { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
         ],
-        [{ text: "❌ Batal", callback_data: "beli:cancel" }],
+        [
+          ...(bst.fromPhoto ? [{ text: "🔄 Scan Ulang AI", callback_data: "photo:rescan" }] : []),
+          { text: "❌ Batal", callback_data: "beli:cancel" },
+        ],
       ],
     };
   }
@@ -3413,11 +3440,17 @@ async function sendRekapTutupHari(chatId, messageId = null, isAuto = false) {
     const potPcsToday = potToday.reduce((s, p) => s + (p.sizeBreakdown || []).reduce((a, b) => a + Number(b.jumlah || 0), 0), 0);
     const activePo = master.poList.filter((p) => isPoActive(p));
     const lowKain = master.kainList.filter((k) => Number(k.stok_meter || 0) > 0 && Number(k.stok_meter || 0) < 100);
-    const totalSisaHutang = Number(hutangRes?.totalHutang || 0);
+    const rekapSup = Array.isArray(hutangRes?.rekapSupplier) ? hutangRes.rekapSupplier : [];
+    const totalSisaHutang =
+      Number(hutangRes?.totalHutang || 0) ||
+      rekapSup.reduce((s, x) => s + Number(x.sisa_hutang || 0), 0) ||
+      hutangSup.reduce((s, x) => s + Number(x.sisa || 0), 0);
+    const bset = readBotSettings();
+    const jadwalLbl = bset.tutupHariEnabled ? `${bset.tutupHariTime} WIB` : "Nonaktif";
 
     const text =
-      `${isAuto ? "🌙 <b>REKAP TUTUP HARI OTOMATIS (20:00 WIB)</b>" : "🌙 <b>REKAP TUTUP HARI KONVEKSI</b>"}\n` +
-      `Tanggal: <b>${today}</b>\n` +
+      `${isAuto ? `🌙 <b>REKAP TUTUP HARI OTOMATIS (${bset.tutupHariTime} WIB)</b>` : "🌙 <b>REKAP TUTUP HARI KONVEKSI</b>"}\n` +
+      `Tanggal: <b>${today}</b> · Jadwal Auto: <code>${jadwalLbl}</code>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `💰 <b>ARUS KAS HARI INI</b>\n` +
       `• Omzet Online (${todayOnl.length} order) : <b>${fmtRp(omzetOnlineToday)}</b>\n` +
@@ -3440,7 +3473,11 @@ async function sendRekapTutupHari(chatId, messageId = null, isAuto = false) {
           { text: "⏰ Cek Deadline PO", callback_data: "cmd:deadline" },
           { text: "💰 Buku Hutang", callback_data: "hutpg:0" },
         ],
-        [{ text: "🔄 Refresh Rekap", callback_data: "cmd:tutuphari" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+        [
+          { text: `🕒 Atur Jam Auto (${jadwalLbl})`, callback_data: "rekap:settime" },
+          { text: "🔄 Refresh Rekap", callback_data: "cmd:tutuphari" },
+        ],
+        [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
       ],
     };
 
@@ -3816,8 +3853,9 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
         ],
         [
           { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
-          { text: "❌ Batal", callback_data: "spkdraft:cancel" },
+          ...(dst.fromPhoto ? [{ text: "🔄 Scan Ulang AI", callback_data: "photo:rescan" }] : []),
         ],
+        [{ text: "❌ Batal", callback_data: "spkdraft:cancel" }],
       ],
     };
   }
@@ -3918,8 +3956,45 @@ async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Dr
   }
 }
 
+async function sendRekapTimeSettings(chatId, messageId = null) {
+  if (!isOwner(chatId)) {
+    const deny = "🔒 Pengaturan jadwal Rekap Tutup Hari khusus <b>Owner</b>.";
+    if (messageId) await editMsg(chatId, messageId, deny);
+    else await sendMsg(chatId, deny);
+    return;
+  }
+  const s = readBotSettings();
+  const statusLbl = s.tutupHariEnabled ? `🟢 AKTIF (Setiap ${s.tutupHariTime} WIB)` : `🔴 NONAKTIF`;
+  const text =
+    `🕒 <b>ATUR JADWAL REKAP TUTUP HARI OTOMATIS</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Status Saat Ini : <b>${statusLbl}</b>\n\n` +
+    `Pilih jam otomatis (WIB) di bawah ini atau klik <b>✏️ Ketik Jam Custom</b> (misal <code>21:30</code>):`;
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: "17:00", callback_data: "rekap:time:17:00" },
+        { text: "18:00", callback_data: "rekap:time:18:00" },
+        { text: "19:00", callback_data: "rekap:time:19:00" },
+      ],
+      [
+        { text: "20:00", callback_data: "rekap:time:20:00" },
+        { text: "21:00", callback_data: "rekap:time:21:00" },
+        { text: "22:00", callback_data: "rekap:time:22:00" },
+      ],
+      [
+        { text: "✏️ Ketik Jam Custom (HH:MM)", callback_data: "rekap:custom" },
+        { text: s.tutupHariEnabled ? "🔕 Matikan Auto" : "🔔 Aktifkan Auto", callback_data: "rekap:toggle" },
+      ],
+      [{ text: "⬅️ Kembali ke Rekap", callback_data: "cmd:tutuphari" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+    ],
+  };
+  if (messageId) await editMsg(chatId, messageId, text, kb);
+  else await sendMsg(chatId, text, kb);
+}
+
 // ── 1. 📸 FOTO NOTA ROLL SUPPLIER, BAHAN PENDUKUNG & CEKLIST POTONG (GEMINI VISION AI) ──
-async function handlePhotoMessage(msg) {
+async function handlePhotoMessage(msg, opts = {}) {
   const chatId = msg.chat?.id;
   if (!chatId || !isAuthorized(chatId)) return;
 
@@ -3931,7 +4006,21 @@ async function handlePhotoMessage(msg) {
   const photos = Array.isArray(msg.photo) ? msg.photo : [];
   if (photos.length === 0) return;
   const bestPhoto = photos[photos.length - 1];
-  const waitMsg = await sendMsg(chatId, "📸 <i>Membaca foto nota roll dengan Gemini Vision AI...</i>");
+  const prevBeli = beliSessions.get(chatId);
+  if (!opts.isRescan) {
+    lastPhotoByChat.set(chatId, {
+      msg,
+      hadActiveBeli: Boolean(prevBeli),
+      prevRollsSnapshot: prevBeli ? [...prevBeli.rolls] : [],
+      prevWarningsSnapshot: prevBeli?.rollWarnings ? { ...prevBeli.rollWarnings } : {},
+    });
+  }
+  const waitMsg = await sendMsg(
+    chatId,
+    opts.isRescan
+      ? "🔄 <i>Memindai ulang (Generate Ulang) foto dengan Gemini Vision AI...</i>"
+      : "📸 <i>Membaca foto nota dengan Gemini Vision AI...</i>"
+  );
   const waitId = waitMsg?.result?.message_id;
 
   try {
@@ -4093,6 +4182,7 @@ async function handlePhotoMessage(msg) {
         tanggal: getJakartaDateStr(),
         custom_po_number: poNum,
         fromQueue: Boolean(qHit),
+        fromPhoto: true,
         tukang_potong_id: tukang?.id || null,
         tukang_nama: tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : qHit?.tukangNama || parsed.tukang_nama || "",
         kain_obj: kain || null,
@@ -4165,7 +4255,10 @@ async function handlePhotoMessage(msg) {
         {
           inline_keyboard: [
             ...(isOwner(chatId) ? [[{ text: "✅ YA, SIMPAN KE STOK BAHAN", callback_data: "bahanphoto:commit" }]] : []),
-            [{ text: "❌ Batal", callback_data: "bahanphoto:cancel" }],
+            [
+              { text: "🔄 Scan Ulang AI", callback_data: "photo:rescan" },
+              { text: "❌ Batal", callback_data: "bahanphoto:cancel" },
+            ],
           ],
         }
       );
@@ -4254,6 +4347,7 @@ async function handlePhotoMessage(msg) {
       const offset = activeBeli.rolls.length;
       const newWarnings = buildWarningsForOffset(offset);
       activeBeli.rolls.push(...rolls);
+      activeBeli.fromPhoto = true;
       activeBeli.rollWarnings = { ...(activeBeli.rollWarnings || {}), ...newWarnings };
       if (notaRoll > 0) activeBeli.notaTargetRolls = (Number(activeBeli.notaTargetRolls || 0) || offset) + notaRoll;
       if (notaQty > 0) activeBeli.notaTargetQty = Math.round(((Number(activeBeli.notaTargetQty || 0) || 0) + notaQty) * 100) / 100;
@@ -4276,6 +4370,7 @@ async function handlePhotoMessage(msg) {
       metode_pembayaran: "Tempo",
       status: "Diterima",
       rolls,
+      fromPhoto: true,
       rollWarnings: buildWarningsForOffset(0),
       notaTargetRolls: notaRoll || 0,
       notaTargetQty: notaQty || 0,
@@ -4654,10 +4749,28 @@ async function handleMessage(msg) {
 
   // Jika user mengetik perintah slash (/start, /menu, /bayar, dll.), langsung batalkan mode input teks agar tidak pernah terjebak!
   if (text.startsWith("/")) {
+    settingsAwaitingTime.delete(chatId);
     for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions]) {
       const s = mp.get(chatId);
       if (s && s.awaitingText) s.awaitingText = null;
     }
+  }
+
+  // Input teks jam custom HH:MM untuk Rekap Tutup Hari Otomatis
+  if (settingsAwaitingTime.has(chatId)) {
+    const m = text.match(/^(\d{1,2})[:.](\d{2})$/);
+    const hh = m ? Number(m[1]) : -1;
+    const mm = m ? Number(m[2]) : -1;
+    if (!m || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+      await sendMsg(chatId, "⚠️ Format jam tidak valid. Ketik format 24 jam <code>HH:MM</code> (contoh: <code>20:30</code> atau <code>21:15</code>):");
+      return;
+    }
+    const formatted = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    writeBotSettings({ tutupHariTime: formatted, tutupHariEnabled: true });
+    settingsAwaitingTime.delete(chatId);
+    await sendMsg(chatId, `✅ Jadwal Rekap Tutup Hari Otomatis diubah menjadi <b>${formatted} WIB</b>!`);
+    await sendRekapTimeSettings(chatId, null);
+    return;
   }
 
   // Input teks untuk Edit Size / No PO pada Draft SPK Potong (dari Foto Ceklist)
@@ -4966,6 +5079,7 @@ async function handleMessage(msg) {
   if (text === "/label") return startLabelZebra(chatId, null);
   if (text === "/deadline") return sendDeadlineReminder(chatId, null, false);
   if (text === "/tutuphari") return sendRekapTutupHari(chatId, null, false);
+  if (text === "/aturrekap") return sendRekapTimeSettings(chatId, null);
   if (text === "/updatebot") {
     if (!isOwner(chatId)) return ownerOnlyDeny();
     await sendMsg(
@@ -5893,6 +6007,46 @@ async function handleCallback(cb) {
     return;
   }
 
+  if (data === "photo:rescan") {
+    const last = lastPhotoByChat.get(chatId);
+    if (!last?.msg) {
+      await sendMsg(chatId, "⚠️ Foto terakhir tidak ditemukan di memori. Silakan kirim ulang fotonya.");
+      return;
+    }
+    // Kembalikan state roll sebelum foto tadi agar tidak menggandakan daftar roll saat scan ulang!
+    if (last.hadActiveBeli) {
+      const curBeli = beliSessions.get(chatId);
+      if (curBeli) {
+        curBeli.rolls = [...(last.prevRollsSnapshot || [])];
+        curBeli.rollWarnings = { ...(last.prevWarningsSnapshot || {}) };
+      }
+    } else {
+      beliSessions.delete(chatId);
+      spkDraftSessions.delete(chatId);
+      bahanPhotoSessions.delete(chatId);
+    }
+    await handlePhotoMessage(last.msg, { isRescan: true });
+    return;
+  }
+  if (data === "rekap:settime") return sendRekapTimeSettings(chatId, messageId);
+  if (data === "rekap:toggle") {
+    if (!isOwner(chatId)) return;
+    const cur = readBotSettings();
+    writeBotSettings({ tutupHariEnabled: !cur.tutupHariEnabled });
+    return sendRekapTimeSettings(chatId, messageId);
+  }
+  if (data === "rekap:custom") {
+    if (!isOwner(chatId)) return;
+    settingsAwaitingTime.add(chatId);
+    await sendMsg(chatId, "✏️ Ketik jam Rekap Tutup Hari Otomatis (format 24 jam WIB, contoh: <code>19:30</code> atau <code>21:15</code>):");
+    return;
+  }
+  if (data.startsWith("rekap:time:")) {
+    if (!isOwner(chatId)) return;
+    const tStr = data.slice(11);
+    writeBotSettings({ tutupHariTime: tStr, tutupHariEnabled: true });
+    return sendRekapTimeSettings(chatId, messageId);
+  }
   if (data === "cmd:tutuphari") return sendRekapTutupHari(chatId, messageId, false);
   if (data === "upd:ask") {
     if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Hanya Owner yang boleh update bot.");
@@ -6329,13 +6483,19 @@ async function poll() {
           await sendDeadlineReminder(cid, null, true);
         }
       }
-      // Rekap Tutup Hari Otomatis pukul 20:00 WIB (khusus Owner)
-      const isNightSlot = hourStr === "20" && Number(minStr) < 5;
-      const nightKey = `${datePart}-20`;
-      if (isNightSlot && lastAutoAlertSlot !== nightKey) {
-        lastAutoAlertSlot = nightKey;
-        for (const cid of cfg.allowedChatIds) {
-          await sendRekapTutupHari(cid, null, true);
+      // Rekap Tutup Hari Otomatis sesuai jam dinamis dari telegram-bot-settings.json (khusus Owner)
+      const bset = readBotSettings();
+      if (bset.tutupHariEnabled && bset.tutupHariTime) {
+        const [targetH, targetM] = bset.tutupHariTime.split(":").map(Number);
+        const curMinTotal = Number(hourStr) * 60 + Number(minStr);
+        const targetMinTotal = targetH * 60 + targetM;
+        const isNightSlot = curMinTotal >= targetMinTotal && curMinTotal < targetMinTotal + 5;
+        const nightKey = `${datePart}-rekap-${bset.tutupHariTime}`;
+        if (isNightSlot && lastAutoAlertSlot !== nightKey) {
+          lastAutoAlertSlot = nightKey;
+          for (const cid of cfg.allowedChatIds) {
+            await sendRekapTutupHari(cid, null, true);
+          }
         }
       }
     } catch {}
