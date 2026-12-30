@@ -3717,15 +3717,45 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
       : "<i>Belum ada size (klik ✏️ Edit Size)</i>";
 
   const rollsArr = Array.isArray(dst.rollsUsed) ? dst.rollsUsed : [];
+  const ikatRows = Array.isArray(dst.ikatRows) ? dst.ikatRows : [];
   const totalMeterRolls = Math.round(rollsArr.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
   const effMeter = totalMeterRolls > 0 ? totalMeterRolls : Number(dst.meter_kain || 0);
-  const pemakaianCm = effMeter > 0 && totalPcs > 0 ? Math.round((effMeter * 100) / totalPcs) : 0;
+  const pemakaianCm = effMeter > 0 && totalPcs > 0 ? Math.round(((effMeter * 100) / totalPcs) * 10) / 10 : 0;
+  const totalTikel = ikatRows.reduce((s, r) => s + Number(r.tikel || 0), 0);
+  const totalIkat = ikatRows.length > 0 ? ikatRows.length : rollsArr.length;
+
   const rollLines =
     rollsArr.length > 0
       ? `<code>${escHtml(rollsArr.map((r, i) => `#${i + 1}:${Number(r.meter).toLocaleString("id-ID")}m${r.matchedGudang ? "✓" : ""}`).join("  "))}</code>`
       : effMeter > 0
         ? `<code>${effMeter.toLocaleString("id-ID")} m</code>`
         : "<i>Belum ada roll (opsional untuk Draft; klik 🧵 Edit Roll)</i>";
+
+  // Tabel Target Hasil Potong (Ikat per Roll / Tikel) seperti Section 5 Web!
+  let ikatTableBlock = "";
+  if (ikatRows.length > 0) {
+    const rowLines = ikatRows.slice(0, 14).map((r, i) => {
+      const szParts =
+        r.sizes && typeof r.sizes === "object"
+          ? Object.entries(r.sizes)
+              .filter(([, q]) => Number(q) > 0)
+              .map(([k, q]) => `${k}:${q}`)
+              .join(" ")
+          : "";
+      return `${String(r.no || i + 1).padStart(2, " ")}. ${String(r.roll_m || 0).padStart(5, " ")}m | ${String(r.tikel || 0).padStart(2, " ")} tkl | ${String(r.pcs || 0).padStart(3, " ")} pcs${szParts ? ` (${szParts})` : ""}`;
+    });
+    ikatTableBlock =
+      `<code>${escHtml(rowLines.join("\n"))}</code>\n` +
+      `<b>Total: ${totalIkat} Ikat · ${totalTikel} tkl · ${fmtNum(totalPcs)} pcs</b>\n`;
+  }
+
+  // Analisis Efisiensi Kain (Section 6 Web)
+  let efisBadge = "ℹ️ Isi Roll & Size untuk hitung efisiensi";
+  if (pemakaianCm > 0) {
+    if (pemakaianCm >= 95 && pemakaianCm <= 130) efisBadge = `🟢 <b>Wajar &amp; Optimal</b> (${pemakaianCm} cm/pcs · standar 95–130 cm)`;
+    else if (pemakaianCm < 95) efisBadge = `🟠 <b>Sangat Irit / Cek Size</b> (${pemakaianCm} cm/pcs · di bawah 95 cm)`;
+    else efisBadge = `🔴 <b>Boros / Cek Roll</b> (${pemakaianCm} cm/pcs · di atas 130 cm)`;
+  }
 
   const warnEntries = Object.entries(warnings).filter(([sz]) => sb.some((x) => x.size === sz));
   const warnBlock =
@@ -3756,9 +3786,10 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
 
   const bahanUsed = Array.isArray(dst.item_pendukung_used) ? dst.item_pendukung_used : [];
   const totalBahanRp = bahanUsed.reduce((s, b) => s + Math.round(Number(b.qty || 0) * Number(b.harga_beli || 0)), 0);
+  const bahanPerPcs = totalPcs > 0 && totalBahanRp > 0 ? Math.round(totalBahanRp / totalPcs) : 0;
   const bahanBlock =
     bahanUsed.length > 0
-      ? `🧷 <b>Bahan Pendukung (${bahanUsed.length} item · Est. ${fmtRp(totalBahanRp)}):</b>\n` +
+      ? `<b>4. 🧷 Bahan Pendukung (${bahanUsed.length} item · Est. ${fmtRp(totalBahanRp)}${bahanPerPcs ? ` / ${fmtRp(bahanPerPcs)} per pcs` : ""}):</b>\n` +
         bahanUsed
           .map((b, i) => {
             const srcLbl = b.sumber === "gudang" ? "📦Gudang" : b.sumber === "cmt" ? "🏭CMT" : "🛒Beli Order";
@@ -3766,7 +3797,7 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
           })
           .join("\n") +
         `\n`
-      : `🧷 <b>Bahan Pendukung:</b> <i>Belum dipilih (opsional — klik 🧷 Bahan Pendukung)</i>\n`;
+      : `<b>4. 🧷 Bahan Pendukung:</b> <i>Belum dipilih (opsional — klik 🧷 Bahan Pendukung)</i>\n`;
 
   const canSave = Boolean(!existingPo && dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
   const canPublish = Boolean(canSave && effMeter > 0 && isOwner(chatId));
@@ -3785,22 +3816,32 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
       ? `🟢 <i>Dampak TERBITKAN: Roll yang cocok otomatis berstatus <b>Terpakai</b>, stok kain gudang terpotong <b>-${effMeter.toLocaleString("id-ID")} m</b>, dan SPK langsung siap diteruskan ke PO Jahit CMT!</i>`
       : `🟡 <i>Dampak DRAFT: Masuk ke menu <b>Pemotongan Kain</b> sebagai Draft (roll ditandai <b>BOOKED</b>, belum memotong stok permanen). Bisa di-posting / terbitkan kapan saja.</i>`;
 
+  const targetSelesaiDefault = (() => {
+    if (dst.target_selesai) return dst.target_selesai;
+    const base = new Date(`${dst.tanggal || getJakartaDateStr()}T00:00:00`);
+    if (Number.isNaN(base.getTime())) return "-";
+    base.setDate(base.getDate() + 30);
+    return base.toISOString().slice(0, 10);
+  })();
+
   const text =
     `${header}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `• <b>No SPK Potong</b> : <code>${escHtml(poLabel)}</code>${dst.fromQueue ? " <i>(Sinkron Antrean Cetak ✅)</i>" : ""}\n` +
-    `• <b>Tanggal</b>       : ${escHtml(dst.tanggal)}\n` +
-    `• <b>Tukang Potong</b> : <b>${escHtml(dst.tukang_nama || "⚠️ Belum dipilih")}</b>\n` +
-    `• <b>Nama Kain</b>     : <b>${escHtml(dst.nama_barang || "⚠️ Belum dipilih")}</b>\n` +
-    `• <b>Model Pola</b>    : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>\n` +
-    (dst.cmt_nama ? `• <b>Rencana CMT</b>   : ${escHtml(dst.cmt_nama)}\n` : "") +
-    (dst.target_warna ? `• <b>Warna Kategori</b>: <i>${escHtml(dst.target_warna.slice(0, 100))}</i>\n` : "") +
-    `• <b>Meter / Pakai</b> : <b>${effMeter > 0 ? `${effMeter.toLocaleString("id-ID")} m` : "0 m"}</b>${pemakaianCm > 0 ? ` (~${pemakaianCm} cm/pcs)` : ""}\n` +
-    (techSpecs ? `• <b>Spek Kategori</b> : <i>${escHtml(techSpecs.slice(0, 180))}</i>\n` : "") +
+    `<b>1. 📄 INFORMASI DOKUMEN</b>\n` +
+    `• No SPK       : <code>${escHtml(poLabel)}</code>${dst.fromQueue ? " <i>(Sinkron Antrean ✅)</i>" : ""}\n` +
+    `• Tgl Potong   : ${escHtml(dst.tanggal)} · Target Jahit: ${escHtml(targetSelesaiDefault)}\n` +
+    `• Tukang Potong: <b>${escHtml(dst.tukang_nama || "⚠️ Belum dipilih")}</b>\n` +
+    `• Model Pola   : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>${dst.cmt_nama ? ` · CMT: ${escHtml(dst.cmt_nama)}` : ""}\n` +
+    (dst.target_warna ? `• Warna Washing: <i>${escHtml(dst.target_warna.slice(0, 110))}</i>\n` : "") +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🧵 <b>Roll Dipakai (${rollsArr.length} Roll):</b>\n${rollLines}\n` +
-    `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n${sizeLines}\n` +
+    `<b>2. 🧵 ALOKASI KAIN (${escHtml(dst.nama_barang || "⚠️")} · ${rollsArr.length} Roll · ${effMeter.toLocaleString("id-ID")} m):</b>\n${rollLines}\n` +
+    `<b>3. 🪡 SPESIFIKASI TEKNIS:</b> ${techSpecs ? `<i>${escHtml(techSpecs.slice(0, 180))}</i>` : "<i>Otomatis dari Kategori / belum diatur</i>"}\n` +
     bahanBlock +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `<b>5. 📐 TARGET HASIL POTONG (SIZE BREAKDOWN · ${fmtNum(totalPcs)} pcs):</b>\n` +
+    ikatTableBlock +
+    `• Total per Size: ${sizeLines}\n` +
+    `<b>6. 📊 ANALISIS EFISIENSI:</b> ${efisBadge}\n` +
     warnBlock +
     dupBlock +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3971,8 +4012,25 @@ async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Dr
     if (dst.catatan_jahitan) catatanParts.push(dst.catatan_jahitan);
     catatanParts.push(`${isFinal ? "Terbit" : "Draft"} dari Foto Ceklist Telegram`);
 
+    const ikatRows = Array.isArray(dst.ikatRows) ? dst.ikatRows : [];
+    const rollBreakdownPayload = ikatRows.map((r, i) => ({
+      ikat: Number(r.no || i + 1),
+      roll_meter: Number(r.roll_m || 0),
+      tikel: Number(r.tikel || 0),
+      pcs: Number(r.pcs || 0),
+      sizes: r.sizes && typeof r.sizes === "object" ? r.sizes : {},
+    }));
+    const targetSelesai = (() => {
+      if (dst.target_selesai) return dst.target_selesai;
+      const base = new Date(`${dst.tanggal || getJakartaDateStr()}T00:00:00`);
+      if (Number.isNaN(base.getTime())) return null;
+      base.setDate(base.getDate() + 30);
+      return base.toISOString().slice(0, 10);
+    })();
+
     const payload = {
       tanggal: dst.tanggal || getJakartaDateStr(),
+      target_selesai: targetSelesai,
       nama_barang: dst.nama_barang,
       meter_kain: meterKain,
       pemakaian_cm: pemakaianCm,
@@ -3982,6 +4040,7 @@ async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Dr
       sizeBreakdown: sb,
       status: isFinal ? "Selesai" : "Draft",
       selectedRolls,
+      roll_breakdown: rollBreakdownPayload,
       target_warna: dst.target_warna || "",
       item_pendukung_used: Array.isArray(dst.item_pendukung_used) ? dst.item_pendukung_used : [],
       ...(dst.custom_po_number ? { custom_po_number: Number(dst.custom_po_number) } : {}),
@@ -4171,6 +4230,7 @@ async function handlePhotoMessage(msg, opts = {}) {
       `  "cmt_nama": string | null,\n` +
       `  "meter_kain": number | null,\n` +
       `  "rolls_used": number[],\n` +
+      `  "ikat_rows": [{ "no": number, "roll_m": number, "tikel": number, "pcs": number, "sizes": { [sizeName: string]: number } }],\n` +
       `  "tot_meter_tertulis": number | null,\n` +
       `  "tot_pcs_tertulis": number | null,\n` +
       `  "size_breakdown": [{ "size": string, "jumlah": number }],\n` +
@@ -4178,9 +4238,11 @@ async function handlePhotoMessage(msg, opts = {}) {
       `  "ringkasan": string\n` +
       `}\n` +
       `ATURAN KHUSUS CEKLIST POTONG ("ceklist_potong"):\n` +
-      `- Baca Nomor PO (ambil angkanya saja ke "po_num", misal "SJ-0544" atau "PO-POT-0544" -> 544) dan cocokkan dengan antrean_ceklist_tercetak jika ada.\n` +
-      `- Jika tukang potong menuliskan daftar panjang roll kain yang terpakai di baris 1..8 (misal 105, 112.5, 98), masukkan semua angka meteran roll tersebut ke "rolls_used" (JANGAN masukkan baris TOT ke rolls_used).\n` +
-      `- Jika baris "TOT" di bagian bawah tabel diisi angka total meter atau total pcs, masukkan ke "tot_meter_tertulis" dan "tot_pcs_tertulis" untuk cross-check akurasi otomatis.\n` +
+      `- Baca Nomor PO (ambil angkanya saja ke "po_num", misal "SJ-0518" atau "PO-POT-0518" -> 518) dan cocokkan dengan antrean_ceklist_tercetak jika ada.\n` +
+      `- Baca SETIAP BARIS tabel yang terisi (NO 1..N) ke "ikat_rows": nomor baris ("no"), panjang roll ("roll_m"), jumlah tikel/lapisan ("tikel"), total pcs baris ("pcs"), dan rincian size pada baris itu ("sizes", HANYA kolom size yang benar-benar ada tulisannya — JANGAN isi kolom kosong!). Pastikan jumlah angka di "sizes" tiap baris cocok dengan kolom "pcs" baris tersebut!\n` +
+      `- Masukkan semua angka meteran roll dari baris 1..N ke "rolls_used" (JANGAN masukkan baris TOT ke rolls_used).\n` +
+      `- Masukkan total per size dari baris TOT (atau penjumlahan vertikal tiap kolom size yang terisi) ke "size_breakdown". HANYA kolom size yang benar-benar ada angka tulisannya — JANGAN mengkopi angka ke kolom size kosong!\n` +
+      `- Jika baris "TOT" di bagian bawah tabel diisi angka total pcs (contoh: 735), masukkan ke "tot_pcs_tertulis". Jika ada total meter tertulis, masukkan ke "tot_meter_tertulis" (jangan tertukar antara total pcs 735 dengan total meter!).\n` +
       `- Baca semua baris ukuran yang ada angka pcs-nya ke "size_breakdown" (contoh: [{"size":"S","jumlah":80},{"size":"M","jumlah":120}]). Abaikan baris size yang kosong/0.\n` +
       `- Jika ada tulisan tangan jumlah pcs pada size tertentu yang buram/dicoret/ragu, masukkan ke "uncertain_sizes".\n` +
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
@@ -4258,7 +4320,42 @@ async function handlePhotoMessage(msg, opts = {}) {
         if (sz) sizeWarnings[sz] = String(u.reason || "Tulisan tangan kurang jelas").slice(0, 60);
       }
 
-      const rawRollsUsed = (Array.isArray(parsed.rolls_used) ? parsed.rolls_used : [])
+      const ikatRows = (Array.isArray(parsed.ikat_rows) ? parsed.ikat_rows : [])
+        .map((r, i) => ({
+          no: Number(r?.no || i + 1),
+          roll_m: Math.round(Number(r?.roll_m || 0) * 100) / 100,
+          tikel: Number(r?.tikel || 0),
+          pcs: Math.round(Number(r?.pcs || 0)),
+          sizes:
+            r?.sizes && typeof r.sizes === "object"
+              ? Object.fromEntries(
+                  Object.entries(r.sizes)
+                    .map(([k, v]) => [String(k).trim().toUpperCase(), Math.round(Number(v || 0))])
+                    .filter(([k, v]) => k && v > 0)
+                )
+              : {},
+        }))
+        .filter((r) => r.roll_m > 0 || r.pcs > 0 || r.tikel > 0);
+
+      // Jika ikatRows punya rincian size per baris, gunakan penjumlahan vertikal yang 100% konsisten dengan baris (anti kolom kosong ikut terisi!)
+      let finalSizes = rawSizes;
+      if (ikatRows.length > 0) {
+        const sumMap = new Map();
+        for (const r of ikatRows) {
+          for (const [sz, qty] of Object.entries(r.sizes || {})) {
+            sumMap.set(sz, (sumMap.get(sz) || 0) + Number(qty || 0));
+          }
+        }
+        if (sumMap.size > 0) {
+          finalSizes = [...sumMap.entries()].map(([size, jumlah]) => ({ size, jumlah }));
+        }
+      }
+
+      const rawRollsUsed = (
+        Array.isArray(parsed.rolls_used) && parsed.rolls_used.length > 0
+          ? parsed.rolls_used
+          : ikatRows.map((r) => r.roll_m)
+      )
         .map((n) => Math.round(Number(n) * 100) / 100)
         .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
       const rollsUsed = matchAvailableRollsForKain(kain, rawRollsUsed);
@@ -4277,7 +4374,8 @@ async function handlePhotoMessage(msg, opts = {}) {
         cmt_nama: qHit?.cmtNama || parsed.cmt_nama || "",
         meter_kain: sumRollMeter > 0 ? sumRollMeter : Number(parsed.meter_kain || 0) || 0,
         rollsUsed,
-        sizeBreakdown: rawSizes,
+        ikatRows,
+        sizeBreakdown: finalSizes,
         sizeWarnings,
         ...specs,
         awaitingText: null,
@@ -4285,7 +4383,7 @@ async function handlePhotoMessage(msg, opts = {}) {
       };
       const totMeterTertulis = Number(parsed.tot_meter_tertulis || 0);
       const totPcsTertulis = Number(parsed.tot_pcs_tertulis || 0);
-      const sumSizePcs = rawSizes.reduce((s, x) => s + Number(x.jumlah || 0), 0);
+      const sumSizePcs = finalSizes.reduce((s, x) => s + Number(x.jumlah || 0), 0);
       let totCheckLine = "";
       if (totMeterTertulis > 0 || totPcsTertulis > 0) {
         const mOk = !totMeterTertulis || Math.abs(totMeterTertulis - (sumRollMeter || Number(parsed.meter_kain || 0))) < 0.5;
