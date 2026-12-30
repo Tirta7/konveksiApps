@@ -3488,7 +3488,31 @@ function getKategoriTechSpecs(kategoriList, modelNama) {
   };
 }
 
-async function renderSpkDraftPreview(chatId, messageId, dst, confirmStage = false) {
+// ── Cocokkan meteran roll dari Foto Ceklist dengan Roll Tersedia di Gudang Kain ──
+function matchAvailableRollsForKain(kainObj, requestedMeters) {
+  const avail = (Array.isArray(kainObj?.rolls) ? kainObj.rolls : []).filter((r) => {
+    const st = String(r?.status || "Tersedia").toLowerCase();
+    return !r?.used && st !== "terpakai" && st !== "habis";
+  });
+  const usedIds = new Set();
+  const matched = [];
+  for (const mRaw of Array.isArray(requestedMeters) ? requestedMeters : []) {
+    const target = Math.round(Number(mRaw || 0) * 100) / 100;
+    if (!(target > 0)) continue;
+    // Cari roll tersedia yang meterannya paling mendekati (toleransi 0.2m untuk exact match)
+    let hit = avail.find((r) => !usedIds.has(String(r.id)) && Math.abs(Number(r.meter || 0) - target) <= 0.25);
+    if (hit) {
+      usedIds.add(String(hit.id));
+      matched.push({ id: hit.id, meter: Number(hit.meter || target), kode: hit.kode || "", matchedGudang: true });
+    } else {
+      matched.push({ id: null, meter: target, kode: "", matchedGudang: false });
+    }
+  }
+  return matched;
+}
+
+async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") {
+  // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const sb = Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : [];
   const totalPcs = sb.reduce((s, x) => s + Number(x.jumlah || 0), 0);
   const warnings = dst.sizeWarnings && typeof dst.sizeWarnings === "object" ? dst.sizeWarnings : {};
@@ -3496,6 +3520,17 @@ async function renderSpkDraftPreview(chatId, messageId, dst, confirmStage = fals
     sb.length > 0
       ? sb.map((x) => `${escHtml(x.size)}: <b>${fmtNum(x.jumlah)}</b>${warnings[x.size] ? "⚠️" : ""}`).join(" · ")
       : "<i>Belum ada size (klik ✏️ Edit Size)</i>";
+
+  const rollsArr = Array.isArray(dst.rollsUsed) ? dst.rollsUsed : [];
+  const totalMeterRolls = Math.round(rollsArr.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
+  const effMeter = totalMeterRolls > 0 ? totalMeterRolls : Number(dst.meter_kain || 0);
+  const pemakaianCm = effMeter > 0 && totalPcs > 0 ? Math.round((effMeter * 100) / totalPcs) : 0;
+  const rollLines =
+    rollsArr.length > 0
+      ? `<code>${escHtml(rollsArr.map((r, i) => `#${i + 1}:${Number(r.meter).toLocaleString("id-ID")}m${r.matchedGudang ? "✓" : ""}`).join("  "))}</code>`
+      : effMeter > 0
+        ? `<code>${effMeter.toLocaleString("id-ID")} m</code>`
+        : "<i>Belum ada roll (opsional untuk Draft; klik 🧵 Edit Roll)</i>";
 
   const warnEntries = Object.entries(warnings).filter(([sz]) => sb.some((x) => x.size === sz));
   const warnBlock =
@@ -3508,10 +3543,21 @@ async function renderSpkDraftPreview(chatId, messageId, dst, confirmStage = fals
   const poLabel = dst.custom_po_number ? formatPoNo(dst.custom_po_number) : "(Auto Nomor Berikutnya)";
   const techSpecs = [dst.tipe_benang, dst.tipe_resleting, dst.jenis_jahitan].filter(Boolean).join(" · ");
   const canSave = Boolean(dst.tukang_potong_id && dst.nama_barang && dst.model && totalPcs > 0);
+  const canPublish = Boolean(canSave && effMeter > 0 && isOwner(chatId));
 
-  const header = confirmStage
-    ? `📝 <b>KONFIRMASI SIMPAN DRAFT SPK POTONG?</b>`
-    : `✂️ <b>PREVIEW DRAFT SPK POTONG (DARI FOTO CEKLIST)</b>`;
+  const header =
+    stage === "choose"
+      ? `💾 <b>PILIH MODE SIMPAN SPK POTONG</b>`
+      : stage === "confirm_draft"
+        ? `📝 <b>KONFIRMASI SIMPAN SEBAGAI DRAFT SPK?</b>`
+        : stage === "confirm_final"
+          ? `⚠️ <b>KONFIRMASI AKHIR — TERBITKAN SPK POTONG SEKARANG?</b>`
+          : `✂️ <b>PREVIEW SPK POTONG (DARI FOTO CEKLIST)</b>`;
+
+  const statusNote =
+    stage === "confirm_final"
+      ? `🟢 <i>Dampak TERBITKAN: Roll yang cocok otomatis berstatus <b>Terpakai</b>, stok kain gudang terpotong <b>-${effMeter.toLocaleString("id-ID")} m</b>, dan SPK langsung siap diteruskan ke PO Jahit CMT!</i>`
+      : `🟡 <i>Dampak DRAFT: Masuk ke menu <b>Pemotongan Kain</b> sebagai Draft (roll ditandai <b>BOOKED</b>, belum memotong stok permanen). Bisa di-posting / terbitkan kapan saja.</i>`;
 
   const text =
     `${header}\n` +
@@ -3522,48 +3568,76 @@ async function renderSpkDraftPreview(chatId, messageId, dst, confirmStage = fals
     `• <b>Nama Kain</b>     : <b>${escHtml(dst.nama_barang || "⚠️ Belum dipilih")}</b>\n` +
     `• <b>Model Pola</b>    : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>\n` +
     (dst.cmt_nama ? `• <b>Rencana CMT</b>   : ${escHtml(dst.cmt_nama)}\n` : "") +
-    (dst.meter_kain > 0 ? `• <b>Meter Kain</b>    : <b>${Number(dst.meter_kain).toLocaleString("id-ID")} m</b>\n` : "") +
+    `• <b>Meter / Pakai</b> : <b>${effMeter > 0 ? `${effMeter.toLocaleString("id-ID")} m` : "0 m"}</b>${pemakaianCm > 0 ? ` (~${pemakaianCm} cm/pcs)` : ""}\n` +
     (techSpecs ? `• <b>Spek Kategori</b> : <i>${escHtml(techSpecs.slice(0, 120))}</i>\n` : "") +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n` +
-    `${sizeLines}\n` +
+    `🧵 <b>Roll Dipakai (${rollsArr.length} Roll):</b>\n${rollLines}\n` +
+    `📐 <b>Rincian Size (${fmtNum(totalPcs)} pcs):</b>\n${sizeLines}\n` +
     warnBlock +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🟡 <i>Status: <b>DRAFT</b> — Masuk ke menu <b>Pemotongan Kain</b> di aplikasi web sebagai Draft (belum memotong stok kain permanen), tinggal klik Posting/Terbitkan saat siap!</i>`;
+    statusNote;
 
-  const kb = confirmStage
-    ? {
-        inline_keyboard: [
-          [
-            { text: "✅ YES, SIMPAN DRAFT SPK", callback_data: "spkdraft:commit" },
-            { text: "❌ NO, KEMBALI", callback_data: "spkdraft:preview" },
-          ],
+  let kb;
+  if (stage === "choose") {
+    kb = {
+      inline_keyboard: [
+        [{ text: "📝 Simpan sebagai Draft (BOOKED)", callback_data: "spkdraft:askdraft" }],
+        ...(canPublish
+          ? [[{ text: "✅ Simpan & Terbitkan (Potong Stok Gudang)", callback_data: "spkdraft:askfinal" }]]
+          : []),
+        [{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }],
+      ],
+    };
+  } else if (stage === "confirm_draft") {
+    kb = {
+      inline_keyboard: [
+        [
+          { text: "✅ YES, SIMPAN DRAFT", callback_data: "spkdraft:commit:draft" },
+          { text: "❌ NO, KEMBALI", callback_data: "spkdraft:choose" },
         ],
-      }
-    : {
-        inline_keyboard: [
-          ...(canSave ? [[{ text: "📝 SIMPAN SEBAGAI DRAFT SPK POTONG", callback_data: "spkdraft:asksave" }]] : []),
-          [
-            { text: "✏️ Edit Size", callback_data: "spkdraft:editsize" },
-            { text: "🔢 Ubah No PO", callback_data: "spkdraft:editpo" },
-          ],
-          [
-            { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
-            { text: "🧵 Ganti Kain", callback_data: "spkdraft:pickkain" },
-          ],
-          [
-            { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
-            { text: "❌ Batal", callback_data: "spkdraft:cancel" },
-          ],
+      ],
+    };
+  } else if (stage === "confirm_final") {
+    kb = {
+      inline_keyboard: [
+        [
+          { text: "✅ YES, TERBITKAN SEKARANG", callback_data: "spkdraft:commit:final" },
+          { text: "❌ NO, KEMBALI", callback_data: "spkdraft:choose" },
         ],
-      };
+      ],
+    };
+  } else {
+    kb = {
+      inline_keyboard: [
+        ...(canSave ? [[{ text: "💾 SIMPAN SPK (Draft / Terbitkan)", callback_data: "spkdraft:choose" }]] : []),
+        [
+          { text: "✏️ Edit Size", callback_data: "spkdraft:editsize" },
+          { text: "🧵 Edit / Hapus Roll", callback_data: "spkdraft:editroll" },
+        ],
+        [
+          { text: "🔢 Ubah No PO", callback_data: "spkdraft:editpo" },
+          { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
+        ],
+        [
+          { text: "🧵 Ganti Kain", callback_data: "spkdraft:pickkain" },
+          { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
+        ],
+        [{ text: "❌ Batal", callback_data: "spkdraft:cancel" }],
+      ],
+    };
+  }
 
   if (messageId) await editMsg(chatId, messageId, text, kb);
   else await sendMsg(chatId, text, kb);
 }
 
-async function commitSpkDraftToServer(chatId, messageId, dst) {
-  await editMsg(chatId, messageId, "⏳ Menyimpan Draft SPK Potong ke aplikasi & menyinkronkan Web...");
+async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Draft") {
+  const isFinal = targetStatus === "Selesai";
+  if (isFinal && !isOwner(chatId)) {
+    await editMsg(chatId, messageId, "🔒 Hanya <b>Owner</b> yang boleh langsung menerbitkan SPK Potong. Silakan pilih <b>Simpan sebagai Draft</b>.");
+    return;
+  }
+  await editMsg(chatId, messageId, isFinal ? "⏳ Menerbitkan SPK Potong & memotong stok gudang..." : "⏳ Menyimpan Draft SPK Potong ke aplikasi & menyinkronkan Web...");
   try {
     const sb = (Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : []).map((x) => ({
       size: String(x.size),
@@ -3571,12 +3645,17 @@ async function commitSpkDraftToServer(chatId, messageId, dst) {
       sisa: Number(x.jumlah) || 0,
     }));
     const totalPcs = sb.reduce((s, x) => s + x.jumlah, 0);
-    const meterKain = Number(dst.meter_kain) || 0;
+    const rollsArr = Array.isArray(dst.rollsUsed) ? dst.rollsUsed : [];
+    const totalMeterRolls = Math.round(rollsArr.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
+    const meterKain = totalMeterRolls > 0 ? totalMeterRolls : Number(dst.meter_kain) || 0;
     const pemakaianCm = meterKain > 0 && totalPcs > 0 ? Math.round((meterKain * 100) / totalPcs) : 0;
+    const selectedRolls = rollsArr
+      .filter((r) => r.id)
+      .map((r) => ({ id: r.id, meter: Number(r.meter), kode: r.kode || "" }));
     const catatanParts = [];
     if (dst.cmt_nama) catatanParts.push(`Rencana CMT: ${dst.cmt_nama}`);
     if (dst.catatan_jahitan) catatanParts.push(dst.catatan_jahitan);
-    catatanParts.push("Draft dari Foto Ceklist Telegram");
+    catatanParts.push(`${isFinal ? "Terbit" : "Draft"} dari Foto Ceklist Telegram`);
 
     const payload = {
       tanggal: dst.tanggal || getJakartaDateStr(),
@@ -3587,7 +3666,8 @@ async function commitSpkDraftToServer(chatId, messageId, dst) {
       model: dst.model,
       total_pcs: totalPcs,
       sizeBreakdown: sb,
-      status: "Draft",
+      status: isFinal ? "Selesai" : "Draft",
+      selectedRolls,
       ...(dst.custom_po_number ? { custom_po_number: Number(dst.custom_po_number) } : {}),
       jenis_jahitan: dst.jenis_jahitan || "",
       tipe_benang: dst.tipe_benang || "",
@@ -3606,24 +3686,28 @@ async function commitSpkDraftToServer(chatId, messageId, dst) {
     apiCache.delete("/api/nota-potong-queue");
     spkDraftSessions.delete(chatId);
 
-    const savedNo = formatPoNo(res?.id || dst.custom_po_number || 1);
+    const savedId = res?.id || dst.custom_po_number || 1;
+    const savedNo = formatPoNo(savedId);
     await editMsg(
       chatId,
       messageId,
-      `✅ <b>DRAFT SPK POTONG BERHASIL DISIMPAN!</b>\n` +
+      `✅ <b>${isFinal ? "SPK POTONG BERHASIL DITERBITKAN!" : "DRAFT SPK POTONG BERHASIL DISIMPAN!"}</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `• <b>No SPK Potong</b> : <code>${savedNo}</code> (🟡 Draft)\n` +
+        `• <b>No SPK Potong</b> : <code>${savedNo}</code> (${isFinal ? "🟢 Terbit" : "🟡 Draft"})\n` +
         `• <b>Tukang Potong</b> : <b>${escHtml(dst.tukang_nama)}</b>\n` +
         `• <b>Kain &amp; Model</b>  : ${escHtml(dst.nama_barang)} · <b>${escHtml(dst.model)}</b>\n` +
-        `• <b>Total Potong</b>  : <b>${fmtNum(totalPcs)} pcs</b>\n` +
+        `• <b>Meter &amp; Pcs</b>   : <b>${meterKain.toLocaleString("id-ID")} m</b> · <b>${fmtNum(totalPcs)} pcs</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `Data sudah muncul real-time di Web menu <b>Pemotongan Kain (Draft)</b>. Saat sudah siap, tinggal buka aplikasi &amp; klik <b>Terbitkan / Posting</b>!`,
+        (isFinal
+          ? `Stok Gudang Kain &amp; Web <b>Pemotongan Kain</b> sudah otomatis diperbarui real-time!`
+          : `Data sudah muncul real-time di Web menu <b>Pemotongan Kain (Draft)</b>. Saat siap, tinggal klik <b>Terbitkan / Posting</b>!`),
       {
         inline_keyboard: [
           [
-            { text: "🟡 Lihat Semua Draft SPK", callback_data: "potpg:draft:0" },
-            { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+            { text: `🖨️ Cetak ${savedNo} (Preview)`, callback_data: `printpot:${savedId}` },
+            { text: isFinal ? "📄 Lihat SPK Potong" : "🟡 Lihat Draft SPK", callback_data: isFinal ? "potpg:all:0" : "potpg:draft:0" },
           ],
+          [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
         ],
       }
     );
@@ -3631,7 +3715,7 @@ async function commitSpkDraftToServer(chatId, messageId, dst) {
     await editMsg(
       chatId,
       messageId,
-      `❌ Gagal menyimpan Draft SPK Potong: <code>${escHtml(e.message)}</code>\n\n<i>Tip: jika nomor PO sudah dipakai, klik 🔢 Ubah No PO lalu coba simpan lagi.</i>`,
+      `❌ Gagal menyimpan SPK Potong: <code>${escHtml(e.message)}</code>\n\n<i>Tip: jika nomor PO sudah dipakai, klik 🔢 Ubah No PO lalu coba simpan lagi.</i>`,
       { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
     );
   }
@@ -3718,12 +3802,14 @@ async function handlePhotoMessage(msg) {
       `  "model_nama": string | null,\n` +
       `  "cmt_nama": string | null,\n` +
       `  "meter_kain": number | null,\n` +
+      `  "rolls_used": number[],\n` +
       `  "size_breakdown": [{ "size": string, "jumlah": number }],\n` +
       `  "uncertain_sizes": [{ "size": string, "reason": string }],\n` +
       `  "ringkasan": string\n` +
       `}\n` +
       `ATURAN KHUSUS CEKLIST POTONG ("ceklist_potong"):\n` +
       `- Baca Nomor PO (ambil angkanya saja ke "po_num", misal "SJ-0544" atau "PO-POT-0544" -> 544) dan cocokkan dengan antrean_ceklist_tercetak jika ada.\n` +
+      `- Jika tukang potong menuliskan daftar panjang roll kain yang terpakai (misal 105, 112.5, 98), masukkan semua angka meteran roll tersebut ke "rolls_used".\n` +
       `- Baca semua baris ukuran yang ada angka pcs-nya ke "size_breakdown" (contoh: [{"size":"S","jumlah":80},{"size":"M","jumlah":120}]). Abaikan baris size yang kosong/0.\n` +
       `- Jika ada tulisan tangan jumlah pcs pada size tertentu yang buram/dicoret/ragu, masukkan ke "uncertain_sizes".\n` +
       `ATURAN WAJIB PACKING LIST & NOTA TULISAN TANGAN:\n` +
@@ -3780,16 +3866,24 @@ async function handlePhotoMessage(msg) {
         if (sz) sizeWarnings[sz] = String(u.reason || "Tulisan tangan kurang jelas").slice(0, 60);
       }
 
+      const rawRollsUsed = (Array.isArray(parsed.rolls_used) ? parsed.rolls_used : [])
+        .map((n) => Math.round(Number(n) * 100) / 100)
+        .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
+      const rollsUsed = matchAvailableRollsForKain(kain, rawRollsUsed);
+      const sumRollMeter = Math.round(rollsUsed.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
+
       const dst = {
         tanggal: getJakartaDateStr(),
         custom_po_number: poNum,
         fromQueue: Boolean(qHit),
         tukang_potong_id: tukang?.id || null,
         tukang_nama: tukang ? `${tukang.nama}${tukang.kode ? ` [${tukang.kode}]` : ""}` : qHit?.tukangNama || parsed.tukang_nama || "",
+        kain_obj: kain || null,
         nama_barang: kain?.nama_kain || qHit?.kainNama || parsed.nama_kain || "",
         model: modelNama,
         cmt_nama: qHit?.cmtNama || parsed.cmt_nama || "",
-        meter_kain: Number(parsed.meter_kain || 0) || 0,
+        meter_kain: sumRollMeter > 0 ? sumRollMeter : Number(parsed.meter_kain || 0) || 0,
+        rollsUsed,
         sizeBreakdown: rawSizes,
         sizeWarnings,
         ...specs,
@@ -3803,7 +3897,7 @@ async function handlePhotoMessage(msg) {
         `📸 <b>Foto Ceklist Potong Terbaca!</b> (Model: <code>${escHtml(usedModel)}</code>)` +
           (qHit ? `\n🔗 <i>Otomatis sinkron dengan antrean cetak <code>${escHtml(qHit.noPo || formatPoNo(poNum))}</code>!</i>` : "")
       );
-      await renderSpkDraftPreview(chatId, null, dst, false);
+      await renderSpkDraftPreview(chatId, null, dst, "preview");
       return;
     }
 
@@ -4316,14 +4410,46 @@ async function handleMessage(msg) {
     dst.sizeBreakdown = parsedSizes;
     dst.sizeWarnings = {};
     dst.awaitingText = null;
-    await renderSpkDraftPreview(chatId, null, dst, false);
+    await renderSpkDraftPreview(chatId, null, dst, "preview");
+    return;
+  }
+  if (dst?.awaitingText === "editroll") {
+    const currentMeters = (Array.isArray(dst.rollsUsed) ? dst.rollsUsed : []).map((r) => Number(r.meter || 0));
+    const editRes = applyRollEdits(currentMeters, text);
+    let nextMeters = null;
+    let infoLine = "";
+    if (editRes.ok) {
+      nextMeters = editRes.next;
+      infoLine = editRes.changes.slice(0, 10).join("\n");
+    } else {
+      const freshRolls = parseSmartRolls(text);
+      if (freshRolls.length > 0) {
+        nextMeters = freshRolls;
+        infoLine = `🧵 Mengatur ulang daftar roll menjadi <b>${freshRolls.length} Roll</b>`;
+      }
+    }
+    if (!nextMeters) {
+      await sendMsg(
+        chatId,
+        `⚠️ Format roll tidak dikenali. Contoh:\n` +
+          `• Edit 1 roll: <code>#2 110,5</code>\n` +
+          `• Hapus roll: <code>hapus 3</code> atau <code>hapus 3-5</code>\n` +
+          `• Ganti semua daftar roll: <code>105, 112,5, 98</code>`
+      );
+      return;
+    }
+    dst.rollsUsed = matchAvailableRollsForKain(dst.kain_obj, nextMeters);
+    dst.meter_kain = Math.round(dst.rollsUsed.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
+    dst.awaitingText = null;
+    await sendMsg(chatId, `✅ <b>Daftar Roll SPK Diperbarui:</b>\n${infoLine}`);
+    await renderSpkDraftPreview(chatId, null, dst, "preview");
     return;
   }
   if (dst?.awaitingText === "editpo") {
     const num = Number(text.replace(/[^0-9]/g, ""));
     dst.custom_po_number = num > 0 ? num : null;
     dst.awaitingText = null;
-    await renderSpkDraftPreview(chatId, null, dst, false);
+    await renderSpkDraftPreview(chatId, null, dst, "preview");
     return;
   }
 
@@ -5174,19 +5300,51 @@ async function handleCallback(cb) {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
     dst.awaitingText = null;
-    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
   }
-  if (data === "spkdraft:asksave") {
+  if (data === "spkdraft:choose") {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
-    await renderSpkDraftPreview(chatId, messageId, dst, true);
+    await renderSpkDraftPreview(chatId, messageId, dst, "choose");
     return;
   }
-  if (data === "spkdraft:commit") {
+  if (data === "spkdraft:askdraft" || data === "spkdraft:asksave") {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
-    return commitSpkDraftToServer(chatId, messageId, dst);
+    await renderSpkDraftPreview(chatId, messageId, dst, "confirm_draft");
+    return;
+  }
+  if (data === "spkdraft:askfinal") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    await renderSpkDraftPreview(chatId, messageId, dst, "confirm_final");
+    return;
+  }
+  if (data === "spkdraft:commit" || data === "spkdraft:commit:draft") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    return commitSpkDraftToServer(chatId, messageId, dst, "Draft");
+  }
+  if (data === "spkdraft:commit:final") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    return commitSpkDraftToServer(chatId, messageId, dst, "Selesai");
+  }
+  if (data === "spkdraft:editroll") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    dst.awaitingText = "editroll";
+    await sendMsg(
+      chatId,
+      `🧵 <b>EDIT / HAPUS ROLL SPK POTONG</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• <b>Edit roll tertentu</b>: <code>#2 110,5</code> atau <code>2=110,5</code>\n` +
+        `• <b>Hapus roll</b>: <code>hapus 3</code> atau <code>hapus 3-5</code>\n` +
+        `• <b>Isi / ganti semua roll</b>: <code>105, 112,5, 98</code>\n\n` +
+        `Setelah dikirim, Preview SPK otomatis tampil ulang!`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
+    );
+    return;
   }
   if (data === "spkdraft:editsize") {
     const dst = spkDraftSessions.get(chatId);
@@ -5228,7 +5386,7 @@ async function handleCallback(cb) {
       dst.tukang_potong_id = t.id;
       dst.tukang_nama = `${t.nama}${t.kode ? ` [${t.kode}]` : ""}`;
     }
-    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
   }
   if (data === "spkdraft:pickkain") {
@@ -5245,8 +5403,13 @@ async function handleCallback(cb) {
     const dst = spkDraftSessions.get(chatId);
     if (!dst) return;
     const k = (dst.master?.allKain || []).find((x) => String(x.id) === data.slice(9));
-    if (k) dst.nama_barang = k.nama_kain;
-    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    if (k) {
+      dst.kain_obj = k;
+      dst.nama_barang = k.nama_kain;
+      const curMeters = (Array.isArray(dst.rollsUsed) ? dst.rollsUsed : []).map((r) => Number(r.meter || 0));
+      dst.rollsUsed = matchAvailableRollsForKain(k, curMeters);
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
   }
   if (data === "spkdraft:pickmodel") {
@@ -5271,7 +5434,7 @@ async function handleCallback(cb) {
       dst.tipe_resleting = specs.tipe_resleting;
       dst.catatan_jahitan = specs.catatan_jahitan;
     }
-    await renderSpkDraftPreview(chatId, messageId, dst, false);
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
   }
 
