@@ -689,7 +689,10 @@ function buildSizeKeyboard() {
 }
 
 async function renderSummary(chatId, messageId, st) {
-  const bridge = await getBridgeStatus();
+  const [bridge, qRes] = await Promise.all([
+    getBridgeStatus(),
+    apiFetch(`/api/nota-potong-queue?_fresh=1&_t=${Date.now()}`).catch(() => ({})),
+  ]);
   const printerName = bridge?.detectedLq310 || "Belum terdeteksi";
   const startNo = formatPoNo(st.startSeq);
   const endNo = st.qty > 1 ? formatPoNo(st.startSeq + st.qty - 1) : startNo;
@@ -699,6 +702,38 @@ async function renderSummary(chatId, messageId, st) {
   const totalM = availRolls.reduce((s, r) => s + Number(r.meter || 0), 0) || Number(st.kain?.stok_meter || 0);
   const paperLabel = st.paperSize === "full" ? '9.5" × 11" (Full)' : '9.5" × 5.5" (Bagi 2)';
   const tearLabel = st.tearOffMm > 0 ? `Auto-Sobek +${st.tearOffMm}mm` : "Auto-Sobek Off";
+
+  // Deteksi duplikat nomor PO di rentang cetak terhadap SPK Potong (Draft/Terbit) & Antrean Cetak
+  const potList = Array.isArray(st.master?.potList) ? st.master.potList : [];
+  const qItems = Array.isArray(qRes?.items) ? qRes.items : [];
+  const conflicts = [];
+  for (let i = 0; i < st.qty; i++) {
+    const n = st.startSeq + i;
+    const hitPot = potList.find((p) => Number(p.id) === n);
+    if (hitPot) {
+      const stLbl = String(hitPot.status || "").toLowerCase() === "draft" ? "🟡 Draft" : "🟢 Terbit";
+      conflicts.push(`<code>${formatPoNo(n)}</code> (${stLbl} · ${escHtml(hitPot.model || "-")})`);
+      continue;
+    }
+    const hitQ = qItems.find((q) => Number(q.poNum) === n);
+    if (hitQ) {
+      conflicts.push(`<code>${formatPoNo(n)}</code> (🖨️ Sudah Dicetak)`);
+    }
+  }
+  const safeNextSeq = Math.max(
+    Number(qRes?.nextPoNum || 0),
+    ...potList.map((p) => Number(p.id || 0) + 1),
+    ...qItems.map((q) => Number(q.poNum || 0) + 1),
+    1
+  );
+  st.safeNextSeq = safeNextSeq;
+
+  const dupWarn =
+    conflicts.length > 0
+      ? `\n🔴 <b>PERINGATAN NOMOR PO GANDA!</b>\n` +
+        `Nomor berikut sudah dipakai: ${conflicts.slice(0, 5).join(", ")}.\n` +
+        `🚫 <i>Tombol Cetak dikunci agar tidak tercetak ganda. Klik tombol <b>🔄 Pakai No Aman</b> di bawah!</i>\n`
+      : "";
 
   const text =
     `📋 <b>KONFIRMASI CETAK CEKLIST POTONG (LQ-310)</b>\n` +
@@ -713,15 +748,27 @@ async function renderSummary(chatId, messageId, st) {
     `• <b>Format Size</b>  : ${escHtml(st.sizePreset.label)}\n` +
     `• <b>Kertas / Feed</b>: ${paperLabel} · ${tearLabel}\n` +
     `• <b>Printer</b>      : ${bridge?.detectedLq310 ? "🟢" : "🔴"} ${escHtml(printerName)}\n` +
+    dupWarn +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `Klik <b>🖨️ CETAK SEKARANG</b> untuk langsung mencetak otomatis.`;
+    (conflicts.length > 0
+      ? `Pilih nomor aman <code>${formatPoNo(safeNextSeq)}</code> untuk melanjutkan cetak.`
+      : `Klik <b>✅ YES, CETAK</b> untuk mencetak otomatis ke Epson LQ-310.`);
 
   const kb = {
     inline_keyboard: [
-      [
-        { text: `✅ YES, CETAK (${st.qty} Lembar)`, callback_data: "do_print" },
-        { text: "❌ NO, BATAL", callback_data: "cancel" },
-      ],
+      ...(conflicts.length > 0
+        ? [
+            [
+              { text: `🔄 Pakai No Aman (${formatPoNo(safeNextSeq)})`, callback_data: "use_safe_seq" },
+              { text: "❌ NO, BATAL", callback_data: "cancel" },
+            ],
+          ]
+        : [
+            [
+              { text: `✅ YES, CETAK (${st.qty} Lembar)`, callback_data: "do_print" },
+              { text: "❌ NO, BATAL", callback_data: "cancel" },
+            ],
+          ]),
       [
         { text: "👁️ Preview Nota", callback_data: "preview_ceklist" },
         { text: "✏️ Ubah No PO", callback_data: "edit_seq" },
@@ -6098,6 +6145,12 @@ async function handleCallback(cb) {
     } catch (e) {
       await sendMsg(chatId, `❌ Gagal memuat preview: <code>${escHtml(e.message)}</code>`);
     }
+    return;
+  }
+
+  if (data === "use_safe_seq") {
+    if (st.safeNextSeq > 0) st.startSeq = st.safeNextSeq;
+    await renderSummary(chatId, messageId, st);
     return;
   }
 
