@@ -4063,10 +4063,10 @@ async function handlePhotoMessage(msg, opts = {}) {
     const prompt =
       `Baca foto dokumen konveksi ini dengan sangat teliti (perhatikan jika foto miring/terputar 90 derajat, baca dalam orientasi tegak yang benar!).\n` +
       `Tentukan jenis dokumen ("doc_type"):\n` +
-      `1. "ceklist_potong": lembar CEKLIST POTONG / FORM POTONGAN yang berisi Nomor PO Potong (misal SJ-0544 / PO-POT-0544), Tukang Potong, Kain, Model, CMT, dan tabel/baris ukuran (XS, S, M, L, XL, XXL, 3XL, 4L, 5L atau 28-36) beserta angka pcs hasil potongan tulisan tangan.\n` +
+      `1. "ceklist_potong": lembar CEKLIST POTONG / NOTA KAIN & SPK POTONG yang berisi Nomor PO Potong (misal SJ-0518 / PO-POT-0518), Tukang Potong, Kain, Model, CMT, kolom ROLL/TIKEL/PCS, dan tabel ukuran (XS, S, M, L, XL, XXL, 3XL, 4L, 5L atau 28-36) beserta angka pcs hasil potongan tulisan tangan.\n` +
       `2. "kain_roll": nota pembelian / packing list roll kain dari supplier.\n` +
       `3. "bahan_pendukung": nota pembelian aksesoris/bahan pendukung (resleting, kancing, benang, plastik, hangtag).\n` +
-      `Jika sedang_input_kain=true, gunakan "kain_roll".\n` +
+      `PENTING: Deteksi "doc_type" murni berdasarkan isi foto! Jika foto adalah lembar NOTA KAIN & SPK POTONG / CEKLIST POTONG, WAJIB gunakan "ceklist_potong" walaupun sedang_input_kain=true.\n` +
       `Cocokkan dengan daftar master:\n${JSON.stringify(ctx)}\n` +
       `Kembalikan HANYA JSON valid:\n` +
       `{\n` +
@@ -4140,7 +4140,12 @@ async function handlePhotoMessage(msg, opts = {}) {
           .map((x) => ({ size: String(x?.size || "").trim().toUpperCase(), jumlah: Math.round(Number(x?.jumlah || 0)) }))
           .filter((x) => x.size && x.jumlah > 0)
       : [];
-    if (!activeBeli && parsed.doc_type === "ceklist_potong") {
+    const isCeklistDoc =
+      parsed.doc_type === "ceklist_potong" ||
+      rawSizes.length > 0 ||
+      /ceklist|spk potong|po-pot/i.test(String(parsed.ringkasan || ""));
+    if (isCeklistDoc) {
+      beliSessions.delete(chatId); // Tutup sesi input beli kain lama jika belum dibatalkan
       const poNum = Number(parsed.po_num || 0) || null;
       const qHit = poNum ? queueItems.find((q) => Number(q.poNum) === poNum) : null;
 
@@ -5698,6 +5703,7 @@ async function handleCallback(cb) {
   }
   // ── Callbacks Draft SPK Potong (dari Foto Ceklist Potong / Antrean Cetak) ──
   if (data === "spkdraft:start") {
+    beliSessions.delete(chatId);
     return startSpkFromCeklist(chatId, messageId);
   }
   if (data.startsWith("spkdq:")) {
