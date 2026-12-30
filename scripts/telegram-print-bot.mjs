@@ -3838,6 +3838,14 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
   } else {
     kb = {
       inline_keyboard: [
+        ...(existingPo
+          ? [
+              [
+                { text: `👁️ Lihat Detail ${poLabel}`, callback_data: `potdetail:${existingPo.id}` },
+                { text: "🌐 Buka di Web", url: `${cfg.appUrl}/pemotongan-kain` },
+              ],
+            ]
+          : []),
         ...(canSave ? [[{ text: "💾 SIMPAN SPK (Draft / Terbitkan)", callback_data: "spkdraft:choose" }]] : []),
         [
           { text: "✏️ Edit Size", callback_data: "spkdraft:editsize" },
@@ -3862,6 +3870,79 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
 
   if (messageId) await editMsg(chatId, messageId, text, kb);
   else await sendMsg(chatId, text, kb);
+}
+
+async function sendPotongDetail(chatId, messageId, potId) {
+  try {
+    const potList = await apiFetch(`/api/pemotongan?_fresh=1&_t=${Date.now()}`);
+    const p = (Array.isArray(potList) ? potList : []).find((x) => Number(x.id) === Number(potId));
+    if (!p) {
+      await editMsg(chatId, messageId, `⚠️ Data <code>${formatPoNo(potId)}</code> tidak ditemukan.`);
+      return;
+    }
+    const code = formatPoNo(p.id);
+    const isDraft = String(p.status || "").toLowerCase() === "draft";
+    const sb = Array.isArray(p.sizeBreakdown) ? p.sizeBreakdown : [];
+    const totPcs = sb.reduce((s, x) => s + Number(x.jumlah || 0), 0) || Number(p.total_pcs || 0);
+    const sisaPcs = sb.reduce((s, x) => s + Number(x.sisa ?? x.jumlah ?? 0), 0);
+    const sizeText = sb.length > 0 ? sb.map((x) => `${x.size}:${x.jumlah} (sisa ${x.sisa ?? x.jumlah})`).join(" · ") : "-";
+    const rolls = Array.isArray(p.selectedRolls) ? p.selectedRolls : [];
+    const rollText =
+      rolls.length > 0
+        ? rolls.map((r, i) => `#${i + 1}:${Number(r.meter || 0).toLocaleString("id-ID")}m`).join("  ")
+        : `${Number(p.meter_kain || 0).toLocaleString("id-ID")} m`;
+    const dist = Array.isArray(p.distribusi) ? p.distribusi : [];
+    const distBlock =
+      dist.length > 0
+        ? `\n🏭 <b>Sudah Terdistribusi ke PO Jahit CMT (${dist.length} PO):</b>\n` +
+          dist.map((d) => `• <code>${escHtml(d.noPo)}</code> · <b>${escHtml(d.vendor_nama)}</b> (${fmtNum(d.jumlahTerbit)} pcs · ${escHtml(d.tanggal || "-")})`).join("\n") +
+          `\n`
+        : `\n🏭 <b>Distribusi CMT:</b> <i>Belum diterbitkan ke PO Jahit (Sisa siap jahit: ${fmtNum(sisaPcs)} pcs)</i>\n`;
+    const bahanUsed = Array.isArray(p.item_pendukung_used) ? p.item_pendukung_used : [];
+    const bahanText =
+      bahanUsed.length > 0
+        ? bahanUsed.map((b) => `${b.nama_item} (${fmtNum(b.qty)} ${b.satuan || "Pcs"})`).join(", ")
+        : "-";
+
+    const text =
+      `📄 <b>DETAIL SPK POTONG: <code>${code}</code></b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• <b>Status</b>        : ${isDraft ? "🟡 <b>DRAFT</b>" : "🟢 <b>TERBIT / SELESAI</b>"}\n` +
+      `• <b>Tanggal</b>       : ${escHtml(p.tanggal || "-")}\n` +
+      `• <b>Tukang Potong</b> : <b>${escHtml(p.tukang_potong_nama || "-")}</b>${p.tukang_potong_kode ? ` [${escHtml(p.tukang_potong_kode)}]` : ""}\n` +
+      `• <b>Nama Kain</b>     : <b>${escHtml(p.nama_barang || "-")}</b>\n` +
+      `• <b>Model Pola</b>    : <b>${escHtml(p.model || "-")}</b>\n` +
+      `• <b>Meter / Pakai</b> : <b>${Number(p.meter_kain || 0).toLocaleString("id-ID")} m</b>${p.pemakaian_cm ? ` (~${p.pemakaian_cm} cm/pcs)` : ""}\n` +
+      `• <b>Total / Sisa</b>  : <b>${fmtNum(totPcs)} pcs</b> (Sisa: ${fmtNum(sisaPcs)} pcs)\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `🧵 <b>Roll (${rolls.length} Roll):</b> <code>${escHtml(rollText.slice(0, 400))}</code>\n` +
+      `📐 <b>Size:</b> <code>${escHtml(sizeText)}</code>\n` +
+      `🧷 <b>Bahan Pendukung:</b> ${escHtml(bahanText.slice(0, 200))}` +
+      distBlock;
+
+    const kbRows = [
+      [
+        { text: `🖨️ Cetak ${code} (Preview)`, callback_data: `printpot:${p.id}` },
+        { text: "🌐 Buka di Web Aplikasi", url: `${cfg.appUrl}/pemotongan-kain` },
+      ],
+    ];
+    if (dist.length > 0) {
+      kbRows.push(
+        dist.slice(0, 2).map((d) => ({
+          text: `📋 Cetak PO ${d.noPo}`,
+          callback_data: `printpo:${d.po_id}`,
+        }))
+      );
+    }
+    kbRows.push([
+      { text: "📄 Semua SPK Potong", callback_data: "potpg:all:0" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
+
+    await editMsg(chatId, messageId, text, { inline_keyboard: kbRows });
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat detail SPK Potong: <code>${escHtml(e.message)}</code>`);
+  }
 }
 
 async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Draft") {
@@ -6013,6 +6094,9 @@ async function handleCallback(cb) {
     return;
   }
 
+  if (data.startsWith("potdetail:")) {
+    return sendPotongDetail(chatId, messageId, data.slice(10));
+  }
   if (data === "photo:rescan") {
     const last = lastPhotoByChat.get(chatId);
     if (!last?.msg) {
