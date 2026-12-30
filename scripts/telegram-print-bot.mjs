@@ -36,6 +36,20 @@ const CONFIG_PATH = process.env.TELEGRAM_BOT_CONFIG || path.join(__dirname, "tel
 const SEQ_PATH = path.join(__dirname, "telegram-bot-seq.json");
 const HISTORY_PATH = path.join(__dirname, "telegram-bot-history.json");
 const BELI_DRAFTS_PATH = path.join(__dirname, "telegram-beli-drafts.json");
+const PID_PATH = path.join(__dirname, "telegram-bot.pid");
+
+// Single-Instance Lock: pastikan HANYA 1 proses bot yang hidup (anti bentrok 2 proses saat watchdog + /updatebot!)
+try {
+  if (fs.existsSync(PID_PATH)) {
+    const oldPid = Number(fs.readFileSync(PID_PATH, "utf8").trim());
+    if (oldPid && oldPid !== process.pid) {
+      try {
+        process.kill(oldPid);
+      } catch {}
+    }
+  }
+  fs.writeFileSync(PID_PATH, String(process.pid), "utf8");
+} catch {}
 
 function readBeliDrafts() {
   try {
@@ -3460,17 +3474,19 @@ async function executeSelfUpdate(chatId, messageId) {
       `✅ <b>Update Bot Berhasil Diunduh (${Math.round(newCode.length / 1024)} KB)!</b>\nBot sedang restart otomatis (tunggu ±3 detik lalu ketik <code>/menu</code>)...`
     );
 
-    // Spawn proses node baru secara detached lalu keluar dari proses lama
+    // Jika berjalan di bawah watchdog, cukup exit(0) agar watchdog menyalakan 1 proses baru (anti 2 proses!)
     setTimeout(() => {
-      try {
-        const child = spawn(process.execPath, [selfPath], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        child.unref();
-      } catch (e) {
-        console.error("Gagal spawn restart:", e);
+      if (process.env.KONVEKSI_WATCHDOG !== "1") {
+        try {
+          const child = spawn(process.execPath, [selfPath], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          child.unref();
+        } catch (e) {
+          console.error("Gagal spawn restart:", e);
+        }
       }
       process.exit(0);
     }, 800);
@@ -5422,7 +5438,12 @@ async function handleCallback(cb) {
   }
   if (data.startsWith("bsup:")) {
     const bst = beliSessions.get(chatId);
-    if (!bst) return;
+    if (!bst) {
+      await editMsg(chatId, messageId, "⚠️ Sesi input pembelian kain sudah kedaluwarsa (bot baru restart). Klik tombol di bawah untuk mulai ulang:", {
+        inline_keyboard: [[{ text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]],
+      });
+      return;
+    }
     const sup = bst.suppliers.find((s) => String(s.id) === data.slice(5));
     if (!sup) return;
     bst.supplier_id = sup.id;
@@ -5443,7 +5464,12 @@ async function handleCallback(cb) {
   }
   if (data.startsWith("bkain:")) {
     const bst = beliSessions.get(chatId);
-    if (!bst) return;
+    if (!bst) {
+      await editMsg(chatId, messageId, "⚠️ Sesi input pembelian kain sudah kedaluwarsa (bot baru restart). Klik tombol di bawah untuk mulai ulang:", {
+        inline_keyboard: [[{ text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]],
+      });
+      return;
+    }
     const key = data.slice(6);
     if (key === "new") {
       bst.awaitingText = "newkain";
