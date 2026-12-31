@@ -13,6 +13,7 @@
  */
 
 import http from "http";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from "@whiskeysockets/baileys";
@@ -27,6 +28,7 @@ let sock = null;
 let isConnected = false;
 let connectedPhone = "";
 let lastQr = "";
+let lastError = "";
 
 function normalizeWaJid(rawPhone) {
   let digits = String(rawPhone || "").replace(/[^0-9]/g, "");
@@ -62,15 +64,23 @@ async function startBaileys() {
     if (connection === "open") {
       isConnected = true;
       lastQr = "";
+      lastError = "";
       connectedPhone = String(sock?.user?.id || "").split(":")[0] || "Connected";
       console.log(`✅ WhatsApp Baileys TERHUBUNG! Nomor: +${connectedPhone}`);
     }
     if (connection === "close") {
       isConnected = false;
       const code = lastDisconnect?.error?.output?.statusCode;
-      const shouldReconnect = code !== DisconnectReason.loggedOut;
-      console.log(`⚠️ WhatsApp terputus (code ${code}). ${shouldReconnect ? "Menyambung ulang dalam 5 detik..." : "Session logout — hapus folder wa-auth & scan QR ulang."}`);
-      if (shouldReconnect) setTimeout(startBaileys, 5000);
+      lastError = `Terputus (code ${code || "?"})`;
+      if (code === DisconnectReason.loggedOut || code === 401) {
+        console.log("⚠️ Sesi WA logout / tidak lengkap — membersihkan wa-auth & membuat QR baru...");
+        lastQr = "";
+        try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch {}
+        setTimeout(startBaileys, 3000);
+      } else {
+        console.log(`⚠️ WhatsApp terputus (code ${code}). Menyambung ulang dalam 4 detik...`);
+        setTimeout(startBaileys, 4000);
+      }
     }
   });
 }
@@ -86,6 +96,7 @@ const server = http.createServer(async (req, res) => {
         user: connectedPhone ? `+${connectedPhone}` : "",
         needsQr: Boolean(lastQr && !isConnected),
         qr: isConnected ? "" : lastQr,
+        lastError,
       })
     );
     return;
