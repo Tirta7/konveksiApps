@@ -797,9 +797,92 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 grid-template-columns: 1fr 1fr !important;
                 gap: 8px !important;
                 width: 100% !important;
+            /* ── 6 UI/UX CRAFT PRINCIPLES: HIERARCHY · SPACING · 3-TYPE-SCALE · SEMANTIC COLOR · THUMB ZONE · MICRO-INTERACTION ── */
+            .vendor-main-box {
+              font-variant-numeric: tabular-nums;
+            }
+            .mobile-touch-btn {
+              transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, opacity 150ms ease !important;
+            }
+            .mobile-touch-btn:hover:not(:disabled) {
+              filter: brightness(1.06);
+            }
+            .mobile-touch-btn:active:not(:disabled) {
+              transform: scale(0.97) !important;
+            }
+            .vendor-kpi-card {
+              background: #111827 !important;
+              border: 1px solid rgba(148, 163, 184, 0.14) !important;
+              border-radius: 16px !important;
+              padding: 20px !important;
+              box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24) !important;
+              transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 180ms ease, background-color 180ms ease !important;
+            }
+            .vendor-kpi-card:hover {
+              transform: translateY(-2px);
+              border-color: rgba(148, 163, 184, 0.28) !important;
+              background: #162032 !important;
+            }
+            .vendor-kpi-val {
+              font-size: 26px !important;
+              font-weight: 700 !important;
+              letter-spacing: -0.025em !important;
+              line-height: 1.15 !important;
+            }
+            .vp-thumb-nav {
+              display: none;
+            }
+            @media (max-width: 768px) {
+              .vendor-main-box {
+                padding: 16px 16px 96px !important;
+              }
+              .vendor-tabs-wrapper {
+                display: none !important;
+              }
+              .vp-thumb-nav {
+                display: flex !important;
+                position: fixed;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                z-index: 48;
+                background: rgba(11, 17, 32, 0.94);
+                backdrop-filter: blur(18px);
+                -webkit-backdrop-filter: blur(18px);
+                border-top: 1px solid rgba(148, 163, 184, 0.16);
+                padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+                justify-content: space-around;
+                align-items: center;
+                gap: 4px;
+              }
+              .vp-thumb-btn {
+                flex: 1;
+                min-height: 46px;
+                border: none;
+                border-radius: 12px;
+                background: transparent;
+                color: #94A3B8;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                gap: 3px;
+                font-size: 11px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+              }
+              .vp-thumb-btn:active {
+                transform: scale(0.95);
+              }
+              .vp-thumb-btn.active {
+                background: rgba(59, 130, 246, 0.16);
+                color: #60A5FA;
+                font-weight: 700;
               }
               .vendor-secondary-actions button {
                 width: 100% !important;
+                min-height: 44px !important;
                 justify-content: center !important;
               }
               .vendor-primary-actions {
@@ -810,19 +893,20 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
               }
               .vendor-primary-actions button {
                 width: 100% !important;
+                min-height: 46px !important;
                 justify-content: center !important;
               }
             }
             @media (max-width: 420px) {
               .vendor-kpi-grid {
                 grid-template-columns: 1fr 1fr !important;
-                gap: 6px !important;
+                gap: 8px !important;
               }
               .vendor-kpi-card {
-                padding: 10px 12px !important;
+                padding: 14px !important;
               }
               .vendor-kpi-val {
-                font-size: 16px !important;
+                font-size: 20px !important;
               }
             }
           `
@@ -833,18 +917,17 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
       <header
         className="vendor-header-bar"
         style={{
-          background: "linear-gradient(135deg, rgba(30, 41, 59, 0.96) 0%, rgba(15, 23, 42, 0.96) 100%)",
-          backdropFilter: "blur(14px)",
-          WebkitBackdropFilter: "blur(14px)",
-          borderBottom: "1px solid #1E293B",
-          padding: "14px 24px",
+          background: "rgba(11, 17, 32, 0.88)",
+          backdropFilter: "blur(16px)",
+          WebkitBackdropFilter: "blur(16px)",
+          borderBottom: "1px solid rgba(148, 163, 184, 0.12)",
+          padding: "16px 24px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
           position: "sticky",
           top: 0,
-          zIndex: 40,
-          boxShadow: "0 4px 20px rgba(0,0,0,0.35)"
+          zIndex: 40
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -1042,25 +1125,24 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
       </header>
 
       {/* ── MAIN CONTENT CONTAINER ── */}
-      <main className="vendor-main-box" style={{ maxWidth: 1180, margin: "0 auto", padding: "20px 16px 0" }}>
+      <main className="vendor-main-box" style={{ maxWidth: 1120, margin: "0 auto", padding: "24px 24px 48px" }}>
         {/* ── SMART TRACKING BANNER & THROTTLE HEALTH ── */}
         {bi && bi.totalJumlahTerbit > 0 && (
           <div
             style={{
-              marginBottom: 16,
-              borderRadius: 14,
+              marginBottom: 24,
+              borderRadius: 16,
               border: isBlocked
-                ? "1.5px solid rgba(239, 68, 68, 0.6)"
+                ? "1px solid rgba(239, 68, 68, 0.32)"
                 : hasOverdue
-                ? "1.5px solid rgba(245, 158, 11, 0.6)"
-                : "1.5px solid rgba(16, 185, 129, 0.6)",
+                ? "1px solid rgba(245, 158, 11, 0.32)"
+                : "1px solid rgba(16, 185, 129, 0.28)",
               background: isBlocked
-                ? "linear-gradient(135deg, rgba(239, 68, 68, 0.1) 0%, rgba(15, 23, 42, 0.96) 100%)"
+                ? "linear-gradient(180deg, rgba(239, 68, 68, 0.07) 0%, #111827 100%)"
                 : hasOverdue
-                ? "linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(15, 23, 42, 0.96) 100%)"
-                : "linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.96) 100%)",
-              overflow: "hidden",
-              boxShadow: "0 4px 16px rgba(0,0,0,0.2)"
+                ? "linear-gradient(180deg, rgba(245, 158, 11, 0.06) 0%, #111827 100%)"
+                : "linear-gradient(180deg, rgba(16, 185, 129, 0.06) 0%, #111827 100%)",
+              overflow: "hidden"
             }}
           >
             {/* Header row */}
@@ -1517,18 +1599,18 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           </div>
         </div>
 
-        {/* ── HORIZONTAL SCROLLABLE TAB CONTROLS (IOS SAFE) ── */}
+        {/* ── HORIZONTAL SCROLLABLE TAB CONTROLS (DESKTOP) ── */}
         <div
           className="vendor-tabs-wrapper"
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 6,
-            background: "#1E293B",
-            padding: 5,
+            gap: 4,
+            background: "#111827",
+            padding: 4,
             borderRadius: 12,
-            marginBottom: 18,
-            border: "1px solid #334155"
+            marginBottom: 24,
+            border: "1px solid rgba(148, 163, 184, 0.14)"
           }}
         >
           {[
@@ -1809,7 +1891,7 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                               <>
                                 <span>·</span>
                                 <div>
-                                  Kain: <strong style={{ color: "#38BDF8" }}>{po.nama_kain}</strong>
+                                  Kain: <strong style={{ color: "#E2E8F0", fontWeight: 600 }}>{po.nama_kain}</strong>
                                 </div>
                               </>
                             )}
@@ -1817,34 +1899,34 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                               <>
                                 <span>·</span>
                                 <div>
-                                  Dari: <strong style={{ color: "#E2E8F0" }}>{po.asal_vendor}</strong>
+                                  Dari: <strong style={{ color: "#E2E8F0", fontWeight: 600 }}>{po.asal_vendor}</strong>
                                 </div>
                               </>
                             )}
                             <span>·</span>
                             <div
                               style={{
-                                background: isWaitingAcc ? "#3B0764" : "#451A03",
-                                color: isWaitingAcc ? "#D8B4FE" : "#FCD34D",
-                                padding: "1px 6px",
-                                borderRadius: 5,
-                                fontSize: 10,
-                                fontWeight: 700
+                                background: isWaitingAcc ? "rgba(59, 130, 246, 0.14)" : "rgba(245, 158, 11, 0.14)",
+                                color: isWaitingAcc ? "#93C5FD" : "#FCD34D",
+                                padding: "2px 8px",
+                                borderRadius: 6,
+                                fontSize: 12,
+                                fontWeight: 600
                               }}
                             >
                               {isWaitingAcc
-                                ? `Semua dilaporkan · ${totalPending.toLocaleString("id-ID")} pcs menunggu ACC`
-                                : `Belum dilaporkan: ${sisaBelumLapor.toLocaleString("id-ID")} pcs`}
+                                ? `Menunggu ACC: ${totalPending.toLocaleString("id-ID")} pcs`
+                                : `Sisa belum lapor: ${sisaBelumLapor.toLocaleString("id-ID")} pcs`}
                             </div>
                             {!isWaitingAcc && totalPending > 0 && (
                               <div
                                 style={{
-                                  background: "#431407",
-                                  color: "#FDBA74",
-                                  padding: "1px 6px",
-                                  borderRadius: 5,
-                                  fontSize: 10,
-                                  fontWeight: 700
+                                  background: "rgba(245, 158, 11, 0.14)",
+                                  color: "#FCD34D",
+                                  padding: "2px 8px",
+                                  borderRadius: 6,
+                                  fontSize: 12,
+                                  fontWeight: 600
                                 }}
                               >
                                 Menunggu ACC: {totalPending.toLocaleString("id-ID")} pcs
@@ -1853,12 +1935,12 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                             {targetSelesai && !isOverdue && (
                               <div
                                 style={{
-                                  background: "#064E3B",
-                                  color: "#34D399",
-                                  padding: "1px 6px",
-                                  borderRadius: 5,
-                                  fontSize: 10,
-                                  fontWeight: 700
+                                  background: "rgba(148, 163, 184, 0.1)",
+                                  color: "#CBD5E1",
+                                  padding: "2px 8px",
+                                  borderRadius: 6,
+                                  fontSize: 12,
+                                  fontWeight: 600
                                 }}
                               >
                                 Batas:{" "}
@@ -2604,18 +2686,18 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                                   setRejectConfirmStep(false);
                                 }}
                                 style={{
-                                  background: "#450A0A",
+                                  background: "rgba(239, 68, 68, 0.08)",
                                   color: "#FCA5A5",
-                                  border: "1px solid #991B1B",
-                                  padding: "9px 13px",
-                                  borderRadius: 8,
-                                  fontWeight: 800,
-                                  fontSize: 12,
+                                  border: "1px solid rgba(239, 68, 68, 0.3)",
+                                  padding: "10px 14px",
+                                  borderRadius: 10,
+                                  fontWeight: 600,
+                                  fontSize: 13,
                                   cursor: "pointer",
                                   display: "flex",
                                   alignItems: "center",
-                                  gap: 5,
-                                  minHeight: 40
+                                  gap: 6,
+                                  minHeight: 44
                                 }}
                               >
                                 <AlertTriangle size={14} /> Lapor Reject{pendingRejTotal > 0 ? ` (+${pendingRejTotal} dilaporkan)` : ""}
@@ -2667,19 +2749,19 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                             }}
                             style={{
                               background:
-                                pct >= 100 ? "#064E3B" : "linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)",
+                                pct >= 100 ? "rgba(16, 185, 129, 0.16)" : "#2563EB",
                               color: pct >= 100 ? "#34D399" : "white",
-                              border: pct >= 100 ? "1px solid #059669" : "none",
-                              padding: "9px 16px",
-                              borderRadius: 8,
-                              fontWeight: 800,
-                              fontSize: 12,
+                              border: pct >= 100 ? "1px solid rgba(16, 185, 129, 0.4)" : "none",
+                              padding: "10px 18px",
+                              borderRadius: 10,
+                              fontWeight: 700,
+                              fontSize: 13,
                               cursor: "pointer",
                               display: "flex",
                               alignItems: "center",
                               gap: 6,
-                              minHeight: 40,
-                              boxShadow: pct >= 100 ? "none" : "0 3px 12px rgba(37,99,235,0.3)"
+                              minHeight: 44,
+                              boxShadow: pct >= 100 ? "none" : "0 4px 14px rgba(37, 99, 235, 0.32)"
                             }}
                           >
                             {pct >= 100 ? (
@@ -5956,6 +6038,50 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           }}
         />
       )}
+      {/* ── MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR ── */}
+      <nav className="vp-thumb-nav" aria-label="Navigasi Portal Mitra">
+        {[
+          { key: "dashboard", label: "PO Aktif", icon: <Package size={18} />, count: activePOs.length },
+          { key: "riwayat", label: "Riwayat", icon: <CheckCircle2 size={18} />, count: historiPOs.length },
+          { key: "gaji", label: "Gaji", icon: <DollarSign size={18} />, count: gajiRecords.length },
+          { key: "requests", label: "Minta PO", icon: <Clock size={18} />, count: pendingRequests.length },
+          { key: "reject", label: "Reject", icon: <AlertTriangle size={18} />, count: (data?.nota_reject || []).length },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={`vp-thumb-btn${activeTab === item.key ? " active" : ""}`}
+            onClick={() => setActiveTab(item.key as any)}
+          >
+            <div style={{ position: "relative", display: "inline-flex" }}>
+              {item.icon}
+              {item.count > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: -5,
+                    right: -10,
+                    minWidth: 16,
+                    height: 16,
+                    padding: "0 4px",
+                    borderRadius: 99,
+                    background: activeTab === item.key ? "#3B82F6" : "#334155",
+                    color: "white",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {item.count}
+                </span>
+              )}
+            </div>
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
