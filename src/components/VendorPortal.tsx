@@ -803,6 +803,47 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
             .vendor-main-box {
               font-variant-numeric: tabular-nums;
             }
+            /* Dark-native tables: cegah pewarisan thead/zebra putih dari globals.css */
+            .vendor-main-box table,
+            .vendor-dark-modal table {
+              border-collapse: collapse !important;
+              background: transparent !important;
+              font-variant-numeric: tabular-nums;
+            }
+            .vendor-main-box table thead,
+            .vendor-main-box table thead tr,
+            .vendor-dark-modal table thead,
+            .vendor-dark-modal table thead tr {
+              background: #0F172A !important;
+            }
+            .vendor-main-box table thead th,
+            .vendor-dark-modal table thead th {
+              background: #0F172A !important;
+              color: #94A3B8 !important;
+              font-size: 12px !important;
+              font-weight: 600 !important;
+              border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+              padding: 12px 14px !important;
+            }
+            .vendor-main-box table tbody tr,
+            .vendor-dark-modal table tbody tr {
+              background: #111827 !important;
+              transition: background-color 140ms ease;
+            }
+            .vendor-main-box table tbody tr:nth-child(even),
+            .vendor-dark-modal table tbody tr:nth-child(even) {
+              background: #141D2E !important;
+            }
+            .vendor-main-box table tbody tr:hover,
+            .vendor-dark-modal table tbody tr:hover {
+              background: #1A253A !important;
+            }
+            .vendor-main-box table tbody td,
+            .vendor-dark-modal table tbody td {
+              border-bottom: 1px solid rgba(148, 163, 184, 0.1) !important;
+              padding: 12px 14px !important;
+              font-size: 13px !important;
+            }
             .mobile-touch-btn {
               transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease, opacity 150ms ease !important;
             }
@@ -5242,41 +5283,58 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           >
             {/* Modal Header */}
             <div
+              className="vendor-dark-modal"
               style={{
-                padding: "14px 18px",
-                borderBottom: "1px solid #334155",
+                padding: "20px 24px 16px",
+                borderBottom: "1px solid rgba(148, 163, 184, 0.12)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                background: "#0F172A",
+                gap: 12,
+                background: "#111827",
                 position: "sticky",
                 top: 0,
                 zIndex: 10
               }}
             >
               <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <h3 style={{ margin: 0, color: "white", fontSize: 16, fontWeight: 900 }}>Rincian Dokumen SPK</h3>
-                  <span style={{ fontSize: 11, background: "#0284C7", color: "white", padding: "2px 8px", borderRadius: 4, fontWeight: 800, fontFamily: "monospace" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <h3 style={{ margin: 0, color: "#F8FAFC", fontSize: 18, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                    Rincian Dokumen SPK
+                  </h3>
+                  <span style={{ fontSize: 12, background: "rgba(59, 130, 246, 0.16)", color: "#60A5FA", border: "1px solid rgba(59, 130, 246, 0.3)", padding: "2px 10px", borderRadius: 8, fontWeight: 700, fontFamily: "monospace" }}>
                     {detailPoModal.no_po || detailPoModal.noPo}
                   </span>
                 </div>
-                <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
-                  Petunjuk teknis perakitan jahitan, bahan baku & aksesoris CMT
+                <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>
+                  Petunjuk teknis perakitan jahitan, bahan baku &amp; aksesoris
                 </div>
               </div>
               <button
                 type="button"
                 className="mobile-touch-btn"
                 onClick={() => setDetailPoModal(null)}
-                style={{ background: "transparent", border: "none", color: "#94A3B8", cursor: "pointer" }}
+                aria-label="Tutup"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: "rgba(148, 163, 184, 0.1)",
+                  border: "1px solid rgba(148, 163, 184, 0.14)",
+                  color: "#CBD5E1",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  flexShrink: 0
+                }}
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="vendor-dark-modal" style={{ padding: "20px 24px 24px", display: "flex", flexDirection: "column", gap: 16, background: "#111827" }}>
               
               {/* 1. INFORMASI UTAMA & BAHAN (4-grid) */}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -5693,32 +5751,46 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           >
             <div
               style={{
-                padding: "14px 18px",
-                borderBottom: "1px solid #334155",
+                padding: "20px 24px 16px",
+                borderBottom: "1px solid rgba(148, 163, 184, 0.12)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
-                background: "#0F172A",
+                background: "#111827",
                 flexShrink: 0
               }}
             >
               <div>
-                <h3 style={{ margin: 0, color: "white", fontSize: 16, fontWeight: 900 }}>Riwayat Laporan PO</h3>
-                <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
-                  PO: <strong style={{ color: "white" }}>{poReportsModal.no_po || poReportsModal.noPo}</strong>
+                <h3 style={{ margin: 0, color: "#F8FAFC", fontSize: 18, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                  Riwayat Laporan PO
+                </h3>
+                <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>
+                  PO: <strong style={{ color: "#E2E8F0", fontFamily: "monospace" }}>{poReportsModal.no_po || poReportsModal.noPo}</strong>
                 </div>
               </div>
               <button
                 type="button"
                 className="mobile-touch-btn"
                 onClick={() => setPoReportsModal(null)}
-                style={{ background: "transparent", border: "none", color: "#94A3B8", cursor: "pointer" }}
+                aria-label="Tutup"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: "rgba(148, 163, 184, 0.1)",
+                  border: "1px solid rgba(148, 163, 184, 0.14)",
+                  color: "#CBD5E1",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer"
+                }}
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
 
-            <div style={{ padding: "16px 18px", overflowY: "auto", WebkitOverflowScrolling: "touch", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ padding: "20px 24px", overflowY: "auto", WebkitOverflowScrolling: "touch", display: "flex", flexDirection: "column", gap: 10, background: "#111827", fontVariantNumeric: "tabular-nums" }}>
               {(() => {
                 const cmtReports = (data.cmt_progres || []).filter((p: any) =>
                   poReportsModal.is_transfer
@@ -5731,7 +5803,7 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
 
                 if (cmtReports.length === 0) {
                   return (
-                    <div style={{ padding: 28, textAlign: "center", color: "#64748B", fontSize: 12 }}>
+                    <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
                       Belum ada laporan progres yang disubmit untuk PO ini.
                     </div>
                   );
@@ -5744,21 +5816,21 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                     <div
                       key={idx}
                       style={{
-                        background: "#0F172A",
-                        padding: "10px 12px",
-                        borderRadius: 10,
-                        border: "1px solid #1E293B",
+                        background: "#0B1120",
+                        padding: "14px 16px",
+                        borderRadius: 12,
+                        border: "1px solid rgba(148, 163, 184, 0.14)",
                         display: "flex",
                         justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 10
+                        alignItems: "flex-start",
+                        gap: 12
                       }}
                     >
-                      <div>
-                        <div style={{ fontWeight: 800, color: "white", fontSize: 13 }}>
-                          Setoran {rec.totalJumlah} pcs
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, color: "#F8FAFC", fontSize: 14 }}>
+                          Setoran {Number(rec.totalJumlah || 0).toLocaleString("id-ID")} pcs
                         </div>
-                        <div style={{ fontSize: 10, color: "#64748B", marginTop: 2 }}>
+                        <div style={{ fontSize: 12, color: "#94A3B8", marginTop: 3 }}>
                           {new Date(rec.createdAt).toLocaleDateString("id-ID", {
                             day: "numeric",
                             month: "short",
@@ -5766,17 +5838,17 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                             minute: "2-digit"
                           })}
                         </div>
-                        <div style={{ display: "flex", gap: 3, flexWrap: "wrap", marginTop: 4 }}>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
                           {(rec.items || []).map((it: any) => (
                             <span
                               key={it.size}
                               style={{
-                                background: "#1E293B",
-                                color: "#94A3B8",
-                                padding: "1px 5px",
-                                borderRadius: 4,
-                                fontSize: 9,
-                                fontWeight: 700
+                                background: "rgba(148, 163, 184, 0.1)",
+                                color: "#CBD5E1",
+                                padding: "3px 8px",
+                                borderRadius: 6,
+                                fontSize: 12,
+                                fontWeight: 600
                               }}
                             >
                               {it.size}: {it.jumlah}
@@ -5785,15 +5857,17 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                         </div>
                       </div>
 
-                      <div style={{ textAlign: "right" }}>
+                      <div style={{ textAlign: "right", flexShrink: 0 }}>
                         <span
                           style={{
-                            background: isAcc ? "#064E3B" : isPending ? "#451A03" : "#450A0A",
+                            background: isAcc ? "rgba(16, 185, 129, 0.14)" : isPending ? "rgba(245, 158, 11, 0.14)" : "rgba(239, 68, 68, 0.14)",
                             color: isAcc ? "#34D399" : isPending ? "#FCD34D" : "#FCA5A5",
-                            padding: "2px 7px",
-                            borderRadius: 6,
-                            fontSize: 10,
-                            fontWeight: 800
+                            border: isAcc ? "1px solid rgba(16, 185, 129, 0.3)" : isPending ? "1px solid rgba(245, 158, 11, 0.3)" : "1px solid rgba(239, 68, 68, 0.3)",
+                            padding: "4px 10px",
+                            borderRadius: 8,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            display: "inline-block"
                           }}
                         >
                           {rec.status}
@@ -5803,6 +5877,26 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                   );
                 });
               })()}
+            </div>
+            <div style={{ padding: "12px 24px 20px", background: "#111827", borderTop: "1px solid rgba(148, 163, 184, 0.12)" }}>
+              <button
+                type="button"
+                className="mobile-touch-btn"
+                onClick={() => setPoReportsModal(null)}
+                style={{
+                  width: "100%",
+                  minHeight: 46,
+                  borderRadius: 12,
+                  background: "transparent",
+                  border: "1px solid rgba(148, 163, 184, 0.2)",
+                  color: "#E2E8F0",
+                  fontSize: 14,
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+              >
+                Tutup
+              </button>
             </div>
           </div>
         </div>

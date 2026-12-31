@@ -80,9 +80,10 @@ export default function VendorGate({ vendorId, defaultTipe }: { vendorId: string
             <button id="vendor-logout" onClick={logout}><LogOut size={13} /> Keluar</button>
           )}
         </div>
-        <style>{`.vg-bar{position:fixed;right:12px;bottom:12px;z-index:9999;font-family:Inter,system-ui,sans-serif}
-          .vg-bar span{display:inline-block;background:rgba(15,23,42,.9);color:#CBD5E1;font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid #334155}
-          .vg-bar button{display:inline-flex;align-items:center;gap:6px;background:rgba(15,23,42,.9);color:#FCA5A5;border:1px solid #7F1D1D;font-weight:800;font-size:12px;padding:8px 12px;border-radius:999px;cursor:pointer}`}</style>
+        <style>{`.vg-bar{position:fixed;right:12px;bottom:12px;z-index:45;font-family:Inter,system-ui,sans-serif}
+          @media (max-width:768px){.vg-bar{bottom:calc(74px + env(safe-area-inset-bottom))}}
+          .vg-bar span{display:inline-block;background:rgba(15,23,42,.92);color:#CBD5E1;font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.2);backdrop-filter:blur(10px)}
+          .vg-bar button{display:inline-flex;align-items:center;gap:6px;background:rgba(15,23,42,.92);color:#FCA5A5;border:1px solid rgba(239,68,68,.35);font-weight:700;font-size:12px;padding:8px 12px;border-radius:999px;cursor:pointer}`}</style>
       </>
     );
   }
