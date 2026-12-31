@@ -3719,6 +3719,39 @@ async function startSpkFromCeklist(chatId, messageId = null) {
   }
 }
 
+// ── Deteksi Anomali cm/pcs Per Baris Ikat (menangkap error 1 digit seperti #4: 150m padahal 100m!) ──
+function detectIkatRowAnomalies(ikatRows) {
+  const rows = Array.isArray(ikatRows) ? ikatRows : [];
+  const measured = rows
+    .map((r, idx) => {
+      const m = Number(r?.roll_m || 0);
+      const p = Number(r?.pcs || 0) || Object.values(r?.sizes || {}).reduce((s, q) => s + Number(q || 0), 0);
+      if (m > 0 && p > 0) return { idx, no: Number(r?.no || idx + 1), m, p, cm: Math.round(((m * 100) / p) * 10) / 10 };
+      return null;
+    })
+    .filter(Boolean);
+  if (measured.length < 3) return [];
+  const sorted = measured.map((x) => x.cm).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  if (!(median > 0)) return [];
+  const out = [];
+  for (const x of measured) {
+    const ratioDiff = Math.abs(x.cm - median) / median;
+    if (ratioDiff > 0.22) {
+      out.push({
+        idx: x.idx,
+        no: x.no,
+        roll_m: x.m,
+        pcs: x.p,
+        cm: x.cm,
+        medianCm: median,
+        reason: `Baris #${x.no} (${x.m}m / ${x.p} pcs = ${x.cm} cm/pcs) menyimpang dari rata-rata ~${median} cm/pcs — cek angka roll #${x.no}!`,
+      });
+    }
+  }
+  return out;
+}
+
 async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") {
   // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
   const sb = Array.isArray(dst.sizeBreakdown) ? dst.sizeBreakdown : [];
@@ -3731,6 +3764,8 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
 
   const rollsArr = Array.isArray(dst.rollsUsed) ? dst.rollsUsed : [];
   const ikatRows = Array.isArray(dst.ikatRows) ? dst.ikatRows : [];
+  const rowAnomalies = detectIkatRowAnomalies(ikatRows);
+  const anomalyIdxSet = new Set(rowAnomalies.map((a) => a.idx));
   const totalMeterRolls = Math.round(rollsArr.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
   const effMeter = totalMeterRolls > 0 ? totalMeterRolls : Number(dst.meter_kain || 0);
   const pemakaianCm = effMeter > 0 && totalPcs > 0 ? Math.round(((effMeter * 100) / totalPcs) * 10) / 10 : 0;
@@ -3739,7 +3774,7 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
 
   const rollLines =
     rollsArr.length > 0
-      ? `<code>${escHtml(rollsArr.map((r, i) => `#${i + 1}:${Number(r.meter).toLocaleString("id-ID")}m${r.matchedGudang ? "✓" : ""}`).join("  "))}</code>`
+      ? `<code>${escHtml(rollsArr.map((r, i) => `#${i + 1}:${Number(r.meter).toLocaleString("id-ID")}m${r.matchedGudang ? "✓" : ""}${anomalyIdxSet.has(i) ? "⚠️" : ""}`).join("  "))}</code>`
       : effMeter > 0
         ? `<code>${effMeter.toLocaleString("id-ID")} m</code>`
         : "<i>Belum ada roll (opsional untuk Draft; klik 🧵 Edit Roll)</i>";
@@ -3755,20 +3790,43 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
               .map(([k, q]) => `${k}:${q}`)
               .join(" ")
           : "";
-      return `${String(r.no || i + 1).padStart(2, " ")}. ${String(r.roll_m || 0).padStart(5, " ")}m | ${String(r.tikel || 0).padStart(2, " ")} tkl | ${String(r.pcs || 0).padStart(3, " ")} pcs${szParts ? ` (${szParts})` : ""}`;
+      const warnMark = anomalyIdxSet.has(i) ? " ⚠️" : "";
+      return `${String(r.no || i + 1).padStart(2, " ")}. ${String(r.roll_m || 0).padStart(5, " ")}m | ${String(r.tikel || 0).padStart(2, " ")} tkl | ${String(r.pcs || 0).padStart(3, " ")} pcs${szParts ? ` (${szParts})` : ""}${warnMark}`;
     });
     ikatTableBlock =
       `<code>${escHtml(rowLines.join("\n"))}</code>\n` +
       `<b>Total: ${totalIkat} Ikat · ${totalTikel} tkl · ${fmtNum(totalPcs)} pcs</b>\n`;
   }
 
-  // Analisis Efisiensi Kain (Section 6 Web)
+  const anomalyBlock =
+    rowAnomalies.length > 0
+      ? `\n⚠️ <b>ANOMALI ROLL PER BARIS (${rowAnomalies.length} Baris):</b>\n` +
+        rowAnomalies.map((a) => `• ${escHtml(a.reason)}`).join("\n") +
+        `\n💡 <i>Klik <b>🧵 Edit / Hapus Roll</b> lalu ketik misal <code>#${rowAnomalies[0].no} ${Math.round((rowAnomalies[0].pcs * rowAnomalies[0].medianCm) / 100)}</code></i>\n`
+      : "";
+
+  // Analisis Efisiensi Kain & Estimasi Full HPP (Section 6 Web)
   let efisBadge = "ℹ️ Isi Roll & Size untuk hitung efisiensi";
   if (pemakaianCm > 0) {
     if (pemakaianCm >= 95 && pemakaianCm <= 130) efisBadge = `🟢 <b>Wajar &amp; Optimal</b> (${pemakaianCm} cm/pcs · standar 95–130 cm)`;
     else if (pemakaianCm < 95) efisBadge = `🟠 <b>Sangat Irit / Cek Size</b> (${pemakaianCm} cm/pcs · di bawah 95 cm)`;
     else efisBadge = `🔴 <b>Boros / Cek Roll</b> (${pemakaianCm} cm/pcs · di atas 130 cm)`;
   }
+
+  const hargaKainM = Number(dst.kain_obj?.harga_beli || 0);
+  const biayaKain = Math.round(effMeter * hargaKainM);
+  const tkObj = (dst.master?.tukangList || []).find((t) => Number(t.id) === Number(dst.tukang_potong_id));
+  const tarifPotong = Number(tkObj?.upah_per_pcs ?? tkObj?.tarif_per_pcs ?? tkObj?.gaji_per_pcs ?? 550);
+  const cmtRates = (dst.master?.vendorList || [])
+    .filter((v) => String(v.tipe || "").toLowerCase() === "cmt")
+    .map((v) => Number(v.tarifPotongan?.[dst.model] ?? v.hargaPerPcs ?? v.tarif_per_pcs ?? 0))
+    .filter((n) => n > 0);
+  const avgCmt = cmtRates.length > 0 ? Math.round(cmtRates.reduce((s, n) => s + n, 0) / cmtRates.length) : 5000;
+  const washRates = (dst.master?.vendorList || [])
+    .filter((v) => String(v.tipe || "").toLowerCase() === "washing")
+    .map((v) => Number(v.hargaPerPcs ?? v.tarif_per_pcs ?? 0))
+    .filter((n) => n > 0);
+  const avgWash = washRates.length > 0 ? Math.round(washRates.reduce((s, n) => s + n, 0) / washRates.length) : 5000;
 
   const warnEntries = Object.entries(warnings).filter(([sz]) => sb.some((x) => x.size === sz));
   const warnBlock =
@@ -3837,13 +3895,22 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
     return base.toISOString().slice(0, 10);
   })();
 
+  const kainPerPcs = totalPcs > 0 && biayaKain > 0 ? Math.round(biayaKain / totalPcs) : 0;
+  const estFullHppPerPcs = totalPcs > 0 ? kainPerPcs + bahanPerPcs + tarifPotong + avgCmt + avgWash : 0;
+  const estTotalBiaya = totalPcs > 0 ? biayaKain + totalBahanRp + totalPcs * (tarifPotong + avgCmt + avgWash) : 0;
+  const hppLine =
+    totalPcs > 0 && estFullHppPerPcs > 0
+      ? `• 💰 <b>Est. Full HPP: ${fmtRp(estFullHppPerPcs)}/pcs</b> (Total: ${fmtRp(estTotalBiaya)})\n` +
+        `  <i>Kain ${fmtRp(kainPerPcs)} + Aksesoris ${fmtRp(bahanPerPcs)} + Potong ${fmtRp(tarifPotong)} + CMT ~${fmtRp(avgCmt)} + Wash ~${fmtRp(avgWash)}</i>\n`
+      : "";
+
   const text =
     `${header}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `<b>1. 📄 INFORMASI DOKUMEN</b>\n` +
     `• No SPK       : <code>${escHtml(poLabel)}</code>${dst.fromQueue ? " <i>(Sinkron Antrean ✅)</i>" : ""}\n` +
-    `• Tgl Potong   : ${escHtml(dst.tanggal)} · Target Jahit: ${escHtml(targetSelesaiDefault)}\n` +
-    `• Tukang Potong: <b>${escHtml(dst.tukang_nama || "⚠️ Belum dipilih")}</b>\n` +
+    `• Tgl Potong   : ${escHtml(dst.tanggal)} · Target Jahit: <b>${escHtml(targetSelesaiDefault)}</b>\n` +
+    `• Tukang Potong: <b>${escHtml(dst.tukang_nama || "⚠️ Belum dipilih")}</b>${dst.supir_nama ? ` · Supir: <b>${escHtml(dst.supir_nama)}</b>` : ""}\n` +
     `• Model Pola   : <b>${escHtml(dst.model || "⚠️ Belum dipilih")}</b>${dst.cmt_nama ? ` · CMT: ${escHtml(dst.cmt_nama)}` : ""}\n` +
     (dst.target_warna ? `• Warna Washing: <i>${escHtml(dst.target_warna.slice(0, 110))}</i>\n` : "") +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3854,7 +3921,9 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
     `<b>5. 📐 TARGET HASIL POTONG (SIZE BREAKDOWN · ${fmtNum(totalPcs)} pcs):</b>\n` +
     ikatTableBlock +
     `• Total per Size: ${sizeLines}\n` +
-    `<b>6. 📊 ANALISIS EFISIENSI:</b> ${efisBadge}\n` +
+    `<b>6. 📊 ANALISIS EFISIENSI &amp; HPP:</b> ${efisBadge}\n` +
+    hppLine +
+    anomalyBlock +
     warnBlock +
     dupBlock +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3912,6 +3981,10 @@ async function renderSpkDraftPreview(chatId, messageId, dst, stage = "preview") 
         [
           { text: "✂️ Ganti Tukang", callback_data: "spkdraft:picktk" },
           { text: "🧵 Ganti Kain", callback_data: "spkdraft:pickkain" },
+        ],
+        [
+          { text: "📅 Tgl / Target", callback_data: "spkdraft:edittgl" },
+          { text: `🚚 Supir${dst.supir_nama ? `: ${String(dst.supir_nama).slice(0, 8)}` : ""}`, callback_data: "spkdraft:picksupir" },
         ],
         [
           { text: "📐 Ganti Model", callback_data: "spkdraft:pickmodel" },
@@ -4048,6 +4121,8 @@ async function commitSpkDraftToServer(chatId, messageId, dst, targetStatus = "Dr
       meter_kain: meterKain,
       pemakaian_cm: pemakaianCm,
       tukang_potong_id: Number(dst.tukang_potong_id),
+      supir_id: dst.supir_id ? Number(dst.supir_id) : null,
+      supir_nama: dst.supir_nama || "",
       model: dst.model,
       total_pcs: totalPcs,
       sizeBreakdown: sb,
@@ -4283,6 +4358,7 @@ async function handlePhotoMessage(msg, opts = {}) {
       `  "uncertain_rolls": [{ "index": number, "value": number, "reason": string }],\n` +
       `  "bahan_items": [{ "item_id": number | null, "nama": string, "kategori": string, "satuan": string, "qty": number, "harga_satuan": number }],\n` +
       `  "po_num": number | null,\n` +
+      `  "tanggal_potong": string | null,\n` +
       `  "tukang_id": number | null,\n` +
       `  "tukang_nama": string | null,\n` +
       `  "model_nama": string | null,\n` +
@@ -4452,8 +4528,15 @@ async function handlePhotoMessage(msg, opts = {}) {
       const rollsUsed = matchAvailableRollsForKain(kain, rawRollsUsed);
       const sumRollMeter = Math.round(rollsUsed.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
 
+      const parsedTgl = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.tanggal_potong || "").trim())
+        ? String(parsed.tanggal_potong).trim()
+        : getJakartaDateStr();
+
       const dst = {
-        tanggal: getJakartaDateStr(),
+        tanggal: parsedTgl,
+        target_selesai: null,
+        supir_id: null,
+        supir_nama: "",
         custom_po_number: poNum,
         fromQueue: Boolean(qHit),
         fromPhoto: true,
@@ -5151,8 +5234,35 @@ async function handleMessage(msg) {
     }
     dst.rollsUsed = matchAvailableRollsForKain(dst.kain_obj, nextMeters);
     dst.meter_kain = Math.round(dst.rollsUsed.reduce((s, r) => s + Number(r.meter || 0), 0) * 100) / 100;
+    // Sinkronkan juga roll_m di tabel Ikat (Section 5) agar ikut terbarui & anomali langsung hilang!
+    if (Array.isArray(dst.ikatRows) && dst.ikatRows.length > 0) {
+      if (nextMeters.length === dst.ikatRows.length) {
+        dst.ikatRows = dst.ikatRows.map((r, i) => ({ ...r, roll_m: nextMeters[i] }));
+      } else {
+        dst.ikatRows = dst.ikatRows.slice(0, nextMeters.length).map((r, i) => ({ ...r, roll_m: nextMeters[i] }));
+      }
+    }
     dst.awaitingText = null;
-    await sendMsg(chatId, `✅ <b>Daftar Roll SPK Diperbarui:</b>\n${infoLine}`);
+    await sendMsg(chatId, `✅ <b>Daftar Roll &amp; Tabel Ikat Diperbarui:</b>\n${infoLine}`);
+    await renderSpkDraftPreview(chatId, null, dst, "preview");
+    return;
+  }
+  if (dst?.awaitingText === "edittgl") {
+    // Format: "2026-12-23" (ubah tgl potong) atau "2026-12-23 2027-01-25" (tgl potong + target selesai) atau "target 2027-01-25"
+    const tMatches = [...text.matchAll(/(\d{4}-\d{2}-\d{2})/g)].map((m) => m[1]);
+    if (tMatches.length === 0) {
+      await sendMsg(chatId, "⚠️ Gunakan format <code>YYYY-MM-DD</code>. Contoh:\n• Target saja: <code>target 2027-01-25</code>\n• Tgl Potong &amp; Target: <code>2026-12-23 2027-01-25</code>");
+      return;
+    }
+    if (/^target/i.test(text.trim())) {
+      dst.target_selesai = tMatches[0];
+    } else if (tMatches.length >= 2) {
+      dst.tanggal = tMatches[0];
+      dst.target_selesai = tMatches[1];
+    } else {
+      dst.tanggal = tMatches[0];
+    }
+    dst.awaitingText = null;
     await renderSpkDraftPreview(chatId, null, dst, "preview");
     return;
   }
@@ -6173,6 +6283,83 @@ async function handleCallback(cb) {
       `🔢 Ketik nomor PO Potong yang diinginkan (contoh: <code>544</code> untuk <code>PO-POT-0544</code>, atau ketik <code>0</code> untuk nomor otomatis):`,
       { inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }]] }
     );
+    return;
+  }
+  if (data === "spkdraft:edittgl") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    await editMsg(
+      chatId,
+      messageId,
+      `📅 <b>ATUR TANGGAL POTONG &amp; TARGET SELESAI JAHIT</b>\n` +
+        `• Tgl Potong saat ini : <code>${escHtml(dst.tanggal)}</code>\n` +
+        `• Target Jahit saat ini: <code>${escHtml(dst.target_selesai || "(Auto +30 hr)")}</code>\n\n` +
+        `Pilih durasi target cepat dari Tanggal Potong, atau ketik tanggal custom:`,
+      {
+        inline_keyboard: [
+          [
+            { text: "⏱️ +14 Hari", callback_data: "spkdtgt:14" },
+            { text: "⏱️ +21 Hari", callback_data: "spkdtgt:21" },
+            { text: "⏱️ +30 Hari", callback_data: "spkdtgt:30" },
+          ],
+          [{ text: "✏️ Ketik Tanggal Custom (YYYY-MM-DD)", callback_data: "spkdtgl:custom" }],
+          [{ text: "⬅️ Kembali ke Preview", callback_data: "spkdraft:preview" }],
+        ],
+      }
+    );
+    return;
+  }
+  if (data.startsWith("spkdtgt:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const days = Number(data.slice(8)) || 30;
+    const base = new Date(`${dst.tanggal || getJakartaDateStr()}T00:00:00`);
+    if (!Number.isNaN(base.getTime())) {
+      base.setDate(base.getDate() + days);
+      dst.target_selesai = base.toISOString().slice(0, 10);
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
+    return;
+  }
+  if (data === "spkdtgl:custom") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    dst.awaitingText = "edittgl";
+    await sendMsg(
+      chatId,
+      `📅 Ketik tanggal dalam format <code>YYYY-MM-DD</code>:\n• Ubah Target saja: <code>target 2027-01-25</code>\n• Ubah Tgl Potong saja: <code>2026-12-23</code>\n• Ubah keduanya: <code>2026-12-23 2027-01-25</code>`,
+      { inline_keyboard: [[{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]] }
+    );
+    return;
+  }
+  if (data === "spkdraft:picksupir") {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const supirs = await apiFetch("/api/supir").catch(() => []);
+    dst.supirList = Array.isArray(supirs) ? supirs.filter((s) => s.aktif !== false) : [];
+    const rows = dst.supirList.slice(0, 10).map((s) => [
+      { text: `🚚 ${s.nama}${s.kendaraan ? ` (${s.kendaraan})` : ""}`, callback_data: `spkdsup:${s.id}` },
+    ]);
+    rows.push([{ text: "⏭️ Kosongkan Supir", callback_data: "spkdsup:none" }]);
+    rows.push([{ text: "⬅️ Kembali", callback_data: "spkdraft:preview" }]);
+    await editMsg(chatId, messageId, "🚚 Pilih <b>Supir Pengantar (Karyawan Internal)</b>:", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("spkdsup:")) {
+    const dst = spkDraftSessions.get(chatId);
+    if (!dst) return;
+    const key = data.slice(8);
+    if (key === "none") {
+      dst.supir_id = null;
+      dst.supir_nama = "";
+    } else {
+      const s = (dst.supirList || []).find((x) => String(x.id) === key);
+      if (s) {
+        dst.supir_id = s.id;
+        dst.supir_nama = s.nama;
+      }
+    }
+    await renderSpkDraftPreview(chatId, messageId, dst, "preview");
     return;
   }
   if (data === "spkdraft:picktk") {
