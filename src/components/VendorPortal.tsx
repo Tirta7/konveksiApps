@@ -4106,39 +4106,57 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
           <div
             className="vendor-modal-box"
             style={{
-              background: "#1E293B",
+              background: "#111827",
               width: "100%",
-              maxWidth: 580,
-              borderRadius: 16,
+              maxWidth: 520,
+              borderRadius: 20,
               overflow: "hidden",
-              boxShadow: "0 25px 50px rgba(0,0,0,0.5)",
-              border: "1px solid #334155",
-              maxHeight: "92vh",
+              boxShadow: "0 24px 64px rgba(0, 0, 0, 0.65)",
+              border: "1px solid rgba(148, 163, 184, 0.16)",
+              maxHeight: "90vh",
               display: "flex",
-              flexDirection: "column"
+              flexDirection: "column",
+              fontVariantNumeric: "tabular-nums"
             }}
           >
+            {/* Header */}
             <div
               style={{
-                padding: "14px 18px",
-                borderBottom: "1px solid #334155",
+                padding: "20px 24px 16px",
+                borderBottom: "1px solid rgba(148, 163, 184, 0.12)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                gap: 12,
                 flexShrink: 0
               }}
             >
               <div>
-                <h2 style={{ fontSize: 16, fontWeight: 900, color: "white", margin: 0 }}>Minta Kerjaan Baru</h2>
-                <p style={{ fontSize: 11, color: "#94A3B8", margin: "2px 0 0" }}>
-                  Pilih kain dari tahap pemotongan
+                <h2 style={{ fontSize: 18, fontWeight: 700, color: "#F8FAFC", margin: 0, letterSpacing: "-0.02em" }}>
+                  Minta Kerjaan Baru
+                </h2>
+                <p style={{ fontSize: 13, color: "#94A3B8", margin: "4px 0 0" }}>
+                  Pilih batch kain siap jahit &amp; tentukan kapasitas Anda
                 </p>
               </div>
               <button
                 type="button"
                 className="mobile-touch-btn"
                 onClick={() => setShowRequestModal(false)}
-                style={{ background: "#334155", border: "none", color: "#94A3B8", padding: 6, borderRadius: 6, cursor: "pointer" }}
+                aria-label="Tutup modal"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: "rgba(148, 163, 184, 0.1)",
+                  border: "1px solid rgba(148, 163, 184, 0.14)",
+                  color: "#CBD5E1",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  flexShrink: 0
+                }}
               >
                 <X size={16} />
               </button>
@@ -4147,30 +4165,29 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
             <form
               onSubmit={handleSubmitRequest}
               style={{
-                padding: "16px 18px",
+                padding: "20px 24px 24px",
                 overflowY: "auto",
                 WebkitOverflowScrolling: "touch",
                 display: "flex",
                 flexDirection: "column",
-                gap: 14
+                gap: 20
               }}
             >
               {isBlocked && (
                 <div
                   style={{
-                    background: "rgba(245, 158, 11, 0.1)",
-                    border: "1px solid rgba(245, 158, 11, 0.3)",
-                    borderRadius: 10,
-                    padding: "8px 12px",
+                    background: "rgba(245, 158, 11, 0.08)",
+                    border: "1px solid rgba(245, 158, 11, 0.28)",
+                    borderRadius: 12,
+                    padding: "12px 14px",
                     display: "flex",
                     alignItems: "flex-start",
-                    gap: 8
+                    gap: 10
                   }}
                 >
                   <AlertTriangle size={16} color="#F59E0B" style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div style={{ fontSize: 11, color: "#FCD34D", lineHeight: 1.4 }}>
-                    <strong>Permohonan Dispensasi:</strong> Progres saat ini {bi?.overallPct}% (target {bi?.effectiveMinPct}%).
-                    Permohonan ini akan ditinjau Admin secara manual.
+                  <div style={{ fontSize: 12.5, color: "#FCD34D", lineHeight: 1.5 }}>
+                    <strong style={{ fontWeight: 700 }}>Permohonan Dispensasi:</strong> Progres saat ini {bi?.overallPct}% (target {bi?.effectiveMinPct}%). Permohonan akan ditinjau Admin secara manual.
                   </div>
                 </div>
               )}
@@ -4185,19 +4202,19 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 if (!adminActive) return null;
                 return (
                   <div style={{
-                    padding: "9px 12px",
-                    borderRadius: 10,
-                    background: "#FEF3C7",
-                    border: "1.5px solid #F59E0B",
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    background: "rgba(245, 158, 11, 0.12)",
+                    border: "1px solid rgba(245, 158, 11, 0.35)",
                     display: "flex",
                     alignItems: "center",
-                    gap: 8,
-                    fontSize: 11.5,
-                    color: "#92400E"
+                    gap: 10,
+                    fontSize: 12.5,
+                    color: "#FDE68A"
                   }}>
-                    <Zap size={14} color="#D97706" style={{ flexShrink: 0 }} />
-                    <span style={{ fontWeight: 700 }}>
-                      ⚡ Admin sedang aktif membagikan stok PO ini di Alur Produksi. Permohonan Anda akan langsung terpantau di layar Admin secara realtime!
+                    <Zap size={15} color="#F59E0B" style={{ flexShrink: 0 }} />
+                    <span style={{ fontWeight: 600 }}>
+                      Admin sedang aktif membagikan stok PO ini. Permohonan Anda langsung terpantau realtime.
                     </span>
                   </div>
                 );
@@ -4205,11 +4222,11 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
 
               {/* Step 1: Fabric Selection */}
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                  <label style={{ fontSize: 11, fontWeight: 800, color: "#94A3B8", textTransform: "uppercase" }}>
-                    1. Pilih Kain Tersedia: <span style={{ color: "#EF4444" }}>*</span>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "#E2E8F0" }}>
+                    1. Pilih Kain Tersedia <span style={{ color: "#EF4444" }}>*</span>
                   </label>
-                  <span style={{ fontSize: 10, color: "#64748B" }}>
+                  <span style={{ fontSize: 12, color: "#94A3B8", fontWeight: 500 }}>
                     {(data?.pemotonganReady || []).length} batch siap
                   </span>
                 </div>
@@ -4217,29 +4234,30 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 {(data?.pemotonganReady || []).length > 3 && (
                   <input
                     type="text"
-                    placeholder="Filter nama kain atau model..."
+                    placeholder="Cari nama kain atau model..."
                     value={fabricSearch}
                     onChange={(e) => setFabricSearch(e.target.value)}
                     style={{
                       width: "100%",
-                      padding: "8px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #334155",
-                      background: "#0F172A",
-                      color: "white",
-                      fontSize: 16, // iOS safe
-                      marginBottom: 8,
+                      padding: "10px 14px",
+                      borderRadius: 12,
+                      border: "1px solid rgba(148, 163, 184, 0.18)",
+                      background: "#0B1120",
+                      color: "#F8FAFC",
+                      fontSize: 14,
+                      minHeight: 44,
+                      marginBottom: 10,
                       outline: "none"
                     }}
                   />
                 )}
 
                 {(data?.pemotonganReady || []).length === 0 ? (
-                  <div style={{ background: "#0F172A", borderRadius: 10, padding: 16, textAlign: "center", color: "#64748B", fontSize: 12 }}>
+                  <div style={{ background: "#0B1120", border: "1px solid rgba(148, 163, 184, 0.12)", borderRadius: 12, padding: 20, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
                     Belum ada stok kain yang selesai dipotong saat ini.
                   </div>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 220, overflowY: "auto", WebkitOverflowScrolling: "touch" }}>
                     {(data?.pemotonganReady || [])
                       .filter((p: any) => {
                         if (!fabricSearch) return true;
@@ -4259,37 +4277,56 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                               }))
                             }
                             style={{
-                              background: isSelected ? "#0D2137" : "#0F172A",
-                              border: isSelected ? "2px solid #3B82F6" : "1px solid #334155",
-                              borderRadius: 10,
-                              padding: "10px 12px",
+                              background: isSelected ? "rgba(59, 130, 246, 0.12)" : "#0B1120",
+                              border: isSelected ? "1.5px solid #3B82F6" : "1px solid rgba(148, 163, 184, 0.16)",
+                              borderRadius: 12,
+                              padding: "12px 14px",
                               cursor: "pointer"
                             }}
                           >
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                              <div>
-                                <div style={{ fontWeight: 800, color: "white", fontSize: 13 }}>
-                                  {p.nama_barang}
-                                  {p.dari_vendor ? <span style={{ fontSize: 11, color: "#38BDF8", fontWeight: 700, marginLeft: 6 }}>({p.dari_tahap ? `${p.dari_tahap} ` : ''}{p.dari_vendor})</span> : null}
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                                {/* Radio / Check Indicator */}
+                                <div
+                                  style={{
+                                    width: 20,
+                                    height: 20,
+                                    borderRadius: "50%",
+                                    border: isSelected ? "none" : "1.5px solid #475569",
+                                    background: isSelected ? "#3B82F6" : "transparent",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    flexShrink: 0,
+                                    transition: "all 150ms ease"
+                                  }}
+                                >
+                                  {isSelected && <CheckCircle2 size={14} color="white" />}
                                 </div>
-                                <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 1 }}>
-                                  Model: <strong style={{ color: "white" }}>{p.model}</strong> · {new Date(p.tanggal).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
-                                </div>
-                                {p.pending_requests && p.pending_requests.length > 0 && (
-                                  <div style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>
-                                    {p.pending_requests.map((pr: any, idx: number) => (
-                                      <span key={idx} style={{ fontSize: 9.5, padding: "1px 6px", borderRadius: 4, background: pr.is_mine ? "#1E3A8A" : "#334155", color: pr.is_mine ? "#93C5FD" : "#CBD5E1" }}>
-                                        {pr.is_mine ? `Permohonan Anda: ${pr.total_request} pcs` : `${pr.vendor_nama}: ${pr.total_request} pcs`}
-                                      </span>
-                                    ))}
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 700, color: "#F8FAFC", fontSize: 14, lineHeight: 1.3 }}>
+                                    {p.nama_barang}
+                                    {p.dari_vendor ? <span style={{ fontSize: 12, color: "#93C5FD", fontWeight: 600, marginLeft: 6 }}>({p.dari_tahap ? `${p.dari_tahap} ` : ""}{p.dari_vendor})</span> : null}
                                   </div>
-                                )}
+                                  <div style={{ fontSize: 12, color: "#94A3B8", marginTop: 3 }}>
+                                    Model <strong style={{ color: "#E2E8F0", fontWeight: 600 }}>{p.model}</strong> · {new Date(p.tanggal).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
+                                  </div>
+                                  {p.pending_requests && p.pending_requests.length > 0 && (
+                                    <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                      {p.pending_requests.map((pr: any, idx: number) => (
+                                        <span key={idx} style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 6, background: pr.is_mine ? "rgba(59, 130, 246, 0.16)" : "rgba(148, 163, 184, 0.12)", color: pr.is_mine ? "#93C5FD" : "#CBD5E1", fontWeight: 600 }}>
+                                          {pr.is_mine ? `Permohonan Anda: ${pr.total_request} pcs` : `${pr.vendor_nama}: ${pr.total_request} pcs`}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                              <div style={{ textAlign: "right" }}>
-                                <div style={{ fontSize: 16, fontWeight: 900, color: isSelected ? "#38BDF8" : "#10B981" }}>
+                              <div style={{ textAlign: "right", flexShrink: 0 }}>
+                                <div style={{ fontSize: 18, fontWeight: 700, color: isSelected ? "#60A5FA" : "#10B981", lineHeight: 1.1 }}>
                                   {p.sisa_total.toLocaleString("id-ID")}
                                 </div>
-                                <div style={{ fontSize: 9, color: "#64748B", fontWeight: 700 }}>bebas pcs</div>
+                                <div style={{ fontSize: 11.5, color: "#94A3B8", fontWeight: 500, marginTop: 2 }}>pcs tersedia</div>
                               </div>
                             </div>
                           </div>
@@ -4301,8 +4338,8 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
 
               {/* Step 2: Quantity */}
               <div>
-                <label style={{ display: "block", fontSize: 11, fontWeight: 800, color: "#94A3B8", textTransform: "uppercase", marginBottom: 5 }}>
-                  2. Jumlah yang Sanggup Dikerjakan: <span style={{ color: "#EF4444" }}>*</span>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#E2E8F0", marginBottom: 8 }}>
+                  2. Jumlah yang Sanggup Dikerjakan <span style={{ color: "#EF4444" }}>*</span>
                 </label>
                 <div style={{ position: "relative" }}>
                   <input
@@ -4314,18 +4351,19 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                     onChange={(e) => setRequestForm({ ...requestForm, total_request: e.target.value })}
                     style={{
                       width: "100%",
-                      padding: "10px 50px 10px 14px",
-                      borderRadius: 10,
-                      border: "2px solid #334155",
-                      background: "#0F172A",
-                      color: "white",
+                      padding: "12px 54px 12px 16px",
+                      borderRadius: 12,
+                      border: "1px solid rgba(148, 163, 184, 0.22)",
+                      background: "#0B1120",
+                      color: "#F8FAFC",
                       fontSize: 18,
-                      fontWeight: 900,
+                      fontWeight: 700,
+                      minHeight: 48,
                       outline: "none",
-                      textAlign: "center"
+                      textAlign: "left"
                     }}
                   />
-                  <span style={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", color: "#64748B", fontWeight: 800, fontSize: 12 }}>
+                  <span style={{ position: "absolute", right: 16, top: "50%", transform: "translateY(-50%)", color: "#94A3B8", fontWeight: 600, fontSize: 13 }}>
                     pcs
                   </span>
                 </div>
@@ -4333,10 +4371,11 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 {requestForm.pemotongan_id && (() => {
                   const sel = (data?.pemotonganReady || []).find((x: any) => String(x.id) === requestForm.pemotongan_id);
                   if (!sel) return null;
+                  const presets = Array.from(new Set([100, 200, 500, sel.sisa_total].filter((v) => v > 0 && v <= sel.sisa_total)));
                   return (
-                    <div style={{ display: "flex", gap: 5, marginTop: 6, flexWrap: "wrap" }}>
-                      {[100, 200, 500, sel.sisa_total].map((val) => {
-                        if (val <= 0 || (val > sel.sisa_total && val !== sel.sisa_total)) return null;
+                    <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                      {presets.map((val) => {
+                        const active = String(requestForm.total_request) === String(val);
                         return (
                           <button
                             key={val}
@@ -4344,17 +4383,18 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                             className="mobile-touch-btn"
                             onClick={() => setRequestForm((prev) => ({ ...prev, total_request: String(val) }))}
                             style={{
-                              background: "#0F172A",
-                              border: "1px solid #334155",
-                              color: "#94A3B8",
-                              padding: "4px 8px",
-                              borderRadius: 6,
-                              fontSize: 10,
-                              fontWeight: 700,
+                              background: active ? "rgba(59, 130, 246, 0.16)" : "rgba(148, 163, 184, 0.08)",
+                              border: active ? "1px solid #3B82F6" : "1px solid rgba(148, 163, 184, 0.16)",
+                              color: active ? "#60A5FA" : "#CBD5E1",
+                              padding: "6px 12px",
+                              borderRadius: 8,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              minHeight: 36,
                               cursor: "pointer"
                             }}
                           >
-                            {val === sel.sisa_total ? `Semua (${val})` : `${val} pcs`}
+                            {val === sel.sisa_total ? `Semua (${val.toLocaleString("id-ID")})` : `${val} pcs`}
                           </button>
                         );
                       })}
@@ -4365,49 +4405,52 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
 
               {/* Step 3: Catatan / Alasan (WAJIB >= 10 karakter jika Permohonan Dispensasi!) */}
               <div>
-                <label style={{ display: "block", fontSize: 11, fontWeight: 800, color: isBlocked ? "#FCD34D" : "#94A3B8", textTransform: "uppercase", marginBottom: 5 }}>
-                  3. {isBlocked ? "Alasan Permohonan Dispensasi (Wajib min. 10 karakter):" : "Catatan / Alasan:"} {isBlocked && <span style={{ color: "#EF4444" }}>*</span>}
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: isBlocked ? "#FCD34D" : "#E2E8F0", marginBottom: 8 }}>
+                  3. {isBlocked ? "Alasan Permohonan Dispensasi (Min. 10 karakter)" : "Catatan / Alasan"} {isBlocked && <span style={{ color: "#EF4444" }}>*</span>}
                 </label>
                 <textarea
                   rows={2}
                   required={Boolean(isBlocked)}
-                  placeholder={isBlocked ? "Jelaskan alasan meminta kerjaan sebelum target tercapai (min. 10 karakter)..." : "Misal: Tim siap mulai hari ini..."}
+                  placeholder={isBlocked ? "Jelaskan alasan meminta kerjaan sebelum target tercapai..." : "Misal: Tim siap mulai hari ini..."}
                   value={requestForm.catatan}
                   onChange={(e) => setRequestForm({ ...requestForm, catatan: e.target.value })}
                   style={{
                     width: "100%",
-                    padding: "8px 10px",
-                    borderRadius: 8,
-                    border: isBlocked && requestForm.catatan.trim().length < 10 ? "1.5px solid #F59E0B" : "1px solid #334155",
-                    background: "#0F172A",
-                    color: "white",
-                    fontSize: 16, // iOS safe
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    border: isBlocked && requestForm.catatan.trim().length < 10 ? "1.5px solid #F59E0B" : "1px solid rgba(148, 163, 184, 0.22)",
+                    background: "#0B1120",
+                    color: "#F8FAFC",
+                    fontSize: 14,
+                    lineHeight: 1.5,
                     outline: "none",
                     resize: "none"
                   }}
                 />
                 {isBlocked && requestForm.catatan.trim().length < 10 && (
-                  <div style={{ fontSize: 10.5, color: "#FCD34D", marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: "#FCD34D", marginTop: 6 }}>
                     Ketik {10 - requestForm.catatan.trim().length} karakter lagi agar tombol Kirim aktif.
                   </div>
                 )}
               </div>
 
-              <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+              {/* Footer Actions */}
+              <div style={{ display: "flex", gap: 10, paddingTop: 4 }}>
                 <button
                   type="button"
                   className="mobile-touch-btn"
                   onClick={() => setShowRequestModal(false)}
                   style={{
                     flex: 1,
-                    padding: 10,
-                    background: "#334155",
-                    color: "#94A3B8",
-                    border: "none",
-                    borderRadius: 8,
-                    fontWeight: 700,
+                    padding: "12px 16px",
+                    background: "transparent",
+                    color: "#CBD5E1",
+                    border: "1px solid rgba(148, 163, 184, 0.2)",
+                    borderRadius: 12,
+                    fontWeight: 600,
+                    fontSize: 14,
                     cursor: "pointer",
-                    minHeight: 40
+                    minHeight: 48
                   }}
                 >
                   Batal
@@ -4418,24 +4461,29 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                   disabled={submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10)}
                   style={{
                     flex: 2,
-                    padding: 10,
+                    padding: "12px 18px",
                     background:
                       submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10)
-                        ? "#475569"
+                        ? "#334155"
                         : isBlocked
-                          ? "linear-gradient(135deg, #D97706, #B45309)"
-                          : "linear-gradient(135deg, #10B981, #059669)",
-                    color: "white",
+                          ? "#D97706"
+                          : "#10B981",
+                    color: submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10) ? "#94A3B8" : "white",
                     border: "none",
-                    borderRadius: 8,
-                    fontWeight: 800,
+                    borderRadius: 12,
+                    fontWeight: 700,
                     cursor: submitting ? "not-allowed" : "pointer",
-                    fontSize: 13,
-                    minHeight: 40,
-                    boxShadow: "0 4px 12px rgba(16,185,129,0.3)"
+                    fontSize: 14,
+                    minHeight: 48,
+                    boxShadow:
+                      submitting || (Boolean(isBlocked) && requestForm.catatan.trim().length < 10)
+                        ? "none"
+                        : isBlocked
+                          ? "0 4px 14px rgba(217, 119, 6, 0.3)"
+                          : "0 4px 14px rgba(16, 185, 129, 0.3)"
                   }}
                 >
-                  {submitting ? "Mengirim..." : "Kirim ke Admin"}
+                  {submitting ? "Mengirim..." : isBlocked ? "Kirim Dispensasi" : "Kirim ke Admin"}
                 </button>
               </div>
             </form>
