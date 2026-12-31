@@ -21,7 +21,8 @@ import {
   Sparkles,
   Receipt,
   AlertCircle,
-  Wallet
+  Wallet,
+  Scissors
 } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -48,24 +49,34 @@ export default function LaporanProduksiPage() {
   const [vendors, setVendors] = useState<any[]>([]);
   const [summaries, setSummaries] = useState<any[]>([]);
   const [gajiCmt, setGajiCmt] = useState<any[]>([]);
+  const [gajiRekap, setGajiRekap] = useState<{ tukangPotong: any[]; vendors: any[]; totalKasbonAktif: number }>({
+    tukangPotong: [],
+    vendors: [],
+    totalKasbonAktif: 0,
+  });
   const [loading, setLoading] = useState(true);
 
   // UI state
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [tipeFilter, setTipeFilter] = useState<"semua" | "cmt" | "lanjutan">("cmt");
+  const [tipeFilter, setTipeFilter] = useState<"semua" | "tukang_potong" | "cmt" | "lanjutan">("semua");
   const [statusFilter, setStatusFilter] = useState<"semua" | "aktif" | "belum_lunas" | "lunas">("semua");
   const [sortBy, setSortBy] = useState<"pcs" | "gaji" | "sisa" | "nama">("pcs");
 
   // Modal Pembayaran Gaji
   const [showBayarModal, setShowBayarModal] = useState(false);
   const [bayarForm, setBayarForm] = useState({
+    uid: "",
+    entityType: "vendor" as "vendor" | "tukang_potong",
     cmtId: "",
+    tukangPotongId: "",
     poId: "",
     noPo: "",
     model: "",
     jumlahPcs: "",
     totalGaji: "",
+    potongKasbon: "",
+    usePotongKasbon: false,
     metode: "Transfer Bank",
     catatan: "",
     status: "Lunas",
@@ -73,14 +84,26 @@ export default function LaporanProduksiPage() {
   });
   const [isSubmittingBayar, setIsSubmittingBayar] = useState(false);
 
+  // Modal Cicil / Bayar Piutang Bertahap langsung dari Laporan Penggajian
+  const [cicilModal, setCicilModal] = useState<{
+    mitraNama: string;
+    kasbonItems: any[];
+    selectedKasbonId: string;
+    nominal: string;
+    metode: string;
+    catatan: string;
+  } | null>(null);
+  const [isSubmittingCicil, setIsSubmittingCicil] = useState(false);
+
   // Modal Cetak Slip Gaji / Bukti Pembayaran
   const [slipModalData, setSlipModalData] = useState<{ vendor: any; payment?: any } | null>(null);
 
   const fetchData = async () => {
     try {
-      const [resV, resG] = await Promise.all([
+      const [resV, resG, resR] = await Promise.all([
         fetch("/api/vendors?_t=" + Date.now()).then(r => r.json()),
         fetch("/api/gaji-cmt?includeRealtime=true&_t=" + Date.now()).then(r => r.json()),
+        fetch("/api/gaji-rekap?_t=" + Date.now()).then(r => r.json()).catch(() => ({ tukangPotong: [], vendors: [], totalKasbonAktif: 0 })),
       ]);
 
       const vList = Array.isArray(resV) ? resV : [];
@@ -88,9 +111,17 @@ export default function LaporanProduksiPage() {
 
       if (resG && Array.isArray(resG.summaries)) {
         setSummaries(resG.summaries);
-        setGajiCmt(Array.isArray(resG.official) ? resG.official : []);
+        setGajiCmt(Array.isArray(resG.list) ? resG.list : Array.isArray(resG.official) ? resG.official : []);
       } else if (Array.isArray(resG)) {
         setGajiCmt(resG);
+      }
+
+      if (resR && typeof resR === "object") {
+        setGajiRekap({
+          tukangPotong: Array.isArray(resR.tukangPotong) ? resR.tukangPotong : [],
+          vendors: Array.isArray(resR.vendors) ? resR.vendors : [],
+          totalKasbonAktif: Number(resR.totalKasbonAktif || 0),
+        });
       }
     } catch (e) {
       console.error(e);
@@ -113,24 +144,19 @@ export default function LaporanProduksiPage() {
     return () => window.removeEventListener("konveksi-sync", handler);
   }, []);
 
-  // Calculate detailed stats per vendor from unified server summaries
-  const { stats, vendorStats } = useMemo(() => {
+  // Calculate detailed stats per vendor & tukang potong from unified server summaries
+  const { stats, vendorStats, allMitraStats } = useMemo(() => {
     let totalPcsAll = 0;
     let totalEstimasiGajiAll = 0;
     let totalGajiDibayarAll = 0;
     let totalSisaGajiAll = 0;
+    let totalKasbonMitraAll = 0;
     let topVendor = { nama: "-", pcs: 0, gaji: 0 };
 
-    const filteredVendorsByTipe = vendors.filter(v => {
-      const isCmt = v.tipe === "cmt" || v.tipe === "jahit";
-      if (tipeFilter === "cmt") return isCmt;
-      if (tipeFilter === "lanjutan") return !isCmt;
-      return true;
-    });
-
-    const computed = filteredVendorsByTipe.map(v => {
+    const computedVendors = vendors.map(v => {
       const summary = summaries.find((s: any) => Number(s.vendorId) === Number(v.id));
-      const gajiRecords = summary?.officialSlips || gajiCmt.filter(g => Number(g.cmtId) === Number(v.id));
+      const rekapV = gajiRekap.vendors.find((rv: any) => Number(rv.id) === Number(v.id));
+      const gajiRecords = summary?.officialSlips || gajiCmt.filter(g => g.entityType !== "tukang_potong" && Number(g.cmtId) === Number(v.id));
       const categoryBreakdown: Record<string, { pcs: number; gaji: number; tarif: number }> = summary?.categoryBreakdown || {};
       const poBreakdown = (summary?.rincianGajiPerPo || []).map((r: any) => ({
         poId: r.poId,
@@ -152,24 +178,22 @@ export default function LaporanProduksiPage() {
       const totalEstimasiGaji = Number(summary?.totalHakGaji || 0);
       const totalGajiDibayar = Number(summary?.totalSudahDibayar || 0);
       const sisaBelumDibayar = Number(summary?.sisaHakGaji || 0);
+      const kasbonAktif = Number(rekapV?.kasbonAktif || 0);
+      const kasbonItems = Array.isArray(rekapV?.kasbonItems) ? rekapV.kasbonItems : [];
       const statusPembayaran = summary?.statusPembayaran || (totalEstimasiGaji === 0 ? "Belum Ada Tagihan" : sisaBelumDibayar === 0 ? "Lunas" : totalGajiDibayar > 0 ? "Sebagian Dibayar" : "Belum Dibayar");
-
-      totalPcsAll += totalPcsVendor;
-      totalEstimasiGajiAll += totalEstimasiGaji;
-      totalGajiDibayarAll += totalGajiDibayar;
-      totalSisaGajiAll += sisaBelumDibayar;
-
-      if (totalPcsVendor > topVendor.pcs) {
-        topVendor = { nama: v.nama, pcs: totalPcsVendor, gaji: totalEstimasiGaji };
-      }
 
       return {
         ...v,
+        uid: `vendor-${v.id}`,
+        entityType: "vendor" as const,
         totalPcs: totalPcsVendor,
         totalPcsPending: Number(summary?.totalPcsPending || 0),
         estimasiGaji: totalEstimasiGaji,
         gajiDibayar: totalGajiDibayar,
         sisaGaji: sisaBelumDibayar,
+        kasbonAktif,
+        kasbonItems,
+        netSiapCair: Math.max(0, sisaBelumDibayar - kasbonAktif),
         statusPembayaran,
         hasKhusus: v.tarifPotongan && Object.keys(v.tarifPotongan).length > 0,
         categoryBreakdown,
@@ -178,59 +202,162 @@ export default function LaporanProduksiPage() {
       };
     });
 
+    const computedTukang = (gajiRekap.tukangPotong || []).map((t: any) => ({
+      id: t.id,
+      uid: `tukang-${t.id}`,
+      entityType: "tukang_potong" as const,
+      nama: t.nama,
+      kodeVendor: t.kode || `TP-${t.id}`,
+      tipe: "tukang_potong",
+      jenis_default: `Tukang Potong (${t.totalSpk || 0} SPK · ${(t.totalMeter || 0).toLocaleString("id-ID")} m)`,
+      kontak: t.kontak || "",
+      hargaPerPcs: Number(t.tarifPerPcs || 0),
+      totalPcs: Number(t.totalPcs || 0),
+      totalPcsPending: 0,
+      estimasiGaji: Number(t.totalBruto || 0),
+      gajiDibayar: Number(t.totalSudahDibayar || 0),
+      sisaGaji: Number(t.sisaHakGaji || 0),
+      kasbonAktif: Number(t.kasbonAktif || 0),
+      kasbonItems: Array.isArray(t.kasbonItems) ? t.kasbonItems : [],
+      netSiapCair: Math.max(0, Number(t.sisaHakGaji || 0) - Number(t.kasbonAktif || 0)),
+      statusPembayaran: t.statusPembayaran || "Belum Ada Tagihan",
+      hasKhusus: false,
+      categoryBreakdown: t.categoryBreakdown || {},
+      poBreakdown: Array.isArray(t.poBreakdown) ? t.poBreakdown : [],
+      gajiRecords: Array.isArray(t.gajiRecords) ? t.gajiRecords : [],
+    }));
+
+    const allCombined = [...computedTukang, ...computedVendors];
+
+    const filteredByTipe = allCombined.filter(v => {
+      if (tipeFilter === "tukang_potong") return v.entityType === "tukang_potong";
+      if (tipeFilter === "cmt") return v.entityType === "vendor" && (v.tipe === "cmt" || v.tipe === "jahit");
+      if (tipeFilter === "lanjutan") return v.entityType === "vendor" && v.tipe !== "cmt" && v.tipe !== "jahit";
+      return true;
+    });
+
+    for (const c of filteredByTipe) {
+      totalPcsAll += c.totalPcs;
+      totalEstimasiGajiAll += c.estimasiGaji;
+      totalGajiDibayarAll += c.gajiDibayar;
+      totalSisaGajiAll += c.sisaGaji;
+      totalKasbonMitraAll += c.kasbonAktif;
+      if (c.totalPcs > topVendor.pcs) {
+        topVendor = { nama: c.nama, pcs: c.totalPcs, gaji: c.estimasiGaji };
+      }
+    }
+
     return {
       stats: {
         totalPcsAll,
         totalEstimasiGajiAll,
         totalGajiDibayarAll,
         sisaGajiAll: totalSisaGajiAll,
+        totalKasbonMitraAll,
         topVendor,
-        totalCmtActive: filteredVendorsByTipe.length,
-        totalBelumLunasCount: computed.filter(c => c.sisaGaji > 0).length,
+        totalCmtActive: filteredByTipe.length,
+        totalBelumLunasCount: filteredByTipe.filter(c => c.sisaGaji > 0).length,
       },
-      vendorStats: computed
+      vendorStats: filteredByTipe,
+      allMitraStats: allCombined,
     };
-  }, [vendors, summaries, gajiCmt, tipeFilter]);
+  }, [vendors, summaries, gajiCmt, gajiRekap, tipeFilter]);
 
-  // Open Bayar Modal for specific vendor (and optional PO)
-  const openBayarForVendor = (v: any, poItem?: any) => {
+  // Open Bayar Modal for specific vendor or tukang potong (and optional PO, optional prefilled kasbon deduction)
+  const openBayarForVendor = (v: any, poItem?: any, autoPotongKasbon = false) => {
     const defaultNominal = poItem
       ? (poItem.sisaHak > 0 ? poItem.sisaHak : poItem.subtotal)
       : (v.sisaGaji > 0 ? v.sisaGaji : v.estimasiGaji);
     const defaultPcs = poItem
       ? poItem.pcsSelesai
       : v.totalPcs;
+    const isTukang = v.entityType === "tukang_potong";
+    const maxCut = Math.min(Number(v.kasbonAktif || 0), Math.max(0, Number(defaultNominal || 0)));
 
     setBayarForm({
-      cmtId: String(v.id),
+      uid: v.uid,
+      entityType: isTukang ? "tukang_potong" : "vendor",
+      cmtId: isTukang ? `TP-${v.id}` : String(v.id),
+      tukangPotongId: isTukang ? String(v.id) : "",
       poId: poItem ? String(poItem.poId) : "",
       noPo: poItem ? String(poItem.noPo || "") : "",
       model: poItem ? String(poItem.model || "") : "",
       jumlahPcs: defaultPcs > 0 ? String(defaultPcs) : "",
       totalGaji: defaultNominal > 0 ? String(defaultNominal) : "",
+      potongKasbon: autoPotongKasbon && maxCut > 0 ? String(maxCut) : "",
+      usePotongKasbon: autoPotongKasbon && maxCut > 0,
       metode: "Transfer Bank",
       catatan: poItem
-        ? `Pelunasan upah SPK ${poItem.noPo} (${poItem.model}) - ${v.nama}`
-        : `Pembayaran upah ${v.tipe === "washing" ? "washing" : "jahit"} untuk ${v.nama}`,
+        ? `Pelunasan upah ${isTukang ? "potong" : ""} ${poItem.noPo} (${poItem.model}) - ${v.nama}`
+        : `Pembayaran upah ${isTukang ? "tukang potong" : v.tipe === "washing" ? "washing" : "jahit"} untuk ${v.nama}`,
       status: "Lunas",
       tanggal: new Date().toISOString().split("T")[0]
     });
     setShowBayarModal(true);
   };
 
-  // Submit Pembayaran Gaji
+  // Open Modal Cicil / Bayar Piutang Bertahap
+  const openCicilKasbon = (v: any, specificItem?: any) => {
+    const items = Array.isArray(v.kasbonItems) ? v.kasbonItems : [];
+    if (items.length === 0) return toast.info("Tidak ada piutang/kasbon aktif untuk akun ini.");
+    const picked = specificItem || items[0];
+    setCicilModal({
+      mitraNama: v.nama,
+      kasbonItems: items,
+      selectedKasbonId: String(picked.id),
+      nominal: String(picked.sisa || 0),
+      metode: "Tunai",
+      catatan: `Pembayaran bertahap piutang ${v.nama}`,
+    });
+  };
+
+  const handleSubmitCicil = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cicilModal) return;
+    const nom = Math.round(Number(cicilModal.nominal || 0));
+    if (!nom || nom <= 0) return toast.error("Masukkan nominal pembayaran piutang yang valid.");
+    setIsSubmittingCicil(true);
+    try {
+      const res = await fetch("/api/piutang-karyawan", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: Number(cicilModal.selectedKasbonId),
+          action: "bayar",
+          nominal_bayar: nom,
+          metode: cicilModal.metode,
+          catatan: cicilModal.catatan,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Gagal mencatat pembayaran piutang");
+      toast.success(`Pembayaran piutang ${formatRp(nom)} berhasil dicatat & disinkronkan ke Buku Piutang!`);
+      setCicilModal(null);
+      await fetchData();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setIsSubmittingCicil(false);
+    }
+  };
+
+  // Submit Pembayaran Gaji (Mendukung Vendor & Tukang Potong + Potong Piutang/Kasbon otomatis!)
   const handleSubmitBayar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bayarForm.cmtId || !bayarForm.totalGaji) {
-      return toast.error("Harap pilih Mitra Vendor dan isi Nominal Gaji.");
+      return toast.error("Harap pilih Mitra / Tukang Potong dan isi Nominal Gaji.");
     }
 
+    const potongNominal = bayarForm.usePotongKasbon ? Math.max(0, Math.round(Number(bayarForm.potongKasbon || 0))) : 0;
     setIsSubmittingBayar(true);
     try {
       const res = await fetch("/api/gaji-cmt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bayarForm)
+        body: JSON.stringify({
+          ...bayarForm,
+          potongKasbon: potongNominal,
+        })
       });
       if (!res.ok) {
         const err = await res.json();
@@ -238,13 +365,14 @@ export default function LaporanProduksiPage() {
       }
       const created = await res.json();
       toast.success(
-        `Pembayaran gaji ${formatRp(Number(bayarForm.totalGaji))} berhasil dicatat! Status portal mitra & dashboard telah diperbarui.`
+        potongNominal > 0
+          ? `Gaji ${formatRp(Number(bayarForm.totalGaji))} dicatat (Potong Kasbon ${formatRp(potongNominal)} · Transfer Bersih ${formatRp(Math.max(0, Number(bayarForm.totalGaji) - potongNominal))})!`
+          : `Pembayaran gaji ${formatRp(Number(bayarForm.totalGaji))} berhasil dicatat & tersinkron real-time!`
       );
       setShowBayarModal(false);
       await fetchData();
-      // Auto-expand the paid vendor so the user immediately sees the updated status & receipt
-      if (bayarForm.cmtId) {
-        setExpandedId(Number(bayarForm.cmtId));
+      if (bayarForm.uid) {
+        setExpandedId(bayarForm.uid);
       }
       return created;
     } catch (err: any) {
@@ -295,10 +423,10 @@ export default function LaporanProduksiPage() {
     });
   }, [vendorStats, statusFilter, searchQuery, sortBy]);
 
-  // Selected vendor inside Modal Bayar
+  // Selected vendor / tukang potong inside Modal Bayar
   const selectedModalVendor = useMemo(
-    () => vendorStats.find(x => String(x.id) === String(bayarForm.cmtId)) || null,
-    [vendorStats, bayarForm.cmtId]
+    () => allMitraStats.find(x => x.uid === bayarForm.uid || (bayarForm.entityType === "vendor" && x.entityType === "vendor" && String(x.id) === String(bayarForm.cmtId))) || null,
+    [allMitraStats, bayarForm.uid, bayarForm.cmtId, bayarForm.entityType]
   );
 
   return (
@@ -339,6 +467,9 @@ export default function LaporanProduksiPage() {
 
           <Link href="/hutang" className="btn btn-secondary" style={{ background: "white", display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
             <Wallet size={14} color="#DC2626" /> Buku Hutang
+          </Link>
+          <Link href="/piutang" className="btn btn-secondary" style={{ background: "white", display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+            <CreditCard size={14} color="#D97706" /> Piutang / Kasbon
           </Link>
           <Link href="/dashboard-cmt" className="btn btn-secondary" style={{ background: "white", display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
             <Activity size={14} color="#7C3AED" /> Dashboard CMT
@@ -456,9 +587,10 @@ export default function LaporanProduksiPage() {
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: "#64748B", marginRight: 2 }}>Kategori Mitra:</span>
           {[
+            { key: "semua", label: "Semua Mitra" },
+            { key: "tukang_potong", label: "✂️ Tukang Potong" },
             { key: "cmt", label: "CMT / Jahit" },
             { key: "lanjutan", label: "Washing & Lanjutan" },
-            { key: "semua", label: "Semua Mitra" },
           ].map(f => (
             <button
               key={f.key}
@@ -541,14 +673,15 @@ export default function LaporanProduksiPage() {
         ) : (
           filteredVendorStats.map((v, i) => {
             const rankBadge = RANK_BADGES[i] || { bg: "#F8FAFC", color: "#64748B", border: "#E2E8F0", label: `#${i + 1}` };
-            const isOpen = expandedId === v.id;
+            const isOpen = expandedId === v.uid;
+            const isTukang = v.entityType === "tukang_potong";
             const categoryEntries = Object.entries(v.categoryBreakdown) as [string, { pcs: number; gaji: number; tarif: number }][];
             const isLunas = v.estimasiGaji > 0 && v.sisaGaji === 0;
             const isSebagian = v.gajiDibayar > 0 && v.sisaGaji > 0;
 
             return (
               <div
-                key={v.id}
+                key={v.uid}
                 style={{
                   background: "white",
                   borderRadius: 16,
@@ -560,7 +693,7 @@ export default function LaporanProduksiPage() {
               >
                 {/* Header Row */}
                 <div
-                  onClick={() => setExpandedId(isOpen ? null : v.id)}
+                  onClick={() => setExpandedId(isOpen ? null : v.uid)}
                   style={{
                     padding: "18px 22px",
                     display: "flex",
@@ -573,15 +706,20 @@ export default function LaporanProduksiPage() {
                   }}
                 >
                   {/* Rank Badge */}
-                  <div style={{ width: 42, height: 42, borderRadius: 12, background: rankBadge.bg, color: rankBadge.color, border: `1.5px solid ${rankBadge.border}`, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 14, flexShrink: 0 }}>
-                    #{i + 1}
+                  <div style={{ width: 42, height: 42, borderRadius: 12, background: isTukang ? "#EFF6FF" : rankBadge.bg, color: isTukang ? "#1D4ED8" : rankBadge.color, border: `1.5px solid ${isTukang ? "#BFDBFE" : rankBadge.border}`, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 14, flexShrink: 0 }}>
+                    {isTukang ? <Scissors size={18} /> : `#${i + 1}`}
                   </div>
 
-                  {/* Vendor Info */}
+                  {/* Vendor / Tukang Info */}
                   <div style={{ flex: 1, minWidth: 220 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <span style={{ fontWeight: 900, fontSize: 16, color: "#0F172A" }}>{v.nama}</span>
                       <span style={{ fontSize: 11, fontFamily: "monospace", color: "#64748B" }}>ID: {v.kodeVendor || `CMT-${v.id}`}</span>
+                      {isTukang && (
+                        <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#DBEAFE", color: "#1E40AF", border: "1px solid #93C5FD" }}>
+                          ✂️ TUKANG POTONG
+                        </span>
+                      )}
                       {/* Payment Status Badge */}
                       {v.estimasiGaji > 0 && (
                         <span
@@ -596,6 +734,12 @@ export default function LaporanProduksiPage() {
                           }}
                         >
                           {isLunas ? "✓ LUNAS DICAIRKAN" : isSebagian ? "⏳ SEBAGIAN DIBAYAR" : "⚠️ BELUM DIBAYAR"}
+                        </span>
+                      )}
+                      {/* Active Piutang / Kasbon Badge */}
+                      {v.kasbonAktif > 0 && (
+                        <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#FFF1F2", color: "#BE123C", border: "1px solid #FDA4AF" }}>
+                          💳 PIUTANG / KASBON: {formatRp(v.kasbonAktif)}
                         </span>
                       )}
                     </div>
@@ -640,6 +784,11 @@ export default function LaporanProduksiPage() {
                       <div style={{ fontSize: 17, fontWeight: 900, color: v.sisaGaji > 0 ? "#DC2626" : "#10B981", lineHeight: 1.2 }}>
                         {v.sisaGaji > 0 ? formatRp(v.sisaGaji) : "Rp 0 (Lunas)"}
                       </div>
+                      {v.kasbonAktif > 0 && (
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: "#BE123C", marginTop: 2 }}>
+                          Net Bersih: {formatRp(v.netSiapCair)}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ color: "#94A3B8", display: "flex", alignItems: "center" }}>
@@ -693,6 +842,25 @@ export default function LaporanProduksiPage() {
                         >
                           <Receipt size={13} color="#2563EB" /> Cetak Slip Gaji Rekap
                         </button>
+
+                        {v.kasbonAktif > 0 && (
+                          <>
+                            <button
+                              onClick={() => openBayarForVendor(v, undefined, true)}
+                              className="btn btn-secondary"
+                              style={{ padding: "6px 14px", fontSize: 12, fontWeight: 800, background: "#FFF1F2", color: "#BE123C", border: "1px solid #FDA4AF", display: "inline-flex", alignItems: "center", gap: 6 }}
+                            >
+                              <Scissors size={13} /> Bayar Gaji &amp; Potong Piutang
+                            </button>
+                            <button
+                              onClick={() => openCicilKasbon(v)}
+                              className="btn btn-secondary"
+                              style={{ padding: "6px 14px", fontSize: 12, fontWeight: 800, background: "#FFFBEB", color: "#B45309", border: "1px solid #FCD34D", display: "inline-flex", alignItems: "center", gap: 6 }}
+                            >
+                              <Wallet size={13} /> Cicil / Bayar Piutang Bertahap
+                            </button>
+                          </>
+                        )}
                       </div>
 
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -707,24 +875,79 @@ export default function LaporanProduksiPage() {
                             <MessageCircle size={13} /> Chat WA
                           </a>
                         )}
-                        <a
-                          href={getPortalUrl(v)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="btn btn-secondary"
-                          style={{ padding: "6px 12px", fontSize: 12, background: "white", color: "#2563EB", display: "inline-flex", alignItems: "center", gap: 5 }}
-                        >
-                          <ExternalLink size={13} /> Buka Portal Mitra
-                        </a>
-                        <Link
-                          href={`/daftar-spk?search=${encodeURIComponent(v.nama)}`}
-                          className="btn btn-secondary"
-                          style={{ padding: "6px 12px", fontSize: 12, background: "white", display: "inline-flex", alignItems: "center", gap: 5 }}
-                        >
-                          <FileText size={13} /> Lihat Semua PO
-                        </Link>
+                        {!isTukang ? (
+                          <a
+                            href={getPortalUrl(v)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-secondary"
+                            style={{ padding: "6px 12px", fontSize: 12, background: "white", color: "#2563EB", display: "inline-flex", alignItems: "center", gap: 5 }}
+                          >
+                            <ExternalLink size={13} /> Buka Portal Mitra
+                          </a>
+                        ) : (
+                          <Link
+                            href="/pemotongan"
+                            className="btn btn-secondary"
+                            style={{ padding: "6px 12px", fontSize: 12, background: "white", color: "#2563EB", display: "inline-flex", alignItems: "center", gap: 5 }}
+                          >
+                            <Scissors size={13} /> Buka Pemotongan Kain
+                          </Link>
+                        )}
+                        {!isTukang && (
+                          <Link
+                            href={`/daftar-spk?search=${encodeURIComponent(v.nama)}`}
+                            className="btn btn-secondary"
+                            style={{ padding: "6px 12px", fontSize: 12, background: "white", display: "inline-flex", alignItems: "center", gap: 5 }}
+                          >
+                            <FileText size={13} /> Lihat Semua PO
+                          </Link>
+                        )}
                       </div>
                     </div>
+
+                    {/* PANEL PIUTANG / KASBON AKTIF (Jika akun ini memiliki hutang/kasbon) */}
+                    {v.kasbonAktif > 0 && (
+                      <div style={{ background: "#FFF1F2", border: "1.5px solid #FDA4AF", borderRadius: 12, padding: "14px 16px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 10 }}>
+                          <div style={{ fontSize: 13, fontWeight: 900, color: "#9F1239", display: "flex", alignItems: "center", gap: 6 }}>
+                            <AlertCircle size={15} color="#E11D48" /> Piutang / Kasbon Aktif {v.nama}: {formatRp(v.kasbonAktif)}
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", background: "white", padding: "2px 8px", borderRadius: 999, border: "1px solid #FECDD3" }}>
+                              Sisa Gaji Bersih setelah Potong Kasbon: {formatRp(v.netSiapCair)}
+                            </span>
+                          </div>
+                          <Link href="/piutang" style={{ fontSize: 11.5, fontWeight: 800, color: "#BE123C", textDecoration: "underline" }}>
+                            Kelola di Buku Piutang →
+                          </Link>
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          {(v.kasbonItems || []).map((k: any) => (
+                            <div key={k.id} style={{ background: "white", border: "1px solid #FECDD3", borderRadius: 8, padding: "8px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
+                              <div>
+                                <span style={{ fontWeight: 800, color: "#0F172A" }}>#{k.id} · {k.tanggal}</span>
+                                <span style={{ color: "#64748B", marginLeft: 8 }}>{k.keterangan || "Kasbon / Piutang"}</span>
+                                <span style={{ marginLeft: 8, fontWeight: 800, color: "#BE123C" }}>Sisa: {formatRp(k.sisa)}</span>
+                                <span style={{ marginLeft: 6, fontSize: 11, color: "#64748B" }}>(Awal {formatRp(k.nominal)})</span>
+                              </div>
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <button
+                                  onClick={() => openCicilKasbon(v, k)}
+                                  style={{ background: "#FEF3C7", color: "#92400E", border: "1px solid #FCD34D", borderRadius: 6, padding: "4px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+                                >
+                                  💵 Bayar / Cicil Bertahap
+                                </button>
+                                <button
+                                  onClick={() => openBayarForVendor(v, undefined, true)}
+                                  style={{ background: "#E11D48", color: "white", border: "none", borderRadius: 6, padding: "4px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+                                >
+                                  ✂️ Potong dari Gaji
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* SECTION 1: RINCIAN PER MODEL / KATEGORI */}
                     <div>
@@ -788,11 +1011,11 @@ export default function LaporanProduksiPage() {
                       </div>
                     </div>
 
-                    {/* SECTION 2: RINCIAN PER PO PRODUKSI */}
+                    {/* SECTION 2: RINCIAN PER PO PRODUKSI / PO POTONGAN */}
                     {v.poBreakdown.length > 0 && (
                       <div>
                         <div style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
-                          <FileText size={15} color="#7C3AED" /> Status Upah & Pengerjaan per SPK / PO Produksi
+                          <FileText size={15} color="#7C3AED" /> {isTukang ? `Rincian SPK / PO Potongan yang Dikerjakan (${v.poBreakdown.length} PO)` : "Status Upah & Pengerjaan per SPK / PO Produksi"}
                         </div>
                         <div style={{ border: "1px solid #E2E8F0", borderRadius: 10, overflow: "hidden" }}>
                           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
@@ -868,10 +1091,10 @@ export default function LaporanProduksiPage() {
                                           </button>
                                         )}
                                         <Link
-                                          href={`/daftar-spk?search=${encodeURIComponent(item.noPo)}`}
+                                          href={isTukang ? "/pemotongan" : `/daftar-spk?search=${encodeURIComponent(item.noPo)}`}
                                           style={{ color: "#2563EB", fontWeight: 700, textDecoration: "underline", fontSize: 11 }}
                                         >
-                                          Buka PO →
+                                          {isTukang ? "Buka Potong →" : "Buka PO →"}
                                         </Link>
                                       </div>
                                     </td>
@@ -1057,40 +1280,46 @@ export default function LaporanProduksiPage() {
             <form onSubmit={handleSubmitBayar} style={{ padding: "24px", display: "flex", flexDirection: "column", gap: 16 }}>
               <div>
                 <label style={{ display: "block", fontWeight: 700, fontSize: 13, color: "#334155", marginBottom: 6 }}>
-                  Pilih Mitra Vendor <span style={{ color: "#EF4444" }}>*</span>
+                  Pilih Mitra Vendor / Tukang Potong <span style={{ color: "#EF4444" }}>*</span>
                 </label>
                 <select
                   required
                   className="form-control"
                   style={{ width: "100%", padding: "10px 14px", borderRadius: 10, border: "1px solid #CBD5E1", fontSize: 14, cursor: "pointer" }}
-                  value={bayarForm.cmtId}
+                  value={bayarForm.uid}
                   onChange={e => {
-                    const cmtId = e.target.value;
-                    const v = vendorStats.find(x => String(x.id) === String(cmtId));
+                    const uid = e.target.value;
+                    const v = allMitraStats.find(x => x.uid === uid);
+                    const isTk = v?.entityType === "tukang_potong";
                     setBayarForm(f => ({
                       ...f,
-                      cmtId,
+                      uid,
+                      entityType: isTk ? "tukang_potong" : "vendor",
+                      cmtId: v ? (isTk ? `TP-${v.id}` : String(v.id)) : "",
+                      tukangPotongId: isTk && v ? String(v.id) : "",
                       poId: "",
                       noPo: "",
                       model: "",
                       totalGaji: v ? String(v.sisaGaji > 0 ? v.sisaGaji : v.estimasiGaji) : f.totalGaji,
                       jumlahPcs: v ? String(v.totalPcs) : f.jumlahPcs,
-                      catatan: v ? `Pembayaran upah untuk ${v.nama}` : f.catatan
+                      usePotongKasbon: false,
+                      potongKasbon: "",
+                      catatan: v ? `Pembayaran upah ${isTk ? "tukang potong" : ""} untuk ${v.nama}` : f.catatan
                     }));
                   }}
                 >
-                  <option value="">-- Pilih Mitra Vendor --</option>
-                  {vendorStats.map(v => (
-                    <option key={v.id} value={v.id}>
-                      {v.nama} {v.kodeVendor ? `(${v.kodeVendor})` : ""} — Sisa Tagihan: {formatRp(v.sisaGaji)}
+                  <option value="">-- Pilih Mitra Vendor / Tukang Potong --</option>
+                  {allMitraStats.map(v => (
+                    <option key={v.uid} value={v.uid}>
+                      {v.entityType === "tukang_potong" ? "✂️ [POTONG] " : ""}{v.nama} {v.kodeVendor ? `(${v.kodeVendor})` : ""} — Sisa: {formatRp(v.sisaGaji)}{v.kasbonAktif > 0 ? ` · Kasbon: ${formatRp(v.kasbonAktif)}` : ""}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Live Summary Banner for Selected Vendor */}
+              {/* Live Summary Banner for Selected Vendor / Tukang Potong */}
               {selectedModalVendor && (
-                <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "12px 14px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, fontSize: 12 }}>
+                <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "12px 14px", display: "grid", gridTemplateColumns: selectedModalVendor.kasbonAktif > 0 ? "1fr 1fr 1fr 1fr" : "1fr 1fr 1fr", gap: 10, fontSize: 12 }}>
                   <div>
                     <div style={{ color: "#64748B", fontSize: 11 }}>Total Hak Upah</div>
                     <div style={{ fontWeight: 800, color: "#0F172A", marginTop: 2 }}>{formatRp(selectedModalVendor.estimasiGaji)}</div>
@@ -1105,6 +1334,57 @@ export default function LaporanProduksiPage() {
                       {formatRp(selectedModalVendor.sisaGaji)}
                     </div>
                   </div>
+                  {selectedModalVendor.kasbonAktif > 0 && (
+                    <div>
+                      <div style={{ color: "#BE123C", fontSize: 11, fontWeight: 700 }}>Piutang / Kasbon</div>
+                      <div style={{ fontWeight: 900, color: "#BE123C", marginTop: 2 }}>
+                        {formatRp(selectedModalVendor.kasbonAktif)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Opsi Potong Piutang / Kasbon Langsung dari Gaji Ini */}
+              {selectedModalVendor && selectedModalVendor.kasbonAktif > 0 && (
+                <div style={{ background: "#FFF1F2", border: "1.5px solid #FDA4AF", borderRadius: 12, padding: "12px 14px" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 800, fontSize: 12.5, color: "#9F1239" }}>
+                    <input
+                      type="checkbox"
+                      checked={bayarForm.usePotongKasbon}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        const maxCut = Math.min(selectedModalVendor.kasbonAktif, Number(bayarForm.totalGaji || 0));
+                        setBayarForm(f => ({
+                          ...f,
+                          usePotongKasbon: checked,
+                          potongKasbon: checked ? String(maxCut) : "",
+                        }));
+                      }}
+                    />
+                    ✂️ Potong langsung Piutang / Kasbon dari pembayaran gaji ini (Tersedia: {formatRp(selectedModalVendor.kasbonAktif)})
+                  </label>
+                  {bayarForm.usePotongKasbon && (
+                    <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "center" }}>
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#881337", marginBottom: 4 }}>Nominal Potong Kasbon (Rp)</div>
+                        <input
+                          type="number"
+                          max={Math.min(selectedModalVendor.kasbonAktif, Number(bayarForm.totalGaji || 0))}
+                          min={0}
+                          style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #FDA4AF", fontSize: 13, fontWeight: 800, background: "white" }}
+                          value={bayarForm.potongKasbon}
+                          onChange={e => setBayarForm(f => ({ ...f, potongKasbon: e.target.value }))}
+                        />
+                      </div>
+                      <div style={{ background: "white", padding: "8px 12px", borderRadius: 8, border: "1px solid #FECDD3" }}>
+                        <div style={{ fontSize: 10.5, color: "#64748B", fontWeight: 700 }}>TRANSFER BERSIH KE MITRA:</div>
+                        <div style={{ fontSize: 15, fontWeight: 900, color: "#059669", marginTop: 2 }}>
+                          {formatRp(Math.max(0, Number(bayarForm.totalGaji || 0) - Number(bayarForm.potongKasbon || 0)))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1251,6 +1531,87 @@ export default function LaporanProduksiPage() {
                   style={{ flex: 2, padding: "12px", fontWeight: 800, background: "linear-gradient(135deg, #10B981, #059669)" }}
                 >
                   {isSubmittingBayar ? "Menyimpan Pembayaran..." : "Simpan Pembayaran Gaji"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL BAYAR / CICIL PIUTANG BERTAHAP ──────────────────────────── */}
+      {cicilModal && (
+        <div className="modal-overlay" onClick={() => setCicilModal(null)} style={{ zIndex: 9999 }}>
+          <div className="modal-box" onClick={e => e.stopPropagation()} style={{ maxWidth: 480, padding: 0, overflow: "hidden" }}>
+            <div style={{ padding: "18px 22px", borderBottom: "1px solid #E2E8F0", background: "#FFFBEB", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <h2 style={{ margin: 0, fontWeight: 900, fontSize: 16, color: "#92400E" }}>
+                  💵 Bayar / Cicil Piutang Bertahap
+                </h2>
+                <div style={{ fontSize: 12, color: "#B45309", marginTop: 2 }}>
+                  Akun: <strong>{cicilModal.mitraNama}</strong> · Otomatis sinkron ke Buku Piutang &amp; Telegram
+                </div>
+              </div>
+              <button onClick={() => setCicilModal(null)} style={{ background: "white", border: "1px solid #CBD5E1", width: 30, height: 30, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitCicil} style={{ padding: 22, display: "flex", flexDirection: "column", gap: 14 }}>
+              <div>
+                <label style={{ display: "block", fontWeight: 700, fontSize: 12.5, color: "#334155", marginBottom: 5 }}>Pilih Catatan Piutang / Kasbon</label>
+                <select
+                  className="form-control"
+                  style={{ width: "100%", padding: "9px 12px", borderRadius: 10, border: "1px solid #CBD5E1", fontSize: 13 }}
+                  value={cicilModal.selectedKasbonId}
+                  onChange={e => {
+                    const id = e.target.value;
+                    const found = cicilModal.kasbonItems.find((x: any) => String(x.id) === id);
+                    setCicilModal(m => m ? { ...m, selectedKasbonId: id, nominal: String(found?.sisa || 0) } : null);
+                  }}
+                >
+                  {cicilModal.kasbonItems.map((k: any) => (
+                    <option key={k.id} value={k.id}>
+                      #{k.id} ({k.tanggal}) — {k.keterangan || "Kasbon"} · Sisa: {formatRp(k.sisa)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div>
+                  <label style={{ display: "block", fontWeight: 700, fontSize: 12.5, color: "#334155", marginBottom: 5 }}>Nominal Bayar / Cicil (Rp)</label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    style={{ width: "100%", padding: "9px 12px", borderRadius: 10, border: "1px solid #CBD5E1", fontSize: 14, fontWeight: 800 }}
+                    value={cicilModal.nominal}
+                    onChange={e => setCicilModal(m => m ? { ...m, nominal: e.target.value } : null)}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontWeight: 700, fontSize: 12.5, color: "#334155", marginBottom: 5 }}>Metode Pembayaran</label>
+                  <select
+                    style={{ width: "100%", padding: "9px 12px", borderRadius: 10, border: "1px solid #CBD5E1", fontSize: 13 }}
+                    value={cicilModal.metode}
+                    onChange={e => setCicilModal(m => m ? { ...m, metode: e.target.value } : null)}
+                  >
+                    <option value="Tunai">Tunai / Cash</option>
+                    <option value="Transfer Bank">Transfer Bank</option>
+                    <option value="Potong Gaji">Potong Gaji</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label style={{ display: "block", fontWeight: 700, fontSize: 12.5, color: "#334155", marginBottom: 5 }}>Catatan</label>
+                <input
+                  style={{ width: "100%", padding: "9px 12px", borderRadius: 10, border: "1px solid #CBD5E1", fontSize: 13 }}
+                  value={cicilModal.catatan}
+                  onChange={e => setCicilModal(m => m ? { ...m, catatan: e.target.value } : null)}
+                />
+              </div>
+              <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+                <button type="button" onClick={() => setCicilModal(null)} className="btn btn-secondary" style={{ flex: 1, background: "white" }}>Batal</button>
+                <button type="submit" disabled={isSubmittingCicil} className="btn btn-primary" style={{ flex: 2, fontWeight: 800, background: "linear-gradient(135deg, #F59E0B, #D97706)" }}>
+                  {isSubmittingCicil ? "Menyimpan..." : "Simpan Pembayaran Piutang"}
                 </button>
               </div>
             </form>
