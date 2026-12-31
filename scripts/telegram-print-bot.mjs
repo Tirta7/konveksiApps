@@ -43,13 +43,25 @@ function readBotSettings() {
   try {
     if (fs.existsSync(SETTINGS_PATH)) {
       const s = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
+      const dlDays = Number(s?.deadlineDaysBefore);
       return {
         tutupHariTime: /^\d{2}:\d{2}$/.test(String(s?.tutupHariTime || "")) ? String(s.tutupHariTime) : "20:00",
         tutupHariEnabled: s?.tutupHariEnabled !== false,
+        deadlineDaysBefore: Number.isFinite(dlDays) && dlDays >= 1 && dlDays <= 30 ? Math.round(dlDays) : 3,
+        waAutoEnabled: Boolean(s?.waAutoEnabled),
+        waAutoTime: /^\d{2}:\d{2}$/.test(String(s?.waAutoTime || "")) ? String(s.waAutoTime) : "08:00",
+        waSentLog: s?.waSentLog && typeof s.waSentLog === "object" ? s.waSentLog : {},
       };
     }
   } catch {}
-  return { tutupHariTime: "20:00", tutupHariEnabled: true };
+  return {
+    tutupHariTime: "20:00",
+    tutupHariEnabled: true,
+    deadlineDaysBefore: 3,
+    waAutoEnabled: false,
+    waAutoTime: "08:00",
+    waSentLog: {},
+  };
 }
 
 function writeBotSettings(patch) {
@@ -104,6 +116,7 @@ function loadConfig() {
     username: String(process.env.KONVEKSI_USERNAME || fileCfg.username || "").trim(),
     password: String(process.env.KONVEKSI_PASSWORD || fileCfg.password || "").trim(),
     bridgeUrl: String(process.env.LQ310_BRIDGE_URL || fileCfg.bridgeUrl || "http://127.0.0.1:9191").trim().replace(/\/+$/, ""),
+    waBridgeUrl: String(process.env.WA_BRIDGE_URL || fileCfg.waBridgeUrl || "http://127.0.0.1:9192").trim().replace(/\/+$/, ""),
     allowedChatIds: Array.isArray(fileCfg.allowedChatIds)
       ? fileCfg.allowedChatIds.map((x) => String(x).trim()).filter(Boolean)
       : String(process.env.TELEGRAM_ALLOWED_CHAT_IDS || "")
@@ -383,7 +396,9 @@ async function registerBotCommands() {
       { command: "acc", description: "ACC / Tolak laporan progres CMT & Washing" },
       { command: "washing", description: "Atur pembagian warna barang masuk Washing" },
       { command: "label", description: "Cetak label barcode ke printer Zebra" },
-      { command: "deadline", description: "Cek & pengingat PO mendekati/lewat deadline" },
+      { command: "deadline", description: "Cek & pengingat WA otomatis PO mendekati deadline" },
+      { command: "gaji", description: "Rekap gaji Tukang Potong, semua Vendor & Kasbon" },
+      { command: "kasbon", description: "Catat / edit / cicil piutang kasbon karyawan" },
       { command: "piutang", description: "Piutang pelanggan grosir & escrow marketplace" },
       { command: "retur", description: "Daftar retur marketplace & online" },
       { command: "riwayat", description: "Riwayat cetak terakhir dari bot" },
@@ -542,6 +557,8 @@ const bahanPhotoSessions = new Map();
 const spkDraftSessions = new Map();
 const lastPhotoByChat = new Map(); // Simpan foto terakhir agar bisa 1-klik "🔄 Scan Ulang AI"
 const settingsAwaitingTime = new Set(); // Menunggu input jam custom HH:MM untuk Rekap Tutup Hari
+const settingsAwaitingDeadline = new Map(); // chatId -> "days" | "watime"
+const kasbonSessions = new Map(); // Sesi catat / edit / cicil Piutang & Kasbon Karyawan
 const inFlightPrints = new Set(); // Anti double-click / double-print lock
 
 function findLastPrintRecord(docCode) {
@@ -621,6 +638,10 @@ function buildMainMenuKeyboard(chatId = null) {
       [
         { text: "💸 Bayar Hutang", callback_data: "pay:start" },
         { text: "💵 Terima Piutang", callback_data: "rcv:start" },
+      ],
+      [
+        { text: "💵 Gaji Tukang & Vendor", callback_data: "gaji:tukang" },
+        { text: "💳 Piutang / Kasbon", callback_data: "kasbon:menu" },
       ],
       [
         { text: "✅ ACC Laporan CMT", callback_data: "cmd:acc" },
@@ -2617,13 +2638,16 @@ async function handleVoiceMessage(msg) {
     const audioBuf = Buffer.from(await audioRes.arrayBuffer());
     const audioBase64 = audioBuf.toString("base64");
 
-    // 2. Ambil konteks master (dari SWR cache instan!) + ringkasan hutang live
-    const [master, supRes, hutangRes] = await Promise.all([
+    // 2. Ambil konteks master (dari SWR cache instan!) + ringkasan hutang & kasbon live
+    const [master, supRes, hutangRes, kasbonRes] = await Promise.all([
       fetchMasterData(),
       apiFetch("/api/supplier").catch(() => []),
       apiFetch("/api/hutang?includeUpah=true").catch(() => ({})),
+      apiFetch("/api/piutang-karyawan").catch(() => ({})),
     ]);
     const suppliers = Array.isArray(supRes) ? supRes : [];
+    const kasbonAccounts = Array.isArray(kasbonRes?.accounts) ? kasbonRes.accounts : [];
+    const kasbonRekap = Array.isArray(kasbonRes?.rekapAkun) ? kasbonRes.rekapAkun : [];
     const activeBeli = beliSessions.get(chatId);
     const rekapHutang = (Array.isArray(hutangRes?.rekapSupplier) ? hutangRes.rekapSupplier : []).filter(
       (s) => Number(s.sisa_hutang || 0) > 0
@@ -2639,6 +2663,8 @@ async function handleVoiceMessage(msg) {
         sisa_hutang: Number(s.sisa_hutang || 0),
         jumlah_po: Number(s.jumlah_po || 0),
       })),
+      kasbon_accounts: kasbonAccounts.map((a) => ({ tipe_akun: a.tipe_akun, akun_id: a.akun_id, nama_akun: a.nama_akun })),
+      total_kasbon_aktif: Number(kasbonRes?.totalSisaAktif || 0),
       total_hutang_semua: Number(hutangRes?.totalHutang || 0),
       total_stok_kain_meter: Math.round(master.kainList.reduce((s, k) => s + Number(k.stok_meter || 0), 0)),
       po_jahit_aktif: master.poList.filter((p) => Number(p.sisa_pcs ?? p.jumlahTerbit ?? 0) > 0).length,
@@ -2656,8 +2682,9 @@ async function handleVoiceMessage(msg) {
       `Kembalikan HANYA JSON valid (tanpa markdown) dengan format:\n` +
       `{\n` +
       `  "transcript": "transkrip teks apa yang diucapkan",\n` +
-      `  "intent": "tambah_roll_beli" | "input_beli_kain" | "bayar_hutang" | "catat_pengeluaran" | "tanya_ai" | "cetak_po_potong" | "cetak_po_jahit" | "cetak_ceklist" | "buka_menu" | "unknown",\n` +
-      `  "menu": "ringkasan" | "kain" | "bahan" | "barang" | "tukang" | "cmt" | "potong" | "po" | "alur" | "pembelian" | "online" | "hutang" | "piutang" | "retur" | "deadline" | "acc" | "washing" | "bayar" | "keluar" | "terima" | "label" | null,\n` +
+      `  "intent": "tambah_roll_beli" | "input_beli_kain" | "bayar_hutang" | "catat_pengeluaran" | "catat_kasbon" | "tanya_ai" | "cetak_po_potong" | "cetak_po_jahit" | "cetak_ceklist" | "buka_menu" | "unknown",\n` +
+      `  "menu": "ringkasan" | "kain" | "bahan" | "barang" | "tukang" | "cmt" | "potong" | "po" | "alur" | "pembelian" | "online" | "hutang" | "piutang" | "retur" | "deadline" | "acc" | "washing" | "bayar" | "keluar" | "terima" | "label" | "gaji" | "kasbon" | null,\n` +
+      `  "nama_akun": string | null,\n` +
       `  "supplier_id": number | null,\n` +
       `  "supplier_nama": string | null,\n` +
       `  "kain_id": number | null,\n` +
@@ -2678,6 +2705,8 @@ async function handleVoiceMessage(msg) {
       `- Jika sedang_input_roll_beli tidak null dan user hanya menyebutkan angka-angka meteran roll, gunakan intent "tambah_roll_beli". Angka seperti "seratus tiga puluh koma delapan" ubah jadi 130.8.\n` +
       `- Jika user ingin membayar hutang supplier (misal "bayar hutang HW Textile 50 juta"), gunakan intent "bayar_hutang", isi supplier_nama (cocokkan dengan ringkasan_hutang) dan nominal_rupiah.\n` +
       `- Jika user ingin mencatat biaya/pengeluaran operasional (misal "catat ongkir 250 ribu ke CMT Supri" atau "beli lakban 150 ribu"), gunakan intent "catat_pengeluaran", isi nominal_rupiah, kategori_opex (pilih dari kategori_opex), dan keterangan.\n` +
+      `- Jika user ingin mencatat piutang / kasbon / pinjaman karyawan, tukang potong, supir, atau vendor (misal "catat kasbon Sujaka 500 ribu buat keperluan keluarga" atau "CMT Roni pinjam 1 juta"), gunakan intent "catat_kasbon", isi nama_akun (cocokkan dengan kasbon_accounts jika ada, atau tulis nama yang disebutkan), nominal_rupiah, dan keterangan.\n` +
+      `- Jika user ingin melihat rekap gaji tukang potong / vendor, gunakan intent "buka_menu" dengan menu "gaji".\n` +
       `- Jika user bertanya bebas tentang kondisi konveksi (misal "berapa total hutang ke HW Textile?" atau "kain mana stok terbanyak?"), gunakan intent "tanya_ai" dan tulis jawaban singkat, akurat, berbasis data live di field "jawaban_ai".`;
 
     const { parsed } = await callGeminiJson(
@@ -2855,6 +2884,57 @@ async function handleVoiceMessage(msg) {
         await renderOpexPreview(chatId, null, ost, false);
       } else {
         await sendMsg(chatId, `Kategori: <b>${escHtml(kat)}</b>\nKetik nominal &amp; keterangan (contoh: <code>250rb Ongkir supir</code>):`);
+      }
+      return;
+    }
+
+    // 6b. Catat Piutang / Kasbon Karyawan dari VN (WAJIB Preview & bisa diedit, tidak langsung simpan!)
+    if (parsed.intent === "catat_kasbon") {
+      if (!isOwner(chatId)) {
+        await editMsg(chatId, waitId, `${transcriptLine}🔒 Pencatatan Piutang / Kasbon khusus <b>Owner</b>.`);
+        return;
+      }
+      const rawName = String(parsed.nama_akun || "").trim();
+      const matchedAcc =
+        kasbonAccounts.find((a) => rawName && String(a.nama_akun || "").toLowerCase() === rawName.toLowerCase()) ||
+        kasbonAccounts.find((a) => rawName && String(a.nama_akun || "").toLowerCase().includes(rawName.toLowerCase())) ||
+        null;
+      const tipeAkun = matchedAcc ? matchedAcc.tipe_akun : "karyawan";
+      const akunId = matchedAcc ? matchedAcc.akun_id : null;
+      const namaAkun = matchedAcc ? matchedAcc.nama_akun : rawName;
+      const nom = Math.max(0, Math.round(Number(parsed.nominal_rupiah || 0)));
+      const prevRec = kasbonRekap.find(
+        (r) =>
+          (akunId != null && r.tipe_akun === tipeAkun && Number(r.akun_id) === Number(akunId)) ||
+          (namaAkun && String(r.nama_akun || "").toLowerCase() === namaAkun.toLowerCase())
+      );
+      const kst = {
+        mode: "create",
+        editId: null,
+        tanggal: getJakartaDateStr(),
+        tipe_akun: tipeAkun,
+        akun_id: akunId,
+        nama_akun: namaAkun,
+        nominal: nom,
+        keterangan: String(parsed.keterangan || `Kasbon via VN: ${parsed.transcript || ""}`).slice(0, 150),
+        prevSisaAkun: Number(prevRec?.total_sisa || 0),
+        accounts: kasbonAccounts,
+        rekapAkun: kasbonRekap,
+        awaitingText: null,
+      };
+      kasbonSessions.set(chatId, kst);
+      await editMsg(chatId, waitId, `${transcriptLine}💳 <b>Preview Piutang / Kasbon dari Voice Note:</b>`);
+      if (!kst.nama_akun) {
+        await startKasbonPickAccount(chatId, null, kst);
+      } else if (kst.nominal <= 0) {
+        kst.awaitingText = "nominal";
+        await sendMsg(
+          chatId,
+          `👤 Akun: <b>${escHtml(kst.nama_akun)}</b>\nKetik nominal kasbon (contoh: <code>500000</code> atau <code>500rb</code>):`,
+          { inline_keyboard: [[{ text: "❌ Batal", callback_data: "kasbon:cancel" }]] }
+        );
+      } else {
+        await renderKasbonPreview(chatId, null, kst, false);
       }
       return;
     }
@@ -3265,8 +3345,62 @@ function getJakartaDateStr() {
   return `${y}-${m}-${d}`;
 }
 
-async function buildDeadlineReport(forceFresh = true) {
+async function getWaBridgeStatus() {
+  try {
+    const res = await fetch(`${cfg.waBridgeUrl}/status`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function sendWaMessage(phone, message) {
+  const res = await fetch(`${cfg.waBridgeUrl}/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone, message }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function formatWaReminderText(vendorName, items) {
+  const lines = [
+    `Halo *${vendorName}*,`,
+    `Ini pengingat otomatis jadwal deadline produksi dari *Konveksi*:\n`,
+  ];
+  for (const x of items) {
+    const statusTag =
+      x.diffDays < 0
+        ? `⚠️ LEWAT ${Math.abs(x.diffDays)} HARI`
+        : x.diffDays === 0
+          ? `⏰ JATUH TEMPO HARI INI`
+          : `⏳ H-${x.diffDays} (${x.dl})`;
+    lines.push(
+      `• *${x.noPo}* — ${x.model}`,
+      `  Sisa: *${fmtNum(x.sisaPcs)} / ${fmtNum(x.tot)} pcs* · Tahap: ${x.tahap}`,
+      `  Target Selesai: *${x.dl}* (${statusTag})`
+    );
+  }
+  lines.push(
+    `\nMohon konfirmasi progres pengerjaannya ya 🙏`,
+    `_Pesan ini dikirim otomatis oleh Sistem ERP Konveksi._`
+  );
+  return lines.join("\n");
+}
+
+async function buildDeadlineReport(forceFresh = true, daysOverride = null) {
   const master = await fetchMasterData(forceFresh);
+  const bset = readBotSettings();
+  const daysBefore =
+    Number.isFinite(Number(daysOverride)) && Number(daysOverride) >= 1
+      ? Math.round(Number(daysOverride))
+      : bset.deadlineDaysBefore || 3;
   const todayStr = getJakartaDateStr();
   const todayMs = new Date(`${todayStr}T00:00:00+07:00`).getTime();
 
@@ -3282,6 +3416,8 @@ async function buildDeadlineReport(forceFresh = true) {
     const diffDays = Math.round((dlMs - todayMs) / 86400000);
     const vendorObj = master.vendorList.find((v) => Number(v.id) === Number(p.vendorId ?? p.vendor_id));
     const vNama = vendorObj?.nama || p.vendor_nama || "-";
+    const vKontak = String(vendorObj?.kontak || vendorObj?.no_wa || vendorObj?.telepon || "").trim();
+    const vTipe = String(vendorObj?.tipe || "CMT").toUpperCase();
     const tot = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
     const done = Number(p.totalDisetujui ?? p.jumlah_selesai ?? 0);
     const sisaPcs = Math.max(0, tot - done);
@@ -3293,7 +3429,10 @@ async function buildDeadlineReport(forceFresh = true) {
     const item = {
       id: p.id,
       noPo: p.noPo || `PO-${p.id}`,
+      vendorId: vendorObj?.id ?? p.vendorId ?? p.vendor_id ?? null,
       vendor: vNama,
+      vendorKontak: vKontak,
+      vendorTipe: vTipe,
       model: p.model || p.nama_barang || "-",
       dl,
       diffDays,
@@ -3303,7 +3442,7 @@ async function buildDeadlineReport(forceFresh = true) {
     };
 
     if (diffDays < 0) overdue.push(item);
-    else if (diffDays <= 3) near.push(item);
+    else if (diffDays <= daysBefore) near.push(item);
     else safe.push(item);
   }
 
@@ -3311,7 +3450,7 @@ async function buildDeadlineReport(forceFresh = true) {
   near.sort((a, b) => a.diffDays - b.diffDays);
   safe.sort((a, b) => a.diffDays - b.diffDays);
 
-  return { todayStr, overdue, near, safe, totalActive: active.length };
+  return { todayStr, daysBefore, overdue, near, safe, totalActive: active.length };
 }
 
 async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = false) {
@@ -3321,7 +3460,8 @@ async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = fals
     msgId = m?.result?.message_id;
   }
   try {
-    const rep = await buildDeadlineReport(true);
+    const [rep, waStatus] = await Promise.all([buildDeadlineReport(true), getWaBridgeStatus()]);
+    const bset = readBotSettings();
     if (isAutoAlert && rep.overdue.length === 0 && rep.near.length === 0) {
       return; // Jangan spam notifikasi otomatis jika semua PO aman!
     }
@@ -3333,34 +3473,49 @@ async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = fals
           : x.diffDays === 0
             ? `🟠 <b>JATUH TEMPO HARI INI!</b>`
             : `🟠 <b>H-${x.diffDays}</b> (${x.dl})`;
+      const waTag = x.vendorKontak ? `📱 ${escHtml(x.vendorKontak)}` : `⚠️ <i>No WA belum diisi</i>`;
       return (
-        `• <code>${escHtml(x.noPo)}</code> · <b>${escHtml(x.vendor)}</b>\n` +
+        `• <code>${escHtml(x.noPo)}</code> · <b>${escHtml(x.vendor)}</b> (${escHtml(x.vendorTipe)})\n` +
         `  ├ ${escHtml(x.model)} · Sisa <b>${fmtNum(x.sisaPcs)}/${fmtNum(x.tot)} pcs</b> · ${escHtml(x.tahap)}\n` +
-        `  └ ${hariTag}`
+        `  └ ${hariTag} · ${waTag}`
       );
     };
 
+    const waBadge = waStatus?.connected
+      ? `🟢 WA Baileys: <b>Terhubung</b>`
+      : waStatus
+        ? `🟡 WA Baileys: <b>Belum Scan QR</b>`
+        : `🔴 WA Baileys: <b>Offline</b>`;
+
     let body =
-      `${isAutoAlert ? "🔔 <b>PENGINGAT OTOMATIS DEADLINE PRODUKSI</b>" : "⏰ <b>MONITORING DEADLINE PO JAHIT &amp; WASHING</b>"}\n` +
-      `Tanggal: <b>${rep.todayStr}</b> · Total PO Aktif: <b>${rep.totalActive} PO</b>\n` +
+      `${isAutoAlert ? "🔔 <b>PENGINGAT OTOMATIS DEADLINE PRODUKSI</b>" : "⏰ <b>MONITORING DEADLINE PO &amp; PENGINGAT WA</b>"}\n` +
+      `Tanggal: <b>${rep.todayStr}</b> · Ambang: <b>H-${rep.daysBefore}</b> · PO Aktif: <b>${rep.totalActive}</b>\n` +
+      `${waBadge} · Auto WA: <b>${bset.waAutoEnabled ? `ON (${bset.waAutoTime} WIB)` : "OFF"}</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n`;
 
     if (rep.overdue.length > 0) {
       body += `🔴 <b>LEWAT DEADLINE — WAJIB TAGIH (${rep.overdue.length} PO):</b>\n` + rep.overdue.slice(0, 8).map(fmtRow).join("\n\n") + `\n\n`;
     }
     if (rep.near.length > 0) {
-      body += `🟠 <b>MENDEKATI DEADLINE H-3 s/d HARI INI (${rep.near.length} PO):</b>\n` + rep.near.slice(0, 8).map(fmtRow).join("\n\n") + `\n\n`;
+      body += `🟠 <b>MENDEKATI DEADLINE H-${rep.daysBefore} s/d HARI INI (${rep.near.length} PO):</b>\n` + rep.near.slice(0, 8).map(fmtRow).join("\n\n") + `\n\n`;
     }
     if (rep.overdue.length === 0 && rep.near.length === 0) {
-      body += `🟢 <b>Semua PO aktif aman!</b> Tidak ada PO yang lewat atau mendekati deadline (H-3).\n\n`;
+      body += `🟢 <b>Semua PO aktif aman!</b> Tidak ada PO yang lewat atau mendekati deadline (H-${rep.daysBefore}).\n\n`;
     }
     if (rep.safe.length > 0) {
       const nextClosest = rep.safe[0];
-      body += `🟢 <b>PO Aman (> 3 hari):</b> ${rep.safe.length} PO · Terdekat: <code>${escHtml(nextClosest.noPo)}</code> (${escHtml(nextClosest.vendor)}, H-${nextClosest.diffDays} · ${nextClosest.dl})`;
+      body += `🟢 <b>PO Aman (&gt; H-${rep.daysBefore}):</b> ${rep.safe.length} PO · Terdekat: <code>${escHtml(nextClosest.noPo)}</code> (${escHtml(nextClosest.vendor)}, H-${nextClosest.diffDays} · ${nextClosest.dl})`;
     }
 
     const kbRows = [];
-    const urgent = [...rep.overdue, ...rep.near].slice(0, 4);
+    const urgentAll = [...rep.overdue, ...rep.near];
+    if (urgentAll.length > 0 && isOwner(chatId)) {
+      kbRows.push([{ text: `📲 Kirim WA Pengingat (${urgentAll.length} PO) — Preview`, callback_data: "dl:wa:ask" }]);
+    }
+    if (isOwner(chatId)) {
+      kbRows.push([{ text: `⚙️ Atur H-${rep.daysBefore} & Jadwal WA Auto`, callback_data: "dl:settings" }]);
+    }
+    const urgent = urgentAll.slice(0, 4);
     for (let i = 0; i < urgent.length; i += 2) {
       kbRows.push(
         urgent.slice(i, i + 2).map((u) => ({
@@ -3383,6 +3538,562 @@ async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = fals
       if (msgId) await editMsg(chatId, msgId, err);
       else await sendMsg(chatId, err);
     }
+  }
+}
+
+async function sendDeadlineSettings(chatId, messageId = null) {
+  if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Pengaturan Deadline & WA khusus Owner.");
+  const bset = readBotSettings();
+  const waStatus = await getWaBridgeStatus();
+  const waText = waStatus?.connected
+    ? `🟢 Terhubung (${escHtml(waStatus.user || "WhatsApp")})`
+    : waStatus
+      ? `🟡 Bridge hidup, belum scan QR di PC Server`
+      : `🔴 Bridge WA offline (<code>${escHtml(cfg.waBridgeUrl)}</code>)`;
+
+  const txt =
+    `⚙️ <b>PENGATURAN PENGINGAT DEADLINE &amp; WA OTOMATIS (BAILEYS)</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Ambang Pengingat : <b>H-${bset.deadlineDaysBefore}</b> sebelum target selesai\n` +
+    `• Kirim WA Otomatis : <b>${bset.waAutoEnabled ? "✅ AKTIF (ON)" : "⏸️ NONAKTIF (OFF)"}</b>\n` +
+    `• Jam Kirim WA Auto : <b>${escHtml(bset.waAutoTime)} WIB</b> (anti-spam max 1×/PO/hari)\n` +
+    `• Status WA Bridge  : ${waText}\n\n` +
+    `Pilih ambang hari pengingat (H-N) atau jadwal WA otomatis:`;
+
+  const d = bset.deadlineDaysBefore;
+  const kb = {
+    inline_keyboard: [
+      [1, 2, 3, 5, 7].map((n) => ({
+        text: `${d === n ? "✅ " : ""}H-${n}`,
+        callback_data: `dl:days:${n}`,
+      })),
+      [{ text: "✏️ Ketik H-N Custom (1–30 hari)", callback_data: "dl:days:custom" }],
+      [
+        {
+          text: bset.waAutoEnabled ? "⏸️ Matikan WA Auto" : "▶️ Aktifkan WA Auto",
+          callback_data: "dl:watoggle",
+        },
+      ],
+      ["08:00", "09:00", "16:00"].map((jam) => ({
+        text: `${bset.waAutoTime === jam ? "✅ " : ""}${jam} WIB`,
+        callback_data: `dl:watime:${jam}`,
+      })),
+      [{ text: "✏️ Ketik Jam WA Custom (HH:MM)", callback_data: "dl:watime:custom" }],
+      [
+        { text: "⬅️ Kembali ke Deadline", callback_data: "cmd:deadline" },
+        { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+      ],
+    ],
+  };
+
+  if (messageId) await editMsg(chatId, messageId, txt, kb);
+  else await sendMsg(chatId, txt, kb);
+}
+
+function groupUrgentByVendor(rep) {
+  const urgent = [...rep.overdue, ...rep.near];
+  const byVendor = new Map();
+  for (const x of urgent) {
+    const key = `${x.vendorId ?? x.vendor}`;
+    if (!byVendor.has(key)) {
+      byVendor.set(key, {
+        vendor: x.vendor,
+        vendorTipe: x.vendorTipe,
+        kontak: x.vendorKontak,
+        items: [],
+      });
+    }
+    byVendor.get(key).items.push(x);
+  }
+  return [...byVendor.values()];
+}
+
+async function renderWaDeadlinePreview(chatId, messageId) {
+  if (!isOwner(chatId)) return;
+  const [rep, waStatus] = await Promise.all([buildDeadlineReport(true), getWaBridgeStatus()]);
+  const groups = groupUrgentByVendor(rep);
+  const ready = groups.filter((g) => g.kontak);
+  const missing = groups.filter((g) => !g.kontak);
+
+  if (groups.length === 0) {
+    return editMsg(chatId, messageId, `🟢 Tidak ada PO yang lewat atau mendekati deadline (H-${rep.daysBefore}).`, {
+      inline_keyboard: [[{ text: "⬅️ Kembali", callback_data: "cmd:deadline" }]],
+    });
+  }
+
+  let body =
+    `📲 <b>PREVIEW KIRIM WA PENGINGAT DEADLINE (H-${rep.daysBefore})</b>\n` +
+    `Status Baileys: ${waStatus?.connected ? "🟢 <b>Terhubung</b>" : "🔴 <b>Belum Terhubung / Offline</b>"}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+  if (ready.length > 0) {
+    body += `✅ <b>Siap Dikirim (${ready.length} Vendor):</b>\n`;
+    for (const g of ready) {
+      const poListStr = g.items.map((x) => `${x.noPo} (${x.diffDays < 0 ? `Lewat ${Math.abs(x.diffDays)}h` : `H-${x.diffDays}`})`).join(", ");
+      body += `• <b>${escHtml(g.vendor)}</b> (<code>${escHtml(g.kontak)}</code>)\n  └ ${escHtml(poListStr)}\n`;
+    }
+  }
+  if (missing.length > 0) {
+    body += `\n⚠️ <b>Dilewati — No WA Kosong di Master Vendor (${missing.length}):</b>\n`;
+    body += missing.map((g) => `• ${escHtml(g.vendor)} (${g.items.length} PO)`).join("\n") + "\n";
+  }
+
+  if (ready.length > 0) {
+    const sample = formatWaReminderText(ready[0].vendor, ready[0].items);
+    body += `\n📝 <b>Contoh Isi Pesan WA:</b>\n<pre>${escHtml(sample.slice(0, 700))}</pre>\n\n`;
+    body += `Konfirmasi kirim WhatsApp ke <b>${ready.length} vendor</b> di atas?`;
+  }
+
+  const kbRows = [];
+  if (ready.length > 0 && waStatus?.connected) {
+    kbRows.push([
+      { text: `✅ YES, KIRIM WA (${ready.length} Vendor)`, callback_data: "dl:wa:send" },
+      { text: "❌ NO, BATAL", callback_data: "cmd:deadline" },
+    ]);
+  } else if (ready.length > 0) {
+    kbRows.push([{ text: "⚠️ WA Bridge Offline — Cek Ulang", callback_data: "dl:wa:ask" }]);
+    kbRows.push([{ text: "⬅️ Kembali", callback_data: "cmd:deadline" }]);
+  } else {
+    kbRows.push([{ text: "⬅️ Kembali", callback_data: "cmd:deadline" }]);
+  }
+  await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+}
+
+async function executeWaDeadlineBlast(chatId, messageId = null, isAuto = false) {
+  const rep = await buildDeadlineReport(true);
+  const waStatus = await getWaBridgeStatus();
+  if (!waStatus?.connected) {
+    if (!isAuto && chatId) {
+      const msg = `🔴 <b>WA Bridge (Baileys) belum terhubung!</b>\nPastikan <code>wa-baileys-bridge.mjs</code> berjalan di PC Server dan sudah scan QR WhatsApp.`;
+      if (messageId) await editMsg(chatId, messageId, msg, { inline_keyboard: [[{ text: "⬅️ Kembali", callback_data: "cmd:deadline" }]] });
+      else await sendMsg(chatId, msg);
+    }
+    return;
+  }
+
+  const bset = readBotSettings();
+  const today = rep.todayStr;
+  const sentToday = new Set(Array.isArray(bset.waSentLog?.[today]) ? bset.waSentLog[today] : []);
+  const groups = groupUrgentByVendor(rep).filter((g) => g.kontak);
+
+  const toSend = [];
+  for (const g of groups) {
+    const items = isAuto ? g.items.filter((x) => !sentToday.has(x.noPo)) : g.items;
+    if (items.length > 0) toSend.push({ ...g, items });
+  }
+  if (toSend.length === 0) {
+    if (!isAuto && chatId) {
+      const msg = `ℹ️ Tidak ada vendor dengan nomor WA aktif yang perlu dikirimi pengingat saat ini.`;
+      if (messageId) await editMsg(chatId, messageId, msg, { inline_keyboard: [[{ text: "⬅️ Kembali", callback_data: "cmd:deadline" }]] });
+      else await sendMsg(chatId, msg);
+    }
+    return;
+  }
+
+  if (!isAuto && messageId) {
+    await editMsg(chatId, messageId, `⏳ Mengirim WhatsApp pengingat ke <b>${toSend.length} vendor</b> via Baileys...`);
+  }
+
+  const results = [];
+  for (let i = 0; i < toSend.length; i++) {
+    const g = toSend[i];
+    const msgText = formatWaReminderText(g.vendor, g.items);
+    try {
+      await sendWaMessage(g.kontak, msgText);
+      for (const it of g.items) sentToday.add(it.noPo);
+      results.push(`✅ <b>${escHtml(g.vendor)}</b> (${escHtml(g.kontak)}) · ${g.items.length} PO`);
+    } catch (e) {
+      results.push(`❌ <b>${escHtml(g.vendor)}</b> (${escHtml(g.kontak)}): <code>${escHtml(e.message)}</code>`);
+    }
+    if (i < toSend.length - 1) {
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+
+  // Simpan log anti-spam harian (simpan hanya 3 hari terakhir agar file kecil)
+  const nextLog = { [today]: [...sentToday] };
+  writeBotSettings({ waSentLog: nextLog });
+
+  const summary =
+    `${isAuto ? "🤖 <b>LAPORAN KIRIM WA PENGINGAT OTOMATIS</b>" : "✅ <b>HASIL KIRIM WA PENGINGAT DEADLINE</b>"}\n` +
+    `Tanggal: <b>${today}</b> · Ambang: <b>H-${rep.daysBefore}</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    results.join("\n");
+
+  if (chatId) {
+    const kb = { inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
+    if (messageId) await editMsg(chatId, messageId, summary, kb);
+    else await sendMsg(chatId, summary, kb);
+  }
+}
+
+// ── 3b. 💵 REKAP GAJI TUKANG POTONG & SEMUA VENDOR (/gaji) ──
+async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
+  if (!isOwner(chatId)) {
+    const deny = "🔒 Menu Rekap Gaji & Kasbon khusus <b>Owner</b>.";
+    if (messageId) await editMsg(chatId, messageId, deny);
+    else await sendMsg(chatId, deny);
+    return;
+  }
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Menghitung rekap gaji Tukang Potong, semua Vendor & Kasbon...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const [gajiRes, kasbonRes] = await Promise.all([
+      apiFetch(`/api/gaji-rekap?_fresh=1&_t=${Date.now()}`),
+      apiFetch(`/api/piutang-karyawan?status=aktif&_fresh=1&_t=${Date.now()}`),
+    ]);
+
+    const tukang = Array.isArray(gajiRes?.tukangPotong) ? gajiRes.tukangPotong : [];
+    const vendors = Array.isArray(gajiRes?.vendors) ? gajiRes.vendors : [];
+    const kasbonItems = Array.isArray(kasbonRes?.items) ? kasbonRes.items : [];
+    const kasbonRekap = Array.isArray(kasbonRes?.rekapAkun) ? kasbonRes.rekapAkun.filter((r) => Number(r.total_sisa || 0) > 0) : [];
+
+    let body =
+      `💵 <b>REKAP GAJI &amp; KASBON (REAL-TIME)</b>\n` +
+      `• Gaji Tukang (Bruto): <b>${fmtRp(gajiRes?.totalGajiTukangBruto || 0)}</b>\n` +
+      `• Sisa Hak Vendor   : <b>${fmtRp(gajiRes?.totalGajiVendorSisa || 0)}</b>\n` +
+      `• Total Kasbon Aktif: <b>${fmtRp(gajiRes?.totalKasbonAktif || 0)}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    if (tab === "tukang") {
+      body += `✂️ <b>GAJI TUKANG POTONG (${tukang.length}):</b>\n`;
+      if (tukang.length === 0) {
+        body += `<i>Belum ada data tukang potong.</i>\n`;
+      } else {
+        for (const t of tukang) {
+          body +=
+            `• <b>${escHtml(t.nama)}</b> [${escHtml(t.kode)}]\n` +
+            `  ├ ${t.totalSpk} SPK · <b>${fmtNum(t.totalPcs)} pcs</b> × ${fmtRp(t.tarifPerPcs)}/pcs\n` +
+            `  ├ Bruto: <b>${fmtRp(t.totalBruto)}</b>${t.kasbonAktif > 0 ? ` · Kasbon: <b>-${fmtRp(t.kasbonAktif)}</b>` : ""}\n` +
+            `  └ Gaji Bersih: <b>${fmtRp(t.gajiBersih)}</b>\n`;
+        }
+      }
+    } else if (tab === "vendor") {
+      const sorted = [...vendors].sort((a, b) => Number(b.sisaHak || 0) - Number(a.sisaHak || 0));
+      const activeV = sorted.filter((v) => v.sisaHak > 0 || v.kasbonAktif > 0 || v.totalHakUpah > 0);
+      body += `🏭 <b>GAJI SEMUA VENDOR (${activeV.length}/${vendors.length}):</b>\n`;
+      if (activeV.length === 0) {
+        body += `<i>Belum ada tagihan gaji vendor berjalan.</i>\n`;
+      } else {
+        for (const v of activeV.slice(0, 15)) {
+          body +=
+            `• <b>${escHtml(v.nama)}</b> (${escHtml(v.tipe)})\n` +
+            `  ├ Selesai: <b>${fmtNum(v.totalPcsSelesai)} pcs</b> · Hak: ${fmtRp(v.totalHakUpah)} · Dibayar: ${fmtRp(v.totalDibayar)}\n` +
+            `  ├ Sisa Hak: <b>${fmtRp(v.sisaHak)}</b>${v.kasbonAktif > 0 ? ` · Kasbon: <b>-${fmtRp(v.kasbonAktif)}</b>` : ""}\n` +
+            `  └ Siap Cair Bersih: <b>${fmtRp(v.siapCairBersih)}</b>\n`;
+        }
+        if (activeV.length > 15) body += `<i>...dan ${activeV.length - 15} vendor lainnya di Web.</i>\n`;
+      }
+    } else {
+      body += `💳 <b>PIUTANG / KASBON AKTIF (${kasbonRekap.length} Akun · ${kasbonItems.length} Catatan):</b>\n`;
+      if (kasbonRekap.length === 0) {
+        body += `🟢 <i>Tidak ada kasbon / piutang karyawan aktif.</i>\n`;
+      } else {
+        for (const r of kasbonRekap.slice(0, 15)) {
+          body +=
+            `• <b>${escHtml(r.nama_akun)}</b> (${escHtml(r.tipe_akun)})\n` +
+            `  └ Sisa Kasbon: <b>${fmtRp(r.total_sisa)}</b> (${r.jumlah_transaksi}x transaksi)\n`;
+        }
+      }
+    }
+
+    const kb = {
+      inline_keyboard: [
+        [
+          { text: `${tab === "tukang" ? "✅ " : ""}✂️ Tukang Potong`, callback_data: "gaji:tukang" },
+          { text: `${tab === "vendor" ? "✅ " : ""}🏭 Vendor`, callback_data: "gaji:vendor" },
+          { text: `${tab === "kasbon" ? "✅ " : ""}💳 Kasbon`, callback_data: "gaji:kasbon" },
+        ],
+        [
+          { text: "➕ Catat / Edit Kasbon", callback_data: "kasbon:menu" },
+          { text: "🔄 Refresh", callback_data: `gaji:${tab}` },
+        ],
+        [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    };
+    if (msgId) await editMsg(chatId, msgId, body, kb);
+    else await sendMsg(chatId, body, kb);
+  } catch (e) {
+    const err = `❌ Gagal memuat rekap gaji: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+// ── 3c. 💳 PIUTANG / KASBON KARYAWAN & VENDOR (/kasbon — Real-Time Sync + Preview + Editable) ──
+async function startKasbonMenu(chatId, messageId = null) {
+  if (!isOwner(chatId)) {
+    const deny = "🔒 Menu Piutang / Kasbon Karyawan khusus <b>Owner</b>.";
+    if (messageId) await editMsg(chatId, messageId, deny);
+    else await sendMsg(chatId, deny);
+    return;
+  }
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat data Piutang / Kasbon Karyawan...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const res = await apiFetch(`/api/piutang-karyawan?_fresh=1&_t=${Date.now()}`);
+    const items = (Array.isArray(res?.items) ? res.items : []).filter((x) => Number(x.sisa || 0) > 0);
+    const totalSisa = Number(res?.totalSisaAktif || 0);
+
+    let body =
+      `💳 <b>PIUTANG / KASBON KARYAWAN &amp; VENDOR</b>\n` +
+      `Total Sisa Aktif: <b>${fmtRp(totalSisa)}</b> (${items.length} catatan aktif)\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    if (items.length === 0) {
+      body += `🟢 <i>Belum ada piutang / kasbon aktif.</i>\n`;
+    } else {
+      for (const it of items.slice(0, 8)) {
+        body +=
+          `• <b>#${it.id} · ${escHtml(it.nama_akun)}</b> (${escHtml(it.tanggal)})\n` +
+          `  ├ Nominal: ${fmtRp(it.nominal)} · Sisa: <b>${fmtRp(it.sisa)}</b>\n` +
+          `  └ <i>${escHtml(it.keterangan || "-")}</i>\n`;
+      }
+      if (items.length > 8) body += `<i>...dan ${items.length - 8} catatan lainnya di Web /piutang.</i>\n`;
+    }
+    body += `\n💡 <i>Bisa juga kirim Voice Note: "Catat kasbon Sujaka 500 ribu keperluan keluarga".</i>`;
+
+    const kbRows = [
+      [{ text: "➕ Catat Kasbon Baru", callback_data: "kasbon:new" }],
+    ];
+    for (const it of items.slice(0, 5)) {
+      kbRows.push([
+        { text: `✏️ Edit #${it.id} (${it.nama_akun.slice(0, 14)})`, callback_data: `kasbon:edit:${it.id}` },
+        { text: `💵 Cicil #${it.id}`, callback_data: `kasbon:cicil:${it.id}` },
+      ]);
+    }
+    kbRows.push([
+      { text: "💵 Rekap Gaji", callback_data: "gaji:tukang" },
+      { text: "🔄 Refresh", callback_data: "kasbon:menu" },
+    ]);
+    kbRows.push([{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+
+    if (msgId) await editMsg(chatId, msgId, body, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat kasbon: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function startKasbonPickAccount(chatId, messageId, kst, page = 0) {
+  const accounts = Array.isArray(kst.accounts) ? kst.accounts : [];
+  const PAGE = 10;
+  const totalPages = Math.max(1, Math.ceil(accounts.length / PAGE));
+  const pg = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = accounts.slice(pg * PAGE, pg * PAGE + PAGE);
+
+  const kbRows = [];
+  for (let i = 0; i < slice.length; i += 2) {
+    kbRows.push(
+      slice.slice(i, i + 2).map((a, j) => ({
+        text: a.label.slice(0, 30),
+        callback_data: `kasbon:acc:${pg * PAGE + i + j}`,
+      }))
+    );
+  }
+  if (totalPages > 1) {
+    const nav = [];
+    if (pg > 0) nav.push({ text: "◀️ Prev", callback_data: `kasbon:accpg:${pg - 1}` });
+    nav.push({ text: `${pg + 1}/${totalPages}`, callback_data: "noop" });
+    if (pg < totalPages - 1) nav.push({ text: "Next ▶️", callback_data: `kasbon:accpg:${pg + 1}` });
+    kbRows.push(nav);
+  }
+  kbRows.push([{ text: "✍️ Ketik Nama Karyawan Manual", callback_data: "kasbon:acc:manual" }]);
+  if (kst.nama_akun && kst.nominal > 0) {
+    kbRows.push([{ text: "⬅️ Kembali ke Preview", callback_data: "kasbon:backprev" }]);
+  } else {
+    kbRows.push([{ text: "❌ Batal", callback_data: "kasbon:cancel" }]);
+  }
+
+  const txt =
+    `👤 <b>PILIH AKUN PIUTANG / KASBON</b>\n` +
+    `Pilih nama Tukang Potong, Vendor, Supir, atau ketik manual nama karyawan:`;
+  if (messageId) await editMsg(chatId, messageId, txt, { inline_keyboard: kbRows });
+  else await sendMsg(chatId, txt, { inline_keyboard: kbRows });
+}
+
+async function renderKasbonPreview(chatId, messageId, kst, confirmStep = false) {
+  const isEdit = kst.mode === "edit" && kst.editId;
+  const oldSisa = Number(kst.prevSisaAkun || 0);
+  const nom = Number(kst.nominal || 0);
+  const alreadyPaid = Number(kst.jumlah_dibayar || 0);
+  const newSisaItem = Math.max(0, nom - alreadyPaid);
+  const newTotalAkun = isEdit
+    ? Math.max(0, oldSisa - Number(kst.origSisaItem || 0) + newSisaItem)
+    : oldSisa + nom;
+
+  const title = isEdit
+    ? `✏️ <b>PREVIEW EDIT KASBON #${kst.editId}</b>`
+    : `📋 <b>PREVIEW CATAT PIUTANG / KASBON BARU</b>`;
+
+  const body =
+    `${title}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Tanggal     : <b>${escHtml(kst.tanggal)}</b>\n` +
+    `• Nama Akun   : <b>${escHtml(kst.nama_akun)}</b> (${escHtml(kst.tipe_akun)})\n` +
+    `• Nominal     : <b>${fmtRp(nom)}</b>${isEdit && alreadyPaid > 0 ? ` (Sudah dibayar: ${fmtRp(alreadyPaid)} → Sisa: <b>${fmtRp(newSisaItem)}</b>)` : ""}\n` +
+    `• Keterangan  : <i>${escHtml(kst.keterangan || "-")}</i>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `📊 <b>SIMULASI PERHITUNGAN PIUTANG AKUN:</b>\n` +
+    `• Sisa Kasbon Sebelumnya : <b>${fmtRp(oldSisa)}</b>\n` +
+    `• ${isEdit ? "Perubahan Nominal" : "Kasbon Baru"}         : <b>${isEdit ? fmtRp(newSisaItem - Number(kst.origSisaItem || 0)) : `+${fmtRp(nom)}`}</b>\n` +
+    `• <b>TOTAL SISA BARU</b>     : <b>${fmtRp(newTotalAkun)}</b>\n\n` +
+    (confirmStep
+      ? `⚠️ <b>KONFIRMASI FINAL:</b> Simpan ke server &amp; perbarui aplikasi Web <code>/piutang</code> secara real-time sekarang?`
+      : `Periksa detail di atas. Anda masih bisa mengedit nominal, akun, atau keterangan sebelum menyimpan:`);
+
+  const kbRows = confirmStep
+    ? [
+        [
+          { text: "✅ YES, SIMPAN SEKARANG", callback_data: "kasbon:commit" },
+          { text: "❌ NO, KEMBALI", callback_data: "kasbon:backprev" },
+        ],
+      ]
+    : [
+        [{ text: "💾 SIMPAN KASBON (Konfirmasi)", callback_data: "kasbon:confirm" }],
+        [
+          { text: "✏️ Edit Nominal", callback_data: "kasbon:editnom" },
+          { text: "👤 Ganti Akun", callback_data: "kasbon:pickacc" },
+        ],
+        [
+          { text: "📝 Edit Keterangan", callback_data: "kasbon:editket" },
+          { text: "❌ Batal", callback_data: "kasbon:cancel" },
+        ],
+      ];
+
+  if (messageId) await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+  else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+}
+
+async function commitKasbon(chatId, messageId, kst) {
+  await editMsg(chatId, messageId, "⏳ Menyimpan data Piutang / Kasbon ke server...");
+  try {
+    const isEdit = kst.mode === "edit" && kst.editId;
+    const res = await apiFetch("/api/piutang-karyawan", {
+      method: isEdit ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        isEdit
+          ? {
+              id: kst.editId,
+              tanggal: kst.tanggal,
+              tipe_akun: kst.tipe_akun,
+              akun_id: kst.akun_id,
+              nama_akun: kst.nama_akun,
+              nominal: kst.nominal,
+              keterangan: kst.keterangan,
+            }
+          : {
+              tanggal: kst.tanggal,
+              tipe_akun: kst.tipe_akun,
+              akun_id: kst.akun_id,
+              nama_akun: kst.nama_akun,
+              nominal: kst.nominal,
+              keterangan: kst.keterangan,
+            }
+      ),
+    });
+    kasbonSessions.delete(chatId);
+    const saved = res?.item || {};
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>PIUTANG / KASBON BERHASIL ${isEdit ? "DIPERBARUI" : "DISIMPAN"}!</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `• ID Catatan : <code>#${saved.id || kst.editId || "-"}</code>\n` +
+        `• Akun       : <b>${escHtml(saved.nama_akun || kst.nama_akun)}</b>\n` +
+        `• Nominal    : <b>${fmtRp(saved.nominal ?? kst.nominal)}</b>\n` +
+        `• Sisa Aktif : <b>${fmtRp(saved.sisa ?? kst.nominal)}</b>\n` +
+        `• Status     : <b>${escHtml(saved.status || "Belum Lunas")}</b>\n\n` +
+        `🔄 <i>Aplikasi Web (/piutang) &amp; Rekap Gaji sudah tersinkron otomatis secara real-time!</i>`,
+      {
+        inline_keyboard: [
+          [
+            { text: "💳 Daftar Kasbon", callback_data: "kasbon:menu" },
+            { text: "💵 Rekap Gaji", callback_data: "gaji:tukang" },
+          ],
+          [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal menyimpan kasbon: <code>${escHtml(e.message)}</code>`, {
+      inline_keyboard: [[{ text: "⬅️ Kembali ke Preview", callback_data: "kasbon:backprev" }]],
+    });
+  }
+}
+
+async function renderKasbonCicilPreview(chatId, messageId, kst, confirmStep = false) {
+  const sisaBaru = Math.max(0, Number(kst.origSisaItem || 0) - Number(kst.cicilNominal || 0));
+  const body =
+    `💵 <b>PREVIEW CICIL / POTONG GAJI KASBON #${kst.editId}</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Akun           : <b>${escHtml(kst.nama_akun)}</b>\n` +
+    `• Sisa Sebelumnya: <b>${fmtRp(kst.origSisaItem)}</b>\n` +
+    `• Bayar / Potong : <b>${fmtRp(kst.cicilNominal)}</b>\n` +
+    `• Metode         : <b>${escHtml(kst.cicilMetode || "Potong Gaji")}</b>\n` +
+    `• <b>SISA BARU</b>      : <b>${fmtRp(sisaBaru)}</b> ${sisaBaru === 0 ? "(✅ LUNAS)" : ""}\n\n` +
+    (confirmStep ? `⚠️ Konfirmasi simpan pembayaran kasbon ini ke aplikasi?` : `Pilih metode atau ubah nominal lalu simpan:`);
+
+  const kbRows = confirmStep
+    ? [
+        [
+          { text: "✅ YES, SIMPAN CICILAN", callback_data: "kasbon:cicil:commit" },
+          { text: "❌ NO, KEMBALI", callback_data: "kasbon:cicil:back" },
+        ],
+      ]
+    : [
+        [{ text: "💾 SIMPAN PEMBAYARAN (Konfirmasi)", callback_data: "kasbon:cicil:confirm" }],
+        [
+          { text: "🔄 Ganti Metode", callback_data: "kasbon:cicil:metode" },
+          { text: "✏️ Ubah Nominal", callback_data: "kasbon:cicil:editnom" },
+        ],
+        [{ text: "❌ Batal", callback_data: "kasbon:cancel" }],
+      ];
+  if (messageId) await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+  else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+}
+
+async function commitKasbonCicil(chatId, messageId, kst) {
+  await editMsg(chatId, messageId, "⏳ Menyimpan pembayaran / potong gaji kasbon...");
+  try {
+    const res = await apiFetch("/api/piutang-karyawan", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: kst.editId,
+        action: "bayar",
+        nominal_bayar: kst.cicilNominal,
+        metode: kst.cicilMetode || "Potong Gaji",
+        catatan: "Pembayaran via Bot Telegram",
+      }),
+    });
+    kasbonSessions.delete(chatId);
+    const saved = res?.item || {};
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>PEMBAYARAN KASBON #${kst.editId} BERHASIL!</b>\n` +
+        `• Akun : <b>${escHtml(saved.nama_akun || kst.nama_akun)}</b>\n` +
+        `• Bayar: <b>${fmtRp(kst.cicilNominal)}</b> (${escHtml(kst.cicilMetode || "Potong Gaji")})\n` +
+        `• Sisa : <b>${fmtRp(saved.sisa ?? 0)}</b> (${escHtml(saved.status || "-")})\n\n` +
+        `🔄 <i>Aplikasi Web (/piutang) sudah tersinkron real-time!</i>`,
+      {
+        inline_keyboard: [
+          [{ text: "💳 Daftar Kasbon", callback_data: "kasbon:menu" }, { text: "💵 Rekap Gaji", callback_data: "gaji:tukang" }],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal menyimpan pembayaran: <code>${escHtml(e.message)}</code>`);
   }
 }
 
@@ -5170,10 +5881,102 @@ async function handleMessage(msg) {
   // Jika user mengetik perintah slash (/start, /menu, /bayar, dll.), langsung batalkan mode input teks agar tidak pernah terjebak!
   if (text.startsWith("/")) {
     settingsAwaitingTime.delete(chatId);
-    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions]) {
+    settingsAwaitingDeadline.delete(chatId);
+    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions, kasbonSessions]) {
       const s = mp.get(chatId);
       if (s && s.awaitingText) s.awaitingText = null;
     }
+  }
+
+  // Input teks custom H-N hari atau jam WA Auto untuk Pengingat Deadline
+  if (settingsAwaitingDeadline.has(chatId)) {
+    const mode = settingsAwaitingDeadline.get(chatId);
+    if (mode === "days") {
+      const n = Number(text.replace(/[^0-9]/g, ""));
+      if (!Number.isFinite(n) || n < 1 || n > 30) {
+        await sendMsg(chatId, "⚠️ Masukkan angka antara <code>1</code> sampai <code>30</code> hari (contoh: <code>4</code>):");
+        return;
+      }
+      writeBotSettings({ deadlineDaysBefore: Math.round(n) });
+      settingsAwaitingDeadline.delete(chatId);
+      await sendMsg(chatId, `✅ Ambang pengingat deadline diubah menjadi <b>H-${Math.round(n)}</b>!`);
+      await sendDeadlineSettings(chatId, null);
+      return;
+    }
+    if (mode === "watime") {
+      const m = text.match(/^(\d{1,2})[:.](\d{2})$/);
+      const hh = m ? Number(m[1]) : -1;
+      const mm = m ? Number(m[2]) : -1;
+      if (!m || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        await sendMsg(chatId, "⚠️ Format jam tidak valid. Ketik format 24 jam <code>HH:MM</code> (contoh: <code>08:30</code>):");
+        return;
+      }
+      const formatted = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+      writeBotSettings({ waAutoTime: formatted, waAutoEnabled: true });
+      settingsAwaitingDeadline.delete(chatId);
+      await sendMsg(chatId, `✅ Jadwal kirim WA pengingat otomatis diubah menjadi <b>${formatted} WIB</b>!`);
+      await sendDeadlineSettings(chatId, null);
+      return;
+    }
+  }
+
+  // Input teks untuk Piutang / Kasbon Karyawan (/kasbon)
+  const kst = kasbonSessions.get(chatId);
+  if (kst?.awaitingText === "custom_akun") {
+    const nm = text.trim();
+    if (!nm || nm.length < 2) {
+      await sendMsg(chatId, "⚠️ Ketik nama karyawan minimal 2 huruf:");
+      return;
+    }
+    kst.tipe_akun = "karyawan";
+    kst.akun_id = null;
+    kst.nama_akun = nm;
+    const prevRec = (kst.rekapAkun || []).find((r) => String(r.nama_akun || "").toLowerCase() === nm.toLowerCase());
+    kst.prevSisaAkun = Number(prevRec?.total_sisa || 0);
+    if (kst.nominal > 0) {
+      kst.awaitingText = null;
+      await renderKasbonPreview(chatId, null, kst, false);
+    } else {
+      kst.awaitingText = "nominal";
+      await sendMsg(
+        chatId,
+        `👤 Akun: <b>${escHtml(nm)}</b>\nKetik nominal kasbon (contoh: <code>500000</code> atau <code>500rb</code> atau <code>500rb keperluan keluarga</code>):`,
+        { inline_keyboard: [[{ text: "❌ Batal", callback_data: "kasbon:cancel" }]] }
+      );
+    }
+    return;
+  }
+  if (kst?.awaitingText === "nominal") {
+    const parts = text.trim().split(/\s+/);
+    const nom = parseRupiahText(parts[0] || text);
+    if (!nom || nom <= 0) {
+      await sendMsg(chatId, "⚠️ Nominal tidak valid. Contoh ketik: <code>500000</code>, <code>500rb</code>, atau <code>1,5jt</code>:");
+      return;
+    }
+    kst.nominal = Math.round(nom);
+    if (parts.length > 1 && (!kst.keterangan || kst.mode === "create")) {
+      kst.keterangan = parts.slice(1).join(" ").slice(0, 150);
+    }
+    kst.awaitingText = null;
+    await renderKasbonPreview(chatId, null, kst, false);
+    return;
+  }
+  if (kst?.awaitingText === "ket") {
+    kst.keterangan = text.trim().slice(0, 150);
+    kst.awaitingText = null;
+    await renderKasbonPreview(chatId, null, kst, false);
+    return;
+  }
+  if (kst?.awaitingText === "cicil_nominal") {
+    const nom = parseRupiahText(text);
+    if (!nom || nom <= 0) {
+      await sendMsg(chatId, "⚠️ Nominal cicilan tidak valid. Contoh: <code>250000</code> atau <code>250rb</code>:");
+      return;
+    }
+    kst.cicilNominal = Math.min(Number(kst.origSisaItem || nom), Math.round(nom));
+    kst.awaitingText = null;
+    await renderKasbonCicilPreview(chatId, null, kst, false);
+    return;
   }
 
   // Input teks jam custom HH:MM untuk Rekap Tutup Hari Otomatis
@@ -5553,6 +6356,8 @@ async function handleMessage(msg) {
   if (text === "/pembelian") return sendPembelianKain(chatId, null, 0);
   if (text === "/online") return sendPenjualanOnline(chatId, null, 0);
   if (text === "/hutang") return isOwner(chatId) ? sendRekapHutang(chatId, null, 0) : ownerOnlyDeny();
+  if (text === "/gaji") return isOwner(chatId) ? sendRekapGaji(chatId, null, "tukang") : ownerOnlyDeny();
+  if (text === "/kasbon") return isOwner(chatId) ? startKasbonMenu(chatId, null) : ownerOnlyDeny();
   if (text === "/piutang") return isOwner(chatId) ? sendPiutang(chatId, null, 0) : ownerOnlyDeny();
   if (text === "/retur") return sendReturOnline(chatId, null, 0);
   if (text === "/riwayat") return sendRiwayatCetak(chatId);
@@ -6602,6 +7407,237 @@ async function handleCallback(cb) {
     return sendRekapTimeSettings(chatId, messageId);
   }
   if (data === "cmd:tutuphari") return sendRekapTutupHari(chatId, messageId, false);
+  // ── Callbacks Pengingat Deadline & WA Baileys ──
+  if (data === "dl:settings") return sendDeadlineSettings(chatId, messageId);
+  if (data === "dl:watoggle") {
+    if (!isOwner(chatId)) return;
+    const cur = readBotSettings();
+    writeBotSettings({ waAutoEnabled: !cur.waAutoEnabled });
+    return sendDeadlineSettings(chatId, messageId);
+  }
+  if (data === "dl:days:custom") {
+    if (!isOwner(chatId)) return;
+    settingsAwaitingDeadline.set(chatId, "days");
+    await sendMsg(chatId, "✏️ Ketik berapa hari sebelum deadline pengingat dikirim (1–30, contoh: <code>4</code> untuk H-4):");
+    return;
+  }
+  if (data.startsWith("dl:days:")) {
+    if (!isOwner(chatId)) return;
+    const n = Number(data.slice(8));
+    if (Number.isFinite(n) && n >= 1 && n <= 30) {
+      writeBotSettings({ deadlineDaysBefore: Math.round(n) });
+    }
+    return sendDeadlineSettings(chatId, messageId);
+  }
+  if (data === "dl:watime:custom") {
+    if (!isOwner(chatId)) return;
+    settingsAwaitingDeadline.set(chatId, "watime");
+    await sendMsg(chatId, "✏️ Ketik jam kirim WA pengingat otomatis (format 24 jam WIB, contoh: <code>08:30</code>):");
+    return;
+  }
+  if (data.startsWith("dl:watime:")) {
+    if (!isOwner(chatId)) return;
+    const jam = data.slice(10);
+    if (/^\d{2}:\d{2}$/.test(jam)) {
+      writeBotSettings({ waAutoTime: jam, waAutoEnabled: true });
+    }
+    return sendDeadlineSettings(chatId, messageId);
+  }
+  if (data === "dl:wa:ask") return renderWaDeadlinePreview(chatId, messageId);
+  if (data === "dl:wa:send") {
+    if (!isOwner(chatId)) return;
+    return executeWaDeadlineBlast(chatId, messageId, false);
+  }
+
+  // ── Callbacks Rekap Gaji (/gaji) ──
+  if (data === "gaji:tukang") return sendRekapGaji(chatId, messageId, "tukang");
+  if (data === "gaji:vendor") return sendRekapGaji(chatId, messageId, "vendor");
+  if (data === "gaji:kasbon") return sendRekapGaji(chatId, messageId, "kasbon");
+
+  // ── Callbacks Piutang / Kasbon Karyawan (/kasbon) ──
+  if (data === "kasbon:menu") return startKasbonMenu(chatId, messageId);
+  if (data === "kasbon:cancel") {
+    kasbonSessions.delete(chatId);
+    await editMsg(chatId, messageId, "❌ Pencatatan / edit kasbon dibatalkan.", {
+      inline_keyboard: [[{ text: "💳 Daftar Kasbon", callback_data: "kasbon:menu" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]],
+    });
+    return;
+  }
+  if (data === "kasbon:new" || data === "kasbon:start") {
+    if (!isOwner(chatId)) return;
+    const res = await apiFetch(`/api/piutang-karyawan?_fresh=1&_t=${Date.now()}`).catch(() => ({}));
+    const kst = {
+      mode: "create",
+      editId: null,
+      tanggal: getJakartaDateStr(),
+      tipe_akun: "karyawan",
+      akun_id: null,
+      nama_akun: "",
+      nominal: 0,
+      keterangan: "",
+      prevSisaAkun: 0,
+      accounts: Array.isArray(res?.accounts) ? res.accounts : [],
+      rekapAkun: Array.isArray(res?.rekapAkun) ? res.rekapAkun : [],
+      awaitingText: null,
+    };
+    kasbonSessions.set(chatId, kst);
+    return startKasbonPickAccount(chatId, messageId, kst, 0);
+  }
+  if (data === "kasbon:pickacc") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return startKasbonPickAccount(chatId, messageId, kst, 0);
+  }
+  if (data.startsWith("kasbon:accpg:")) {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return startKasbonPickAccount(chatId, messageId, kst, Number(data.slice(13)) || 0);
+  }
+  if (data === "kasbon:acc:manual") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    kst.awaitingText = "custom_akun";
+    await sendMsg(chatId, "✍️ Ketik nama karyawan / penerima kasbon (contoh: <code>Budi Gudang</code>):");
+    return;
+  }
+  if (data.startsWith("kasbon:acc:")) {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    const idx = Number(data.slice(11));
+    const acc = (kst.accounts || [])[idx];
+    if (!acc) return;
+    kst.tipe_akun = acc.tipe_akun;
+    kst.akun_id = acc.akun_id;
+    kst.nama_akun = acc.nama_akun;
+    const prevRec = (kst.rekapAkun || []).find(
+      (r) =>
+        (acc.akun_id != null && r.tipe_akun === acc.tipe_akun && Number(r.akun_id) === Number(acc.akun_id)) ||
+        String(r.nama_akun || "").toLowerCase() === String(acc.nama_akun || "").toLowerCase()
+    );
+    kst.prevSisaAkun = Number(prevRec?.total_sisa || 0);
+    if (kst.nominal > 0) {
+      return renderKasbonPreview(chatId, messageId, kst, false);
+    }
+    kst.awaitingText = "nominal";
+    await editMsg(
+      chatId,
+      messageId,
+      `👤 Akun terpilih: <b>${escHtml(acc.nama_akun)}</b>\n` +
+        `• Sisa kasbon sebelumnya: <b>${fmtRp(kst.prevSisaAkun)}</b>\n\n` +
+        `Ketik nominal kasbon baru (bisa sekalian keterangan, contoh: <code>500rb keperluan keluarga</code> atau <code>1jt</code>):`,
+      { inline_keyboard: [[{ text: "❌ Batal", callback_data: "kasbon:cancel" }]] }
+    );
+    return;
+  }
+  if (data === "kasbon:editnom") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    kst.awaitingText = "nominal";
+    await sendMsg(chatId, `✏️ Ketik nominal kasbon baru untuk <b>${escHtml(kst.nama_akun)}</b> (saat ini ${fmtRp(kst.nominal)}):`);
+    return;
+  }
+  if (data === "kasbon:editket") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    kst.awaitingText = "ket";
+    await sendMsg(chatId, `📝 Ketik keterangan kasbon baru (saat ini: <i>${escHtml(kst.keterangan || "-")}</i>):`);
+    return;
+  }
+  if (data === "kasbon:backprev") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    kst.awaitingText = null;
+    return renderKasbonPreview(chatId, messageId, kst, false);
+  }
+  if (data === "kasbon:confirm") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return renderKasbonPreview(chatId, messageId, kst, true);
+  }
+  if (data === "kasbon:commit") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return commitKasbon(chatId, messageId, kst);
+  }
+  if (data.startsWith("kasbon:edit:")) {
+    if (!isOwner(chatId)) return;
+    const id = Number(data.slice(12));
+    const res = await apiFetch(`/api/piutang-karyawan?_fresh=1&_t=${Date.now()}`).catch(() => ({}));
+    const it = (Array.isArray(res?.items) ? res.items : []).find((x) => Number(x.id) === id);
+    if (!it) return editMsg(chatId, messageId, `⚠️ Kasbon #${id} tidak ditemukan.`);
+    const rekap = Array.isArray(res?.rekapAkun) ? res.rekapAkun : [];
+    const prevRec = rekap.find(
+      (r) =>
+        (it.akun_id != null && r.tipe_akun === it.tipe_akun && Number(r.akun_id) === Number(it.akun_id)) ||
+        String(r.nama_akun || "").toLowerCase() === String(it.nama_akun || "").toLowerCase()
+    );
+    const kst = {
+      mode: "edit",
+      editId: it.id,
+      tanggal: it.tanggal,
+      tipe_akun: it.tipe_akun,
+      akun_id: it.akun_id,
+      nama_akun: it.nama_akun,
+      nominal: Number(it.nominal || 0),
+      jumlah_dibayar: Number(it.jumlah_dibayar || 0),
+      origSisaItem: Number(it.sisa || 0),
+      keterangan: it.keterangan || "",
+      prevSisaAkun: Number(prevRec?.total_sisa || it.sisa || 0),
+      accounts: Array.isArray(res?.accounts) ? res.accounts : [],
+      rekapAkun: rekap,
+      awaitingText: null,
+    };
+    kasbonSessions.set(chatId, kst);
+    return renderKasbonPreview(chatId, messageId, kst, false);
+  }
+  if (data === "kasbon:cicil:metode") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    const opts = ["Potong Gaji", "Tunai", "Transfer Bank"];
+    const nextIdx = (opts.indexOf(kst.cicilMetode || "Potong Gaji") + 1) % opts.length;
+    kst.cicilMetode = opts[nextIdx];
+    return renderKasbonCicilPreview(chatId, messageId, kst, false);
+  }
+  if (data === "kasbon:cicil:editnom") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    kst.awaitingText = "cicil_nominal";
+    await sendMsg(chatId, `✏️ Ketik nominal cicilan / potong gaji (maks ${fmtRp(kst.origSisaItem)}):`);
+    return;
+  }
+  if (data === "kasbon:cicil:back") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return renderKasbonCicilPreview(chatId, messageId, kst, false);
+  }
+  if (data === "kasbon:cicil:confirm") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return renderKasbonCicilPreview(chatId, messageId, kst, true);
+  }
+  if (data === "kasbon:cicil:commit") {
+    const kst = kasbonSessions.get(chatId);
+    if (!kst) return;
+    return commitKasbonCicil(chatId, messageId, kst);
+  }
+  if (data.startsWith("kasbon:cicil:")) {
+    if (!isOwner(chatId)) return;
+    const id = Number(data.slice(13));
+    const res = await apiFetch(`/api/piutang-karyawan?_fresh=1&_t=${Date.now()}`).catch(() => ({}));
+    const it = (Array.isArray(res?.items) ? res.items : []).find((x) => Number(x.id) === id);
+    if (!it) return editMsg(chatId, messageId, `⚠️ Kasbon #${id} tidak ditemukan.`);
+    const kst = {
+      mode: "cicil",
+      editId: it.id,
+      nama_akun: it.nama_akun,
+      origSisaItem: Number(it.sisa || 0),
+      cicilNominal: Number(it.sisa || 0),
+      cicilMetode: "Potong Gaji",
+      awaitingText: null,
+    };
+    kasbonSessions.set(chatId, kst);
+    return renderKasbonCicilPreview(chatId, messageId, kst, false);
+  }
   if (data === "upd:ask") {
     if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Hanya Owner yang boleh update bot.");
     await editMsg(
@@ -7037,8 +8073,21 @@ async function poll() {
           await sendDeadlineReminder(cid, null, true);
         }
       }
-      // Rekap Tutup Hari Otomatis sesuai jam dinamis dari telegram-bot-settings.json (khusus Owner)
       const bset = readBotSettings();
+      // Pengingat WA Otomatis (Baileys) ke Vendor sesuai jam & H-N dinamis
+      if (bset.waAutoEnabled && bset.waAutoTime) {
+        const [waH, waM] = bset.waAutoTime.split(":").map(Number);
+        const curMinTotal = Number(hourStr) * 60 + Number(minStr);
+        const waMinTotal = waH * 60 + waM;
+        const isWaSlot = curMinTotal >= waMinTotal && curMinTotal < waMinTotal + 5;
+        const waSlotKey = `${datePart}-wa-${bset.waAutoTime}`;
+        if (isWaSlot && lastAutoAlertSlot !== waSlotKey) {
+          lastAutoAlertSlot = waSlotKey;
+          const ownerCid = cfg.allowedChatIds.find((c) => isOwner(c)) || cfg.allowedChatIds[0];
+          await executeWaDeadlineBlast(ownerCid, null, true);
+        }
+      }
+      // Rekap Tutup Hari Otomatis sesuai jam dinamis dari telegram-bot-settings.json (khusus Owner)
       if (bset.tutupHariEnabled && bset.tutupHariTime) {
         const [targetH, targetM] = bset.tutupHariTime.split(":").map(Number);
         const curMinTotal = Number(hourStr) * 60 + Number(minStr);

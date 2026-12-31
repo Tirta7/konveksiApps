@@ -15,7 +15,21 @@ const fmtTgl = (s?: string) => {
 };
 
 export default function PiutangPage() {
-  const [tab, setTab] = useState<"grosir" | "escrow">("grosir");
+  const [tab, setTab] = useState<"grosir" | "escrow" | "karyawan">("grosir");
+  const [karyawanData, setKaryawanData] = useState<any>({ items: [], rekapAkun: [], totalSisaAktif: 0, accounts: [] });
+  const [showKasbonModal, setShowKasbonModal] = useState(false);
+  const [kasbonForm, setKasbonForm] = useState<{ id?: number | null; tipe_akun: string; akun_id: string; nama_akun: string; nominal: string; tanggal: string; keterangan: string }>({
+    id: null,
+    tipe_akun: "tukang_potong",
+    akun_id: "",
+    nama_akun: "",
+    nominal: "",
+    tanggal: new Date().toISOString().split("T")[0],
+    keterangan: "",
+  });
+  const [kasbonPayItem, setKasbonPayItem] = useState<any | null>(null);
+  const [kasbonPayAmt, setKasbonPayAmt] = useState("");
+  const [kasbonPayMetode, setKasbonPayMetode] = useState("Potong Gaji");
   const [data, setData] = useState<any>({
     summary: { totalPiutang: 0, totalGrosir: 0, totalEscrow: 0, fakturBelumLunas: 0, fakturJatuhTempo: 0, pesananEscrow: 0 },
     grosir: [],
@@ -56,9 +70,16 @@ export default function PiutangPage() {
   const fetchData = useCallback(async (silent = false) => {
     if (!silent && !silentRef.current) setLoading(true);
     try {
-      const res = await fetch("/api/piutang", { cache: "no-store" });
+      const [res, resK] = await Promise.all([
+        fetch("/api/piutang", { cache: "no-store" }),
+        fetch("/api/piutang-karyawan", { cache: "no-store" }).catch(() => null),
+      ]);
       const json = await res.json();
       if (res.ok) setData(json);
+      if (resK && resK.ok) {
+        const jsonK = await resK.json();
+        setKaryawanData(jsonK);
+      }
     } catch {
       if (!silent) toast.error("Gagal memuat data piutang");
     } finally {
@@ -266,6 +287,18 @@ export default function PiutangPage() {
             >
               <Store size={14} /> Escrow Marketplace Multi-Toko ({s.pesananEscrow || 0})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab("karyawan")}
+              style={{
+                padding: "7px 14px", borderRadius: 8, border: "none", fontSize: 12.5, fontWeight: 800, cursor: "pointer",
+                background: tab === "karyawan" ? "white" : "transparent",
+                color: tab === "karyawan" ? "#0F172A" : "#475569",
+                display: "inline-flex", alignItems: "center", gap: 6,
+              }}
+            >
+              <HandCoins size={14} /> Piutang / Kasbon Karyawan ({(karyawanData.items || []).filter((x: any) => x.sisa > 0).length})
+            </button>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -355,7 +388,131 @@ export default function PiutangPage() {
 
           <div style={{ flex: 1, minHeight: 0, background: "white", borderRadius: 14, border: "1px solid #E2E8F0", display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-              {tab === "grosir" ? (
+              {tab === "karyawan" ? (
+                <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 900, color: "#0F172A" }}>
+                        💳 Piutang / Kasbon Karyawan, Tukang Potong &amp; Vendor
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "#64748B" }}>
+                        Total Sisa Kasbon Aktif: <strong style={{ color: "#DC2626" }}>{rp(karyawanData.totalSisaAktif || 0)}</strong> · Tersinkron Real-Time dengan Telegram Bot (/kasbon &amp; Voice Note)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKasbonForm({
+                          id: null,
+                          tipe_akun: "tukang_potong",
+                          akun_id: "",
+                          nama_akun: "",
+                          nominal: "",
+                          tanggal: new Date().toISOString().split("T")[0],
+                          keterangan: "",
+                        });
+                        setShowKasbonModal(true);
+                      }}
+                      style={{
+                        padding: "8px 14px", borderRadius: 9, border: "none", background: "#2563EB",
+                        color: "white", fontSize: 12, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6,
+                      }}
+                    >
+                      <Plus size={14} /> Catat Kasbon Baru
+                    </button>
+                  </div>
+
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+                    <thead>
+                      <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", color: "#64748B", fontSize: 11, textTransform: "uppercase" }}>
+                        <th style={{ padding: "10px 12px", textAlign: "left" }}>Tanggal</th>
+                        <th style={{ padding: "10px 12px", textAlign: "left" }}>Nama Akun &amp; Tipe</th>
+                        <th style={{ padding: "10px 12px", textAlign: "left" }}>Keterangan</th>
+                        <th style={{ padding: "10px 12px", textAlign: "right" }}>Nominal Kasbon</th>
+                        <th style={{ padding: "10px 12px", textAlign: "right" }}>Dibayar</th>
+                        <th style={{ padding: "10px 12px", textAlign: "right" }}>Sisa</th>
+                        <th style={{ padding: "10px 12px", textAlign: "center" }}>Status</th>
+                        <th style={{ padding: "10px 12px", textAlign: "right" }}>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(karyawanData.items || []).filter((it: any) => !search || String(it.nama_akun || "").toLowerCase().includes(search.toLowerCase()) || String(it.keterangan || "").toLowerCase().includes(search.toLowerCase())).length === 0 ? (
+                        <tr><td colSpan={8} style={{ padding: 28, textAlign: "center", color: "#64748B" }}>Belum ada data kasbon / piutang karyawan. Bisa tambah dari sini atau langsung lewat Voice Note / /kasbon di Telegram!</td></tr>
+                      ) : (
+                        (karyawanData.items || [])
+                          .filter((it: any) => !search || String(it.nama_akun || "").toLowerCase().includes(search.toLowerCase()) || String(it.keterangan || "").toLowerCase().includes(search.toLowerCase()))
+                          .map((it: any) => (
+                            <tr key={it.id} style={{ borderBottom: "1px solid #F1F5F9" }}>
+                              <td style={{ padding: "10px 12px", color: "#475569" }}>{fmtTgl(it.tanggal)}</td>
+                              <td style={{ padding: "10px 12px" }}>
+                                <div style={{ fontWeight: 800, color: "#0F172A" }}>{it.nama_akun}</div>
+                                <div style={{ fontSize: 10.5, color: "#64748B", textTransform: "uppercase" }}>{it.tipe_akun}</div>
+                              </td>
+                              <td style={{ padding: "10px 12px", color: "#334155" }}>{it.keterangan || "-"}</td>
+                              <td style={{ padding: "10px 12px", textAlign: "right", fontWeight: 800 }}>{rp(it.nominal)}</td>
+                              <td style={{ padding: "10px 12px", textAlign: "right", color: "#059669", fontWeight: 700 }}>{rp(it.jumlah_dibayar)}</td>
+                              <td style={{ padding: "10px 12px", textAlign: "right", color: it.sisa > 0 ? "#DC2626" : "#059669", fontWeight: 900 }}>{rp(it.sisa)}</td>
+                              <td style={{ padding: "10px 12px", textAlign: "center" }}>
+                                <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: it.sisa <= 0 ? "#DCFCE7" : it.jumlah_dibayar > 0 ? "#FEF3C7" : "#FEE2E2", color: it.sisa <= 0 ? "#166534" : it.jumlah_dibayar > 0 ? "#B45309" : "#DC2626" }}>
+                                  {it.status}
+                                </span>
+                              </td>
+                              <td style={{ padding: "10px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                                <div style={{ display: "inline-flex", gap: 6 }}>
+                                  {it.sisa > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setKasbonPayItem(it);
+                                        setKasbonPayAmt(String(it.sisa));
+                                        setKasbonPayMetode("Potong Gaji");
+                                      }}
+                                      style={{ padding: "4px 8px", borderRadius: 6, border: "none", background: "#059669", color: "white", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+                                    >
+                                      Cicil / Potong
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setKasbonForm({
+                                        id: it.id,
+                                        tipe_akun: it.tipe_akun || "karyawan",
+                                        akun_id: it.akun_id ? String(it.akun_id) : "",
+                                        nama_akun: it.nama_akun || "",
+                                        nominal: String(it.nominal || ""),
+                                        tanggal: it.tanggal || new Date().toISOString().split("T")[0],
+                                        keterangan: it.keterangan || "",
+                                      });
+                                      setShowKasbonModal(true);
+                                    }}
+                                    style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #CBD5E1", background: "white", color: "#334155", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!confirm(`Hapus kasbon ${it.nama_akun} (${rp(it.nominal)})?`)) return;
+                                      const r = await fetch(`/api/piutang-karyawan?id=${it.id}`, { method: "DELETE" });
+                                      if (r.ok) {
+                                        toast.success("Kasbon dihapus");
+                                        fetchData(true);
+                                      }
+                                    }}
+                                    style={{ padding: "4px 7px", borderRadius: 6, border: "1px solid #FECACA", background: "#FEF2F2", color: "#DC2626", cursor: "pointer" }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : tab === "grosir" ? (
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
                   <thead>
                     <tr style={{ position: "sticky", top: 0, background: "#F8FAFC", borderBottom: "1px solid #E2E8F0", zIndex: 2, color: "#64748B", fontSize: 11, textTransform: "uppercase" }}>
@@ -601,6 +758,151 @@ export default function PiutangPage() {
               <button type="button" onClick={() => setShowAdd(false)} style={{ flex: 1, padding: 10, borderRadius: 9, border: "1px solid #CBD5E1", background: "white", fontWeight: 700, cursor: "pointer" }}>Batal</button>
               <button type="submit" disabled={submitting} style={{ flex: 1, padding: 10, borderRadius: 9, border: "none", background: "#2563EB", color: "white", fontWeight: 800, cursor: "pointer" }}>
                 {submitting ? "Menyimpan..." : "Simpan Faktur Piutang"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Tambah / Edit Kasbon Karyawan */}
+      {showKasbonModal && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.6)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSubmitting(true);
+              try {
+                const isEdit = Boolean(kasbonForm.id);
+                const res = await fetch("/api/piutang-karyawan", {
+                  method: isEdit ? "PUT" : "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    ...(isEdit ? { id: kasbonForm.id } : {}),
+                    tipe_akun: kasbonForm.tipe_akun,
+                    akun_id: kasbonForm.akun_id ? Number(kasbonForm.akun_id) : null,
+                    nama_akun: kasbonForm.nama_akun,
+                    nominal: Number(kasbonForm.nominal || 0),
+                    tanggal: kasbonForm.tanggal,
+                    keterangan: kasbonForm.keterangan,
+                  }),
+                });
+                const j = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(j.error || "Gagal menyimpan kasbon");
+                toast.success(isEdit ? "Kasbon diperbarui & sisa dihitung ulang!" : "Kasbon karyawan berhasil dicatat!");
+                setShowKasbonModal(false);
+                fetchData(true);
+              } catch (err: any) {
+                toast.error(err.message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            style={{ background: "white", width: "100%", maxWidth: 440, borderRadius: 16, padding: 22 }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <h3 style={{ fontSize: 15.5, fontWeight: 900, margin: 0 }}>{kasbonForm.id ? "✏️ Edit Kasbon / Piutang" : "💳 Catat Kasbon Karyawan / Vendor"}</h3>
+              <button type="button" onClick={() => setShowKasbonModal(false)} style={{ background: "none", border: "none", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Pilih Akun (Tukang / Vendor / Supir)</label>
+                <select
+                  value={kasbonForm.akun_id ? `${kasbonForm.tipe_akun}:${kasbonForm.akun_id}` : ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const [tp, idStr] = val.split(":");
+                    const hit = (karyawanData.accounts || []).find((a: any) => a.tipe_akun === tp && String(a.akun_id) === idStr);
+                    if (hit) {
+                      setKasbonForm((prev) => ({ ...prev, tipe_akun: hit.tipe_akun, akun_id: String(hit.akun_id), nama_akun: hit.nama_akun }));
+                    }
+                  }}
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", marginTop: 4, fontSize: 12.5 }}
+                >
+                  <option value="">-- Pilih dari Daftar atau Ketik Manual di Bawah --</option>
+                  {(karyawanData.accounts || []).map((a: any, i: number) => (
+                    <option key={i} value={`${a.tipe_akun}:${a.akun_id}`}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Nama Akun / Karyawan *</label>
+                <input required value={kasbonForm.nama_akun} onChange={(e) => setKasbonForm((p) => ({ ...p, nama_akun: e.target.value }))} placeholder="Contoh: SUJAKA / CMT RONI / Budi" style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", marginTop: 4, fontSize: 13, boxSizing: "border-box" }} />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Nominal Kasbon (Rp) *</label>
+                  <input required type="number" min={1} value={kasbonForm.nominal} onChange={(e) => setKasbonForm((p) => ({ ...p, nominal: e.target.value }))} placeholder="500000" style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", marginTop: 4, fontSize: 13, fontWeight: 800, boxSizing: "border-box" }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Tanggal</label>
+                  <input type="date" value={kasbonForm.tanggal} onChange={(e) => setKasbonForm((p) => ({ ...p, tanggal: e.target.value }))} style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", marginTop: 4, fontSize: 12.5, boxSizing: "border-box" }} />
+                </div>
+              </div>
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569" }}>Keterangan</label>
+                <input value={kasbonForm.keterangan} onChange={(e) => setKasbonForm((p) => ({ ...p, keterangan: e.target.value }))} placeholder="Contoh: Kasbon keperluan keluarga" style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", marginTop: 4, fontSize: 12.5, boxSizing: "border-box" }} />
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setShowKasbonModal(false)} style={{ flex: 1, padding: 10, borderRadius: 9, border: "1px solid #CBD5E1", background: "white", fontWeight: 700, cursor: "pointer" }}>Batal</button>
+              <button type="submit" disabled={submitting} style={{ flex: 1, padding: 10, borderRadius: 9, border: "none", background: "#2563EB", color: "white", fontWeight: 800, cursor: "pointer" }}>
+                {submitting ? "Menyimpan..." : "Simpan Kasbon"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Cicil / Potong Gaji Kasbon Karyawan */}
+      {kasbonPayItem && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.6)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSubmitting(true);
+              try {
+                const res = await fetch("/api/piutang-karyawan", {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    id: kasbonPayItem.id,
+                    action: "bayar",
+                    bayar_amount: Number(kasbonPayAmt || 0),
+                    metode: kasbonPayMetode,
+                    catatan: `${kasbonPayMetode} via Web`,
+                  }),
+                });
+                const j = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(j.error || "Gagal mencatat pembayaran");
+                toast.success("Pembayaran / potongan kasbon berhasil dicatat!");
+                setKasbonPayItem(null);
+                fetchData(true);
+              } catch (err: any) {
+                toast.error(err.message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            style={{ background: "white", width: "100%", maxWidth: 400, borderRadius: 16, padding: 22 }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h3 style={{ fontSize: 15, fontWeight: 900, margin: 0 }}>💵 Cicil / Potong Gaji · {kasbonPayItem.nama_akun}</h3>
+              <button type="button" onClick={() => setKasbonPayItem(null)} style={{ background: "none", border: "none", cursor: "pointer" }}><X size={18} /></button>
+            </div>
+            <div style={{ fontSize: 12, color: "#475569", marginBottom: 10 }}>
+              Sisa Kasbon: <strong style={{ color: "#DC2626" }}>{rp(kasbonPayItem.sisa)}</strong>
+            </div>
+            <input required type="number" min={1} max={kasbonPayItem.sisa} value={kasbonPayAmt} onChange={(e) => setKasbonPayAmt(e.target.value)} style={{ width: "100%", padding: "9px 11px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 14, fontWeight: 800, boxSizing: "border-box", marginBottom: 10 }} />
+            <select value={kasbonPayMetode} onChange={(e) => setKasbonPayMetode(e.target.value)} style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #CBD5E1", fontSize: 12.5, marginBottom: 14 }}>
+              <option value="Potong Gaji">Potong Gaji</option>
+              <option value="Tunai">Tunai</option>
+              <option value="Transfer Bank">Transfer Bank</option>
+            </select>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" onClick={() => setKasbonPayItem(null)} style={{ flex: 1, padding: 10, borderRadius: 9, border: "1px solid #CBD5E1", background: "white", fontWeight: 700, cursor: "pointer" }}>Batal</button>
+              <button type="submit" disabled={submitting} style={{ flex: 1, padding: 10, borderRadius: 9, border: "none", background: "#059669", color: "white", fontWeight: 800, cursor: "pointer" }}>
+                {submitting ? "Menyimpan..." : "Catat Pembayaran"}
               </button>
             </div>
           </form>
