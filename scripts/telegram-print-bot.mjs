@@ -271,7 +271,7 @@ async function apiFetchNetwork(pathname, init = {}, retried = false) {
     ...(sessionCookie ? { Cookie: sessionCookie } : {}),
   };
   const res = await fetchWithRetry(`${cfg.appUrl}${pathname}`, { ...init, headers });
-  if (res.status === 401 && !retried && cfg.username && cfg.password) {
+  if ((res.status === 401 || res.status === 403) && !retried && cfg.username && cfg.password) {
     sessionCookie = "";
     await loginToApp();
     return apiFetchNetwork(pathname, init, true);
