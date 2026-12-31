@@ -797,6 +797,8 @@ export default function VendorPortal({ vendorId = "1", defaultTipe = "cmt", view
                 grid-template-columns: 1fr 1fr !important;
                 gap: 8px !important;
                 width: 100% !important;
+              }
+            }
             /* ── 6 UI/UX CRAFT PRINCIPLES: HIERARCHY · SPACING · 3-TYPE-SCALE · SEMANTIC COLOR · THUMB ZONE · MICRO-INTERACTION ── */
             .vendor-main-box {
               font-variant-numeric: tabular-nums;
