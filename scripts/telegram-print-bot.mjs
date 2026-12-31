@@ -3443,7 +3443,7 @@ async function sendWaMessage(phone, message) {
   const res = await fetch(`${cfg.waBridgeUrl}/send`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ phone, message }),
+    body: JSON.stringify({ phone, text: message, message }),
     signal: AbortSignal.timeout(15000),
   });
   const data = await res.json().catch(() => ({}));
@@ -3645,30 +3645,33 @@ async function sendDeadlineSettings(chatId, messageId = null) {
     `Pilih ambang hari pengingat (H-N) atau jadwal WA otomatis:`;
 
   const d = bset.deadlineDaysBefore;
-  const kb = {
-    inline_keyboard: [
-      [1, 2, 3, 5, 7].map((n) => ({
-        text: `${d === n ? "✅ " : ""}H-${n}`,
-        callback_data: `dl:days:${n}`,
-      })),
-      [{ text: "✏️ Ketik H-N Custom (1–30 hari)", callback_data: "dl:days:custom" }],
-      [
-        {
-          text: bset.waAutoEnabled ? "⏸️ Matikan WA Auto" : "▶️ Aktifkan WA Auto",
-          callback_data: "dl:watoggle",
-        },
-      ],
-      ["08:00", "09:00", "16:00"].map((jam) => ({
-        text: `${bset.waAutoTime === jam ? "✅ " : ""}${jam} WIB`,
-        callback_data: `dl:watime:${jam}`,
-      })),
-      [{ text: "✏️ Ketik Jam WA Custom (HH:MM)", callback_data: "dl:watime:custom" }],
-      [
-        { text: "⬅️ Kembali ke Deadline", callback_data: "cmd:deadline" },
-        { text: "📋 Menu Utama", callback_data: "cmd:menu" },
-      ],
+  const kbRows = [];
+  if (waStatus && !waStatus.connected) {
+    kbRows.push([{ text: "📷 Tampilkan QR WhatsApp di Telegram (Scan dari HP)", callback_data: "dl:wa:qr" }]);
+  }
+  kbRows.push(
+    [1, 2, 3, 5, 7].map((n) => ({
+      text: `${d === n ? "✅ " : ""}H-${n}`,
+      callback_data: `dl:days:${n}`,
+    })),
+    [{ text: "✏️ Ketik H-N Custom (1–30 hari)", callback_data: "dl:days:custom" }],
+    [
+      {
+        text: bset.waAutoEnabled ? "⏸️ Matikan WA Auto" : "▶️ Aktifkan WA Auto",
+        callback_data: "dl:watoggle",
+      },
     ],
-  };
+    ["08:00", "09:00", "16:00"].map((jam) => ({
+      text: `${bset.waAutoTime === jam ? "✅ " : ""}${jam} WIB`,
+      callback_data: `dl:watime:${jam}`,
+    })),
+    [{ text: "✏️ Ketik Jam WA Custom (HH:MM)", callback_data: "dl:watime:custom" }],
+    [
+      { text: "⬅️ Kembali ke Deadline", callback_data: "cmd:deadline" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]
+  );
+  const kb = { inline_keyboard: kbRows };
 
   if (messageId) await editMsg(chatId, messageId, txt, kb);
   else await sendMsg(chatId, txt, kb);
@@ -7719,6 +7722,30 @@ async function handleCallback(cb) {
     return sendDeadlineSettings(chatId, messageId);
   }
   if (data === "dl:wa:ask") return renderWaDeadlinePreview(chatId, messageId);
+  if (data === "dl:wa:qr") {
+    if (!isOwner(chatId)) return;
+    const waStatus = await getWaBridgeStatus();
+    if (!waStatus) {
+      return sendMsg(chatId, "🔴 WA Bridge belum aktif di PC Server. Jalankan <code>node wa-baileys-bridge.mjs</code> terlebih dahulu.");
+    }
+    if (waStatus.connected) {
+      return sendMsg(chatId, `🟢 WhatsApp Baileys sudah terhubung (${escHtml(waStatus.user || waStatus.phone || "Aktif")})!`);
+    }
+    if (!waStatus.qr) {
+      return sendMsg(chatId, "⏳ QR Code sedang dibuat, coba klik lagi 3 detik lagi.");
+    }
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=16&data=${encodeURIComponent(waStatus.qr)}`;
+    await tgCall("sendPhoto", {
+      chat_id: chatId,
+      photo: qrUrl,
+      caption:
+        "📲 <b>SCAN QR WHATSAPP INI</b>\n" +
+        "Buka WhatsApp HP → <b>Perangkat Tertaut → Tautkan Perangkat</b> → scan QR ini.\n" +
+        "<i>(Jika QR kedaluwarsa, klik tombol Tampilkan QR lagi)</i>",
+      parse_mode: "HTML",
+    });
+    return;
+  }
   if (data === "dl:wa:send") {
     if (!isOwner(chatId)) return;
     return executeWaDeadlineBlast(chatId, messageId, false);

@@ -78,7 +78,30 @@ async function startBaileys() {
 const server = http.createServer(async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   if (req.method === "GET" && req.url === "/status") {
-    res.end(JSON.stringify({ ok: true, connected: isConnected, phone: connectedPhone, needsQr: Boolean(lastQr && !isConnected) }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        connected: isConnected,
+        phone: connectedPhone,
+        user: connectedPhone ? `+${connectedPhone}` : "",
+        needsQr: Boolean(lastQr && !isConnected),
+        qr: isConnected ? "" : lastQr,
+      })
+    );
+    return;
+  }
+  if (req.method === "GET" && req.url === "/qr") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (isConnected) {
+      res.end(`<html><body style="font-family:sans-serif;text-align:center;padding:40px"><h2>✅ WhatsApp Sudah Terhubung (+${connectedPhone})</h2></body></html>`);
+      return;
+    }
+    if (!lastQr) {
+      res.end(`<html><head><meta http-equiv="refresh" content="3"></head><body style="font-family:sans-serif;text-align:center;padding:40px"><h3>⏳ Menunggu QR Code dari WhatsApp...</h3></body></html>`);
+      return;
+    }
+    const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=12&data=${encodeURIComponent(lastQr)}`;
+    res.end(`<html><head><meta http-equiv="refresh" content="15"></head><body style="font-family:sans-serif;text-align:center;padding:24px"><h3>📲 Scan QR WhatsApp (Perangkat Tertaut)</h3><img src="${qrImg}" width="300" height="300" style="border:1px solid #ddd;border-radius:12px"/><p>Halaman auto-refresh setiap 15 detik.</p></body></html>`);
     return;
   }
   if (req.method === "POST" && req.url === "/send") {
@@ -93,7 +116,7 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         const jid = normalizeWaJid(body.phone);
-        const text = String(body.text || "").trim();
+        const text = String(body.text || body.message || "").trim();
         if (!jid || !text) {
           res.statusCode = 400;
           res.end(JSON.stringify({ ok: false, error: "Nomor WA dan isi pesan wajib diisi." }));
