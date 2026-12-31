@@ -3728,6 +3728,8 @@ async function executeWaDeadlineBlast(chatId, messageId = null, isAuto = false) 
 }
 
 // ── 3b. 💵 REKAP GAJI TUKANG POTONG & SEMUA VENDOR (/gaji) ──
+const gajiPaySessions = new Map(); // chatId -> pending payout preview (Tukang Potong / Vendor + Potong Kasbon)
+
 async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
   if (!isOwner(chatId)) {
     const deny = "🔒 Menu Rekap Gaji & Kasbon khusus <b>Owner</b>.";
@@ -3753,10 +3755,12 @@ async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
 
     let body =
       `💵 <b>REKAP GAJI &amp; KASBON (REAL-TIME)</b>\n` +
-      `• Gaji Tukang (Bruto): <b>${fmtRp(gajiRes?.totalGajiTukangBruto || 0)}</b>\n` +
+      `• Sisa Hak Tukang   : <b>${fmtRp(gajiRes?.totalGajiTukangSisa ?? gajiRes?.totalGajiTukangBruto ?? 0)}</b> (Bruto ${fmtRp(gajiRes?.totalGajiTukangBruto || 0)})\n` +
       `• Sisa Hak Vendor   : <b>${fmtRp(gajiRes?.totalGajiVendorSisa || 0)}</b>\n` +
       `• Total Kasbon Aktif: <b>${fmtRp(gajiRes?.totalKasbonAktif || 0)}</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    const extraRows = [];
 
     if (tab === "tukang") {
       body += `✂️ <b>GAJI TUKANG POTONG (${tukang.length}):</b>\n`;
@@ -3764,11 +3768,22 @@ async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
         body += `<i>Belum ada data tukang potong.</i>\n`;
       } else {
         for (const t of tukang) {
+          const sisa = Number(t.sisaHakGaji ?? t.totalBruto ?? 0);
+          const paid = Number(t.totalSudahDibayar || 0);
           body +=
             `• <b>${escHtml(t.nama)}</b> [${escHtml(t.kode)}]\n` +
-            `  ├ ${t.totalSpk} SPK · <b>${fmtNum(t.totalPcs)} pcs</b> × ${fmtRp(t.tarifPerPcs)}/pcs\n` +
-            `  ├ Bruto: <b>${fmtRp(t.totalBruto)}</b>${t.kasbonAktif > 0 ? ` · Kasbon: <b>-${fmtRp(t.kasbonAktif)}</b>` : ""}\n` +
-            `  └ Gaji Bersih: <b>${fmtRp(t.gajiBersih)}</b>\n`;
+            `  ├ ${t.totalSpk} PO Potong · <b>${fmtNum(t.totalPcs)} pcs</b> × ${fmtRp(t.tarifPerPcs)}/pcs\n` +
+            `  ├ Hak: ${fmtRp(t.totalBruto)} · Dibayar: ${fmtRp(paid)} · Sisa: <b>${fmtRp(sisa)}</b>\n` +
+            `  └ ${t.kasbonAktif > 0 ? `Kasbon: <b>-${fmtRp(t.kasbonAktif)}</b> → ` : ""}Siap Cair Bersih: <b>${fmtRp(t.gajiBersih)}</b>\n`;
+        }
+        body += `\n<i>Klik nama tukang di bawah untuk lihat breakdown per PO Potongan &amp; bayar gaji / potong kasbon:</i>`;
+        for (let i = 0; i < tukang.length; i += 2) {
+          extraRows.push(
+            tukang.slice(i, i + 2).map((t) => ({
+              text: `✂️ Detail ${t.nama.slice(0, 16)}`,
+              callback_data: `gaji:tk:${t.id}`,
+            }))
+          );
         }
       }
     } else if (tab === "vendor") {
@@ -3786,6 +3801,15 @@ async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
             `  └ Siap Cair Bersih: <b>${fmtRp(v.siapCairBersih)}</b>\n`;
         }
         if (activeV.length > 15) body += `<i>...dan ${activeV.length - 15} vendor lainnya di Web.</i>\n`;
+        const payableV = activeV.filter((v) => v.sisaHak > 0).slice(0, 4);
+        for (let i = 0; i < payableV.length; i += 2) {
+          extraRows.push(
+            payableV.slice(i, i + 2).map((v) => ({
+              text: `💸 Bayar ${v.nama.slice(0, 14)}${v.kasbonAktif > 0 ? " (-Kasbon)" : ""}`,
+              callback_data: `gaji:pay:vendor:${v.id}:${v.kasbonAktif > 0 ? 1 : 0}`,
+            }))
+          );
+        }
       }
     } else {
       body += `💳 <b>PIUTANG / KASBON AKTIF (${kasbonRekap.length} Akun · ${kasbonItems.length} Catatan):</b>\n`;
@@ -3807,6 +3831,7 @@ async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
           { text: `${tab === "vendor" ? "✅ " : ""}🏭 Vendor`, callback_data: "gaji:vendor" },
           { text: `${tab === "kasbon" ? "✅ " : ""}💳 Kasbon`, callback_data: "gaji:kasbon" },
         ],
+        ...extraRows,
         [
           { text: "➕ Catat / Edit Kasbon", callback_data: "kasbon:menu" },
           { text: "🔄 Refresh", callback_data: `gaji:${tab}` },
@@ -3820,6 +3845,172 @@ async function sendRekapGaji(chatId, messageId = null, tab = "tukang") {
     const err = `❌ Gagal memuat rekap gaji: <code>${escHtml(e.message)}</code>`;
     if (msgId) await editMsg(chatId, msgId, err);
     else await sendMsg(chatId, err);
+  }
+}
+
+async function sendDetailGajiTukang(chatId, messageId, tukangId) {
+  if (!isOwner(chatId)) return;
+  try {
+    const gajiRes = await apiFetch(`/api/gaji-rekap?_fresh=1&_t=${Date.now()}`);
+    const t = (Array.isArray(gajiRes?.tukangPotong) ? gajiRes.tukangPotong : []).find(
+      (x) => Number(x.id) === Number(tukangId)
+    );
+    if (!t) return editMsg(chatId, messageId, "⚠️ Data tukang potong tidak ditemukan.");
+
+    const pos = Array.isArray(t.poBreakdown) ? t.poBreakdown : [];
+    const kasbons = Array.isArray(t.kasbonItems) ? t.kasbonItems : [];
+    const sisa = Number(t.sisaHakGaji ?? t.totalBruto ?? 0);
+
+    let body =
+      `✂️ <b>DETAIL GAJI TUKANG POTONG: ${escHtml(t.nama)}</b> [${escHtml(t.kode)}]\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• Tarif Upah     : <b>${fmtRp(t.tarifPerPcs)}/pcs</b>\n` +
+      `• Total Output   : <b>${t.totalSpk} PO Potong · ${fmtNum(t.totalPcs)} pcs</b> (${t.totalMeter} m)\n` +
+      `• Total Hak Upah : <b>${fmtRp(t.totalBruto)}</b>\n` +
+      `• Sudah Dibayar  : <b>${fmtRp(t.totalSudahDibayar || 0)}</b>\n` +
+      `• Sisa Hak Upah  : <b>${fmtRp(sisa)}</b>\n` +
+      (t.kasbonAktif > 0
+        ? `• 💳 Piutang/Kasbon: <b>-${fmtRp(t.kasbonAktif)}</b>\n• <b>SIAP CAIR BERSIH</b>: <b>${fmtRp(t.gajiBersih)}</b>\n`
+        : "") +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `📋 <b>BREAKDOWN PO POTONGAN (${pos.length} PO):</b>\n`;
+
+    if (pos.length === 0) {
+      body += `<i>Belum ada PO potongan terbit.</i>\n`;
+    } else {
+      for (const p of pos.slice(0, 15)) {
+        const stIcon = p.statusBayar === "Lunas" ? "✅" : p.statusBayar === "Sebagian Dibayar" ? "🟡" : "🔴";
+        body +=
+          `${stIcon} <code>${escHtml(p.noPo)}</code> · <b>${escHtml(p.model)}</b>\n` +
+          `   └ ${fmtNum(p.pcsSelesai)} pcs · Hak ${fmtRp(p.subtotal)} · Sisa: <b>${fmtRp(p.sisaHak)}</b>\n`;
+      }
+      if (pos.length > 15) body += `<i>...dan ${pos.length - 15} PO lainnya di Web /laporan-spk.</i>\n`;
+    }
+
+    if (kasbons.length > 0) {
+      body += `\n💳 <b>RINCIAN PIUTANG / KASBON AKTIF (${kasbons.length}):</b>\n`;
+      for (const k of kasbons.slice(0, 5)) {
+        body += `• #${k.id} (${escHtml(k.tanggal)}): Sisa <b>${fmtRp(k.sisa)}</b> — <i>${escHtml(k.keterangan || "-")}</i>\n`;
+      }
+    }
+
+    const kbRows = [];
+    if (sisa > 0) {
+      if (t.kasbonAktif > 0) {
+        kbRows.push([{ text: `✂️ Bayar Gaji & Potong Kasbon (${fmtRp(t.gajiBersih)})`, callback_data: `gaji:pay:tukang:${t.id}:1` }]);
+      }
+      kbRows.push([{ text: `💸 Bayar Sisa Gaji Penuh (${fmtRp(sisa)})`, callback_data: `gaji:pay:tukang:${t.id}:0` }]);
+    }
+    if (kasbons.length > 0) {
+      kbRows.push([{ text: `💵 Cicil / Bayar Piutang Bertahap (#${kasbons[0].id})`, callback_data: `kasbon:cicil:${kasbons[0].id}` }]);
+    }
+    kbRows.push([
+      { text: "⬅️ Kembali ke Rekap Gaji", callback_data: "gaji:tukang" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
+
+    await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal memuat detail gaji tukang: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+async function renderGajiPayPreview(chatId, messageId, entityType, entityId, usePotong) {
+  if (!isOwner(chatId)) return;
+  try {
+    const gajiRes = await apiFetch(`/api/gaji-rekap?_fresh=1&_t=${Date.now()}`);
+    const isTk = entityType === "tukang";
+    const obj = isTk
+      ? (gajiRes?.tukangPotong || []).find((x) => Number(x.id) === Number(entityId))
+      : (gajiRes?.vendors || []).find((x) => Number(x.id) === Number(entityId));
+    if (!obj) return editMsg(chatId, messageId, "⚠️ Data penerima gaji tidak ditemukan.");
+
+    const sisa = Number(isTk ? obj.sisaHakGaji : obj.sisaHak) || 0;
+    const kasbon = Number(obj.kasbonAktif || 0);
+    const potong = usePotong ? Math.min(kasbon, sisa) : 0;
+    const netTransfer = Math.max(0, sisa - potong);
+    const totalPcs = Number(isTk ? obj.totalPcs : obj.totalPcsSelesai) || 0;
+
+    gajiPaySessions.set(chatId, {
+      entityType: isTk ? "tukang_potong" : "vendor",
+      tukangPotongId: isTk ? Number(obj.id) : null,
+      cmtId: isTk ? `TP-${obj.id}` : Number(obj.id),
+      nama: obj.nama,
+      totalGaji: sisa,
+      potongKasbon: potong,
+      netTransfer,
+      jumlahPcs: totalPcs,
+      kasbonAktif: kasbon,
+    });
+
+    const body =
+      `💸 <b>PREVIEW PEMBAYARAN GAJI ${isTk ? "TUKANG POTONG" : "VENDOR"}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• Penerima       : <b>${escHtml(obj.nama)}</b>\n` +
+      `• Total Gaji     : <b>${fmtRp(sisa)}</b> (${fmtNum(totalPcs)} pcs)\n` +
+      `• Piutang/Kasbon : <b>${fmtRp(kasbon)}</b>\n` +
+      `• Potong Kasbon  : <b>${potong > 0 ? `-${fmtRp(potong)} (Otomatis FIFO)` : "Rp 0 (Tidak dipotong)"}</b>\n` +
+      `• <b>TRANSFER BERSIH</b>: <b>${fmtRp(netTransfer)}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `Konfirmasi catat pembayaran gaji ini? Aplikasi Web (<code>/laporan-spk</code> &amp; <code>/piutang</code>) akan langsung terperbarui real-time.`;
+
+    const kbRows = [
+      [
+        { text: "✅ YES, BAYAR SEKARANG", callback_data: "gaji:commit" },
+        { text: "❌ NO, BATAL", callback_data: isTk ? `gaji:tk:${obj.id}` : "gaji:vendor" },
+      ],
+    ];
+    if (kasbon > 0) {
+      kbRows.push([
+        {
+          text: usePotong ? "🔄 Ubah: Jangan Potong Kasbon" : "✂️ Ubah: Potong Kasbon Langsung",
+          callback_data: `gaji:pay:${entityType}:${entityId}:${usePotong ? 0 : 1}`,
+        },
+      ]);
+    }
+    await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal menyiapkan preview pembayaran: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+async function commitGajiPay(chatId, messageId) {
+  const st = gajiPaySessions.get(chatId);
+  if (!st) return editMsg(chatId, messageId, "⚠️ Sesi pembayaran gaji sudah kedaluwarsa.");
+  await editMsg(chatId, messageId, "⏳ Mencatat pembayaran gaji & menyinkronkan piutang...");
+  try {
+    await apiFetch("/api/gaji-cmt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entityType: st.entityType,
+        tukangPotongId: st.tukangPotongId,
+        cmtId: st.cmtId,
+        jumlahPcs: st.jumlahPcs,
+        totalGaji: st.totalGaji,
+        potongKasbon: st.potongKasbon,
+        metode: "Transfer Bank",
+        status: "Lunas",
+        tanggal: getJakartaDateStr(),
+      }),
+    });
+    gajiPaySessions.delete(chatId);
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>PEMBAYARAN GAJI BERHASIL DICATAT!</b>\n` +
+        `• Penerima       : <b>${escHtml(st.nama)}</b>\n` +
+        `• Gaji Dicairkan : <b>${fmtRp(st.totalGaji)}</b>\n` +
+        (st.potongKasbon > 0 ? `• Potong Kasbon  : <b>-${fmtRp(st.potongKasbon)}</b>\n• Transfer Bersih: <b>${fmtRp(st.netTransfer)}</b>\n` : "") +
+        `\n🔄 <i>Laporan Produksi &amp; Penggajian (/laporan-spk) serta Buku Piutang (/piutang) sudah tersinkron otomatis!</i>`,
+      {
+        inline_keyboard: [
+          [{ text: "💵 Rekap Gaji", callback_data: st.entityType === "tukang_potong" ? "gaji:tukang" : "gaji:vendor" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+        ],
+      }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal mencatat pembayaran gaji: <code>${escHtml(e.message)}</code>`);
   }
 }
 
@@ -7453,6 +7644,12 @@ async function handleCallback(cb) {
   if (data === "gaji:tukang") return sendRekapGaji(chatId, messageId, "tukang");
   if (data === "gaji:vendor") return sendRekapGaji(chatId, messageId, "vendor");
   if (data === "gaji:kasbon") return sendRekapGaji(chatId, messageId, "kasbon");
+  if (data.startsWith("gaji:tk:")) return sendDetailGajiTukang(chatId, messageId, Number(data.slice(8)));
+  if (data.startsWith("gaji:pay:")) {
+    const [, , entityType, entityId, usePotong] = data.split(":");
+    return renderGajiPayPreview(chatId, messageId, entityType, Number(entityId), usePotong === "1");
+  }
+  if (data === "gaji:commit") return commitGajiPay(chatId, messageId);
 
   // ── Callbacks Piutang / Kasbon Karyawan (/kasbon) ──
   if (data === "kasbon:menu") return startKasbonMenu(chatId, messageId);
