@@ -586,7 +586,7 @@ function isOwner(chatId) {
 function buildMainMenuKeyboard(chatId = null) {
   const owner = chatId === null ? true : isOwner(chatId);
   if (!owner) {
-    // Menu terbatas khusus Admin Gudang / Kepala Potong
+    // Menu ringkas & rapi khusus Admin Gudang / Kepala Potong
     return {
       inline_keyboard: [
         [
@@ -595,7 +595,7 @@ function buildMainMenuKeyboard(chatId = null) {
           { text: "🖨️ 3 Ceklist", callback_data: "qty:3" },
         ],
         [
-          { text: "📸 Buat SPK (Foto Ceklist)", callback_data: "spkdraft:start" },
+          { text: "📸 Buat SPK (OCR)", callback_data: "spkdraft:start" },
           { text: "📥 Input Roll (Draft)", callback_data: "beli:start" },
         ],
         [
@@ -608,7 +608,7 @@ function buildMainMenuKeyboard(chatId = null) {
         ],
         [
           { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
-          { text: "🏷️ Cetak Label Zebra", callback_data: "lbl:start" },
+          { text: "🏷️ Label Zebra", callback_data: "lbl:start" },
         ],
         [
           { text: "🖨️ Status Printer", callback_data: "cmd:status" },
@@ -616,6 +616,7 @@ function buildMainMenuKeyboard(chatId = null) {
       ],
     };
   }
+  // Executive Command Center Hub (6 baris rapi & terstruktur)
   return {
     inline_keyboard: [
       [
@@ -624,63 +625,23 @@ function buildMainMenuKeyboard(chatId = null) {
         { text: "🖨️ 3 Ceklist", callback_data: "qty:3" },
       ],
       [
-        { text: "📸 Buat SPK (Foto Ceklist)", callback_data: "spkdraft:start" },
-        { text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" },
+        { text: "📸 Buat SPK (OCR)", callback_data: "spkdraft:start" },
+        { text: "📥 Input Roll Kain", callback_data: "beli:start" },
       ],
       [
-        { text: "🧵 Kain & Roll", callback_data: "kainpg:0" },
-        { text: "📊 Ringkasan Harian", callback_data: "cmd:ringkasan" },
+        { text: "🏭 Produksi & SPK", callback_data: "hub:produksi" },
+        { text: "📦 Gudang & Stok", callback_data: "hub:gudang" },
       ],
       [
-        { text: "🌙 Rekap Tutup Hari", callback_data: "cmd:tutuphari" },
-        { text: "⏰ Pengingat Deadline", callback_data: "cmd:deadline" },
+        { text: "💰 Keuangan & Gaji", callback_data: "hub:keuangan" },
+        { text: "📊 Laporan & Online", callback_data: "hub:laporan" },
       ],
       [
-        { text: "💸 Bayar Hutang", callback_data: "pay:start" },
-        { text: "💵 Terima Piutang", callback_data: "rcv:start" },
+        { text: "📈 Ringkasan Hari Ini", callback_data: "cmd:ringkasan" },
+        { text: "⏰ Deadline & WA", callback_data: "cmd:deadline" },
       ],
       [
-        { text: "💵 Gaji Tukang & Vendor", callback_data: "gaji:tukang" },
-        { text: "💳 Piutang / Kasbon", callback_data: "kasbon:menu" },
-      ],
-      [
-        { text: "✅ ACC Laporan CMT", callback_data: "cmd:acc" },
-        { text: "🎨 Bagi Warna Washing", callback_data: "cmd:washing" },
-      ],
-      [
-        { text: "🧾 Catat Pengeluaran", callback_data: "opex:start" },
-        { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
-      ],
-      [
-        { text: "📦 Barang Jadi", callback_data: "brgpg:0" },
-        { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
-      ],
-      [
-        { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
-        { text: "📄 SPK Potong", callback_data: "potpg:all:0" },
-      ],
-      [
-        { text: "📋 PO Jahit", callback_data: "popg:aktif:0" },
-        { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
-      ],
-      [
-        { text: "🛒 Pembelian Kain", callback_data: "belipg:0" },
-        { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
-      ],
-      [
-        { text: "↩️ Retur Online", callback_data: "retpg:0" },
-        { text: "💰 Buku Hutang & Bayar", callback_data: "hutpg:0" },
-      ],
-      [
-        { text: "💳 Buku Piutang", callback_data: "piupg:0" },
-        { text: "🏷️ Cetak Label Zebra", callback_data: "lbl:start" },
-      ],
-      [
-        { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
-        { text: "🖨️ Status Printer", callback_data: "cmd:status" },
-      ],
-      [
-        { text: "🔄 Update Bot", callback_data: "upd:ask" },
+        { text: "⚙️ Printer & Sistem", callback_data: "hub:sistem" },
       ],
     ],
   };
@@ -2131,16 +2092,139 @@ async function sendReturOnline(chatId, messageId = null, page = 0) {
   }
 }
 
-async function sendMainMenu(chatId) {
+async function sendMainMenu(chatId, messageId = null) {
   const roleLabel = isOwner(chatId) ? "👑 Owner" : "📦 Admin Gudang";
-  await sendMsg(
-    chatId,
-    `🤖 <b>ASISTEN KONVEKSI &amp; CETAK LQ-310</b> · <i>${roleLabel}</i>\n\n` +
-      `• Ketik angka (<code>1</code>, <code>2</code>, <code>3</code>) untuk cetak Ceklist Potong\n` +
-      `• Kirim <b>Foto Nota Kain / Bahan Pendukung</b> atau <b>Voice Note (VN)</b> kapan saja\n` +
-      `• Atau pilih menu cepat di bawah ini:`,
-    buildMainMenuKeyboard(chatId)
-  );
+  const today = getJakartaDateStr();
+  const body =
+    `🏢 <b>VRSURFT ERP · COMMAND CENTER</b>\n` +
+    `${roleLabel}  ·  📅 <code>${today}</code>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `⚡ <b>Akses Cepat AI &amp; Cetak:</b>\n` +
+    `• Ketik angka (<code>1</code>–<code>3</code>) → Cetak Ceklist LQ-310\n` +
+    `• Kirim <b>Foto Nota / Ceklist</b> → Scan AI Otomatis\n` +
+    `• Kirim <b>Voice Note (VN)</b> → Perintah Suara AI\n\n` +
+    `Pilih modul di bawah ini:`;
+  const kb = buildMainMenuKeyboard(chatId);
+  if (messageId) await editMsg(chatId, messageId, body, kb);
+  else await sendMsg(chatId, body, kb);
+}
+
+async function sendSubMenuHub(chatId, messageId, hubKey) {
+  if (!isOwner(chatId)) return sendMainMenu(chatId, messageId);
+  const hubs = {
+    produksi: {
+      title: "🏭 MODUL PRODUKSI & SPK",
+      desc: "Kelola SPK Potong, PO Jahit, ACC progres CMT, Washing, dan beban kerja mitra.",
+      rows: [
+        [
+          { text: "📸 Buat SPK (Foto Ceklist)", callback_data: "spkdraft:start" },
+          { text: "📄 Daftar SPK Potong", callback_data: "potpg:all:0" },
+        ],
+        [
+          { text: "📋 PO Jahit Aktif", callback_data: "popg:aktif:0" },
+          { text: "🔄 Alur Produksi", callback_data: "alurpg:0" },
+        ],
+        [
+          { text: "✅ ACC Laporan CMT", callback_data: "cmd:acc" },
+          { text: "🎨 Bagi Warna Washing", callback_data: "cmd:washing" },
+        ],
+        [
+          { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
+          { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
+        ],
+        [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    },
+    gudang: {
+      title: "📦 MODUL GUDANG & STOK",
+      desc: "Input kain masuk & roll, cek stok kain, bahan pendukung, barang jadi, dan cetak label.",
+      rows: [
+        [
+          { text: "📥 Input Roll Kain Masuk", callback_data: "beli:start" },
+          { text: "🧵 Stok Kain & Roll", callback_data: "kainpg:0" },
+        ],
+        [
+          { text: "🛒 Riwayat Pembelian Kain", callback_data: "belipg:0" },
+          { text: "🧷 Bahan Pendukung", callback_data: "bahanpg:0" },
+        ],
+        [
+          { text: "📦 Stok Barang Jadi", callback_data: "brgpg:0" },
+          { text: "🏷️ Cetak Label Zebra", callback_data: "lbl:start" },
+        ],
+        [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    },
+    keuangan: {
+      title: "💰 MODUL KEUANGAN, GAJI & KASBON",
+      desc: "Penggajian Tukang Potong & Vendor, Piutang/Kasbon, pembayaran hutang, dan operasional.",
+      rows: [
+        [
+          { text: "💵 Gaji Tukang & Vendor", callback_data: "gaji:tukang" },
+          { text: "💳 Piutang / Kasbon", callback_data: "kasbon:menu" },
+        ],
+        [
+          { text: "💸 Bayar Hutang", callback_data: "pay:start" },
+          { text: "💵 Terima Piutang", callback_data: "rcv:start" },
+        ],
+        [
+          { text: "💰 Buku Hutang", callback_data: "hutpg:0" },
+          { text: "📒 Buku Piutang", callback_data: "piupg:0" },
+        ],
+        [
+          { text: "🧾 Catat Pengeluaran", callback_data: "opex:start" },
+        ],
+        [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    },
+    laporan: {
+      title: "📊 MODUL LAPORAN & ONLINE SHOP",
+      desc: "Ringkasan harian, rekap tutup hari otomatis, pengingat deadline WA, dan penjualan online.",
+      rows: [
+        [
+          { text: "📈 Ringkasan Harian", callback_data: "cmd:ringkasan" },
+          { text: "🌙 Rekap Tutup Hari", callback_data: "cmd:tutuphari" },
+        ],
+        [
+          { text: "⏰ Pengingat Deadline & WA", callback_data: "cmd:deadline" },
+          { text: "🛍️ Penjualan Online", callback_data: "onlpg:0" },
+        ],
+        [
+          { text: "↩️ Retur Online", callback_data: "retpg:0" },
+        ],
+        [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    },
+    sistem: {
+      title: "⚙️ PRINTER & PENGATURAN SISTEM",
+      desc: "Cek status LQ-310 & Zebra, riwayat cetak, bersihkan antrean, dan update bot.",
+      rows: [
+        [
+          { text: "🖨️ Status Printer", callback_data: "cmd:status" },
+          { text: "🕒 Riwayat Cetak", callback_data: "cmd:riwayat" },
+        ],
+        [
+          { text: "🧪 Tes Cetak LQ-310", callback_data: "cmd:tes" },
+          { text: "🧹 Reset Antrean Printer", callback_data: "cmd:reset" },
+        ],
+        [
+          { text: "⚙️ Jadwal Tutup Hari", callback_data: "rekap:settime" },
+          { text: "📲 Atur WA Deadline", callback_data: "dl:settings" },
+        ],
+        [
+          { text: "🔄 Update Bot (GitHub)", callback_data: "upd:ask" },
+        ],
+        [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
+      ],
+    },
+  };
+  const h = hubs[hubKey];
+  if (!h) return sendMainMenu(chatId, messageId);
+  const body =
+    `<b>${h.title}</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `<i>${h.desc}</i>\n\n` +
+    `Pilih fitur di bawah ini:`;
+  await editMsg(chatId, messageId, body, { inline_keyboard: h.rows });
 }
 
 // ── Smart Roll Parser (identik dengan Web: pisah desimal 130,8 vs pemisah roll ", ") ──
@@ -8004,6 +8088,14 @@ async function handleCallback(cb) {
   }
   if (data.startsWith("retpg:")) {
     return sendReturOnline(chatId, messageId, Number(data.slice(6)) || 0);
+  }
+
+  if (data.startsWith("hub:")) {
+    return sendSubMenuHub(chatId, messageId, data.slice(4));
+  }
+
+  if (data === "cmd:menu") {
+    return sendMainMenu(chatId, messageId);
   }
 
   if (data.startsWith("cmd:")) {
