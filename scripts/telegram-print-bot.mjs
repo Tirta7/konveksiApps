@@ -37,6 +37,7 @@ const SEQ_PATH = path.join(__dirname, "telegram-bot-seq.json");
 const HISTORY_PATH = path.join(__dirname, "telegram-bot-history.json");
 const BELI_DRAFTS_PATH = path.join(__dirname, "telegram-beli-drafts.json");
 const SETTINGS_PATH = path.join(__dirname, "telegram-bot-settings.json");
+const ALIVE_PATH = path.join(__dirname, "telegram-bot-alive.json");
 const PID_PATH = path.join(__dirname, "telegram-bot.pid");
 
 function readBotSettings() {
@@ -51,6 +52,8 @@ function readBotSettings() {
         waAutoEnabled: Boolean(s?.waAutoEnabled),
         waAutoTime: /^\d{2}:\d{2}$/.test(String(s?.waAutoTime || "")) ? String(s.waAutoTime) : "08:00",
         waSentLog: s?.waSentLog && typeof s.waSentLog === "object" ? s.waSentLog : {},
+        heartbeatUrl: String(s?.heartbeatUrl || "").trim(),
+        monitorEnabled: s?.monitorEnabled !== false,
       };
     }
   } catch {}
@@ -61,6 +64,8 @@ function readBotSettings() {
     waAutoEnabled: false,
     waAutoTime: "08:00",
     waSentLog: {},
+    heartbeatUrl: "",
+    monitorEnabled: true,
   };
 }
 
@@ -117,6 +122,7 @@ function loadConfig() {
     password: String(process.env.KONVEKSI_PASSWORD || fileCfg.password || "").trim(),
     bridgeUrl: String(process.env.LQ310_BRIDGE_URL || fileCfg.bridgeUrl || "http://127.0.0.1:9191").trim().replace(/\/+$/, ""),
     waBridgeUrl: String(process.env.WA_BRIDGE_URL || fileCfg.waBridgeUrl || "http://127.0.0.1:9192").trim().replace(/\/+$/, ""),
+    heartbeatUrl: String(process.env.HEARTBEAT_URL || fileCfg.heartbeatUrl || "").trim(),
     allowedChatIds: Array.isArray(fileCfg.allowedChatIds)
       ? fileCfg.allowedChatIds.map((x) => String(x).trim()).filter(Boolean)
       : String(process.env.TELEGRAM_ALLOWED_CHAT_IDS || "")
@@ -558,6 +564,7 @@ const spkDraftSessions = new Map();
 const lastPhotoByChat = new Map(); // Simpan foto terakhir agar bisa 1-klik "🔄 Scan Ulang AI"
 const settingsAwaitingTime = new Set(); // Menunggu input jam custom HH:MM untuk Rekap Tutup Hari
 const settingsAwaitingDeadline = new Map(); // chatId -> "days" | "watime"
+const settingsAwaitingHeartbeat = new Set(); // Menunggu input URL Healthchecks.io / Cloud Heartbeat
 const kasbonSessions = new Map(); // Sesi catat / edit / cicil Piutang & Kasbon Karyawan
 const inFlightPrints = new Set(); // Anti double-click / double-print lock
 
@@ -2211,6 +2218,7 @@ async function sendSubMenuHub(chatId, messageId, hubKey) {
           { text: "📲 Atur WA Deadline", callback_data: "dl:settings" },
         ],
         [
+          { text: "🛡️ Monitor Server & Heartbeat", callback_data: "sys:monitor" },
           { text: "🔄 Update Bot (GitHub)", callback_data: "upd:ask" },
         ],
         [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
@@ -6303,10 +6311,42 @@ async function handleMessage(msg) {
   if (text.startsWith("/")) {
     settingsAwaitingTime.delete(chatId);
     settingsAwaitingDeadline.delete(chatId);
+    settingsAwaitingHeartbeat.delete(chatId);
     for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions, kasbonSessions]) {
       const s = mp.get(chatId);
       if (s && s.awaitingText) s.awaitingText = null;
     }
+  }
+
+  // Input URL Cloud Heartbeat (Healthchecks.io) untuk deteksi PC Server mati / internet putus
+  if (settingsAwaitingHeartbeat.has(chatId)) {
+    const val = text.trim();
+    if (/^(hapus|off|clear)$/i.test(val)) {
+      writeBotSettings({ heartbeatUrl: "" });
+      settingsAwaitingHeartbeat.delete(chatId);
+      await sendMsg(chatId, "✅ URL Cloud Heartbeat dihapus.");
+      await sendMonitorSettings(chatId, null);
+      return;
+    }
+    if (!/^https?:\/\/\S+/i.test(val)) {
+      await sendMsg(chatId, "⚠️ URL tidak valid. Paste URL ping dari Healthchecks.io (contoh: <code>https://hc-ping.com/xxxx-xxxx</code>) atau ketik <code>hapus</code>:");
+      return;
+    }
+    writeBotSettings({ heartbeatUrl: val });
+    settingsAwaitingHeartbeat.delete(chatId);
+    let pingOk = false;
+    try {
+      const r = await fetch(val, { signal: AbortSignal.timeout(6000) });
+      pingOk = r.ok;
+    } catch {}
+    await sendMsg(
+      chatId,
+      pingOk
+        ? `✅ <b>Cloud Heartbeat Aktif &amp; Tes Ping Berhasil!</b>\nMulai sekarang bot akan mengirim sinyal hidup tiap 60 detik. Jika PC Server mati listrik / internet putus, Healthchecks.io akan langsung melapor ke Telegram Anda.`
+        : `⚠️ URL disimpan, namun tes ping gagal merespons (cek kembali URL-nya).`
+    );
+    await sendMonitorSettings(chatId, null);
+    return;
   }
 
   // Input teks custom H-N hari atau jam WA Auto untuk Pengingat Deadline
@@ -8387,6 +8427,44 @@ async function handleCallback(cb) {
     return sendReturOnline(chatId, messageId, Number(data.slice(6)) || 0);
   }
 
+  if (data === "hub:sistem" || data === "sys:monitor") {
+    if (data === "sys:monitor") return sendMonitorSettings(chatId, messageId);
+    return sendSubMenuHub(chatId, messageId, "sistem");
+  }
+  if (data === "sys:togglemon") {
+    if (!isOwner(chatId)) return;
+    const cur = readBotSettings();
+    writeBotSettings({ monitorEnabled: !cur.monitorEnabled });
+    return sendMonitorSettings(chatId, messageId);
+  }
+  if (data === "sys:sethb") {
+    if (!isOwner(chatId)) return;
+    settingsAwaitingHeartbeat.add(chatId);
+    await sendMsg(
+      chatId,
+      `🔗 <b>PASANG CLOUD HEARTBEAT (HEALTHCHECKS.IO — GRATIS)</b>\n\n` +
+        `1. Buka <code>https://healthchecks.io</code> (daftar gratis)\n` +
+        `2. Buat 1 Check: <b>Period = 2 minutes</b>, <b>Grace = 2 minutes</b>\n` +
+        `3. Di menu <b>Integrations → Telegram</b>, hubungkan ke Telegram Anda\n` +
+        `4. Salin <b>Ping URL</b> (<code>https://hc-ping.com/...</code>) lalu paste ke chat ini sekarang!\n\n` +
+        `<i>(Ketik <code>hapus</code> jika ingin menonaktifkan)</i>`
+    );
+    return;
+  }
+  if (data === "sys:testhb") {
+    if (!isOwner(chatId)) return;
+    const bset = readBotSettings();
+    const hbUrl = bset.heartbeatUrl || cfg.heartbeatUrl;
+    if (!hbUrl) return sendMsg(chatId, "⚠️ URL Heartbeat belum diatur. Klik <b>🔗 Set URL Heartbeat</b> terlebih dahulu.");
+    try {
+      const r = await fetch(hbUrl, { signal: AbortSignal.timeout(6000) });
+      await sendMsg(chatId, r.ok ? `✅ <b>Ping Heartbeat Sukses (HTTP ${r.status})!</b> Server Cloud mencatat PC Server sedang ONLINE.` : `⚠️ Ping merespons HTTP ${r.status}.`);
+    } catch (e) {
+      await sendMsg(chatId, `❌ Gagal mengirim ping: <code>${escHtml(e.message)}</code>`);
+    }
+    return;
+  }
+
   if (data.startsWith("hub:")) {
     return sendSubMenuHub(chatId, messageId, data.slice(4));
   }
@@ -8613,6 +8691,151 @@ async function handleCallback(cb) {
 // ── Long Polling Loop ──
 let offset = 0;
 
+function formatDurationId(ms) {
+  const sec = Math.max(1, Math.round(ms / 1000));
+  if (sec < 60) return `${sec} detik`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} menit`;
+  const jam = Math.floor(min / 60);
+  const sisaMin = min % 60;
+  return sisaMin > 0 ? `${jam} jam ${sisaMin} menit` : `${jam} jam`;
+}
+
+function getOwnerChatIds() {
+  const owners = cfg.allowedChatIds.filter((c) => isOwner(c));
+  return owners.length > 0 ? owners : cfg.allowedChatIds.slice(0, 1);
+}
+
+async function sendMonitorSettings(chatId, messageId = null) {
+  if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Pengaturan Monitor Server khusus Owner.");
+  const bset = readBotSettings();
+  const hbUrl = bset.heartbeatUrl || cfg.heartbeatUrl;
+  const [bridge, wa] = await Promise.all([getBridgeStatus(), getWaBridgeStatus()]);
+  const body =
+    `🛡️ <b>MONITOR PC SERVER, PRINTER &amp; CLOUD HEARTBEAT</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• PC Server &amp; Bot    : 🟢 <b>ONLINE</b>\n` +
+    `• PC Admin (Printer) : ${bridge ? "🟢 <b>ONLINE</b>" : "🔴 <b>OFFLINE</b>"}\n` +
+    `• WhatsApp Baileys   : ${wa?.connected ? `🟢 <b>Terhubung (${escHtml(wa.user || wa.phone || "Aktif")})</b>` : wa ? "🟡 <b>Belum Scan QR</b>" : "🔴 <b>OFFLINE</b>"}\n` +
+    `• Notifikasi Otomatis: <b>${bset.monitorEnabled ? "✅ AKTIF (ON)" : "⏸️ NONAKTIF (OFF)"}</b>\n` +
+    `• Cloud Heartbeat    : ${hbUrl ? `🟢 <b>Aktif</b> (<code>${escHtml(hbUrl.slice(0, 38))}...</code>)` : "⚪ <i>Belum diatur (agar dapat notif saat mati listrik/putus internet)</i>"}\n\n` +
+    `💡 <i>Notifikasi otomatis melaporkan saat PC Server nyala lagi setelah mati listrik, internet reconnect, atau PC Admin/WA terputus.</i>`;
+  const kb = {
+    inline_keyboard: [
+      [{ text: hbUrl ? "🔗 Ganti URL Cloud Heartbeat" : "🔗 Set URL Cloud Heartbeat (Healthchecks.io)", callback_data: "sys:sethb" }],
+      ...(hbUrl ? [[{ text: "🧪 Tes Ping Heartbeat Sekarang", callback_data: "sys:testhb" }]] : []),
+      [{ text: bset.monitorEnabled ? "⏸️ Matikan Notifikasi Monitor" : "▶️ Aktifkan Notifikasi Monitor", callback_data: "sys:togglemon" }],
+      [{ text: "⬅️ Kembali ke Sistem", callback_data: "hub:sistem" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+    ],
+  };
+  if (messageId) await editMsg(chatId, messageId, body, kb);
+  else await sendMsg(chatId, body, kb);
+}
+
+function startServerHealthWatchdog() {
+  const owners = getOwnerChatIds();
+  const readLastAlive = () => {
+    try {
+      if (fs.existsSync(ALIVE_PATH)) return Number(JSON.parse(fs.readFileSync(ALIVE_PATH, "utf8"))?.ts || 0);
+    } catch {}
+    return 0;
+  };
+  const writeLastAlive = () => {
+    try {
+      fs.writeFileSync(ALIVE_PATH, JSON.stringify({ ts: Date.now() }), "utf8");
+    } catch {}
+  };
+
+  const prevAliveTs = readLastAlive();
+  const downtimeMs = prevAliveTs > 0 ? Date.now() - prevAliveTs : 0;
+  writeLastAlive();
+  setInterval(writeLastAlive, 30000);
+
+  // 1. Notifikasi PC Server ONLINE kembali jika sempat mati/offline >= 90 detik (abaikan restart cepat 3 detik dari /updatebot!)
+  if (owners.length > 0 && downtimeMs >= 90_000) {
+    setTimeout(async () => {
+      try {
+        const bset = readBotSettings();
+        if (!bset.monitorEnabled) return;
+        const [bridge, wa] = await Promise.all([getBridgeStatus(), getWaBridgeStatus()]);
+        const nowStr = new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+        const msg =
+          `🟢 <b>PC SERVER KONVEKSI ONLINE KEMBALI!</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `• Waktu Online   : <b>${nowStr} WIB</b>\n` +
+          `• Durasi Offline : <b>±${formatDurationId(downtimeMs)}</b>\n` +
+          `• Print Bridge   : ${bridge ? "🟢 Aktif" : "🔴 Offline"}\n` +
+          `• WA Baileys     : ${wa?.connected ? `🟢 Terhubung (${escHtml(wa.user || wa.phone || "Aktif")})` : wa ? "🟡 Belum Scan QR" : "🔴 Offline"}`;
+        for (const cid of owners) await sendMsg(cid, msg);
+      } catch {}
+    }, 5000);
+  }
+
+  // 2. Heartbeat Cloud Ping + Pemantau Transisi PC Admin (Printer) & WA Baileys tiap 60 detik
+  let lastBridgeState = null; // true | false | null
+  let bridgeFailStreak = 0;
+  let lastWaState = null;
+  let waFailStreak = 0;
+
+  const tick = async () => {
+    try {
+      const bset = readBotSettings();
+      const hbUrl = bset.heartbeatUrl || cfg.heartbeatUrl;
+      if (hbUrl) {
+        fetch(hbUrl, { signal: AbortSignal.timeout(5000) }).catch(() => {});
+      }
+      if (!bset.monitorEnabled || owners.length === 0) return;
+
+      const [bridge, wa] = await Promise.all([getBridgeStatus(), getWaBridgeStatus()]);
+      const bridgeUp = Boolean(bridge);
+      const waUp = Boolean(wa?.connected);
+
+      if (lastBridgeState === null) {
+        lastBridgeState = bridgeUp;
+      } else if (bridgeUp && !lastBridgeState) {
+        bridgeFailStreak = 0;
+        lastBridgeState = true;
+        for (const cid of owners) {
+          await sendMsg(cid, `🟢 <b>PC ADMIN / PRINT BRIDGE ONLINE KEMBALI!</b>\nPrinter LQ-310 &amp; Zebra siap digunakan.`);
+        }
+      } else if (!bridgeUp && lastBridgeState) {
+        bridgeFailStreak += 1;
+        if (bridgeFailStreak >= 2) {
+          lastBridgeState = false;
+          for (const cid of owners) {
+            await sendMsg(cid, `⚠️ <b>PC ADMIN / PRINT BRIDGE OFFLINE!</b>\nPC Admin (<code>desktop-falm7mq</code>) kemungkinan dimatikan atau internetnya terputus. Bot Telegram tetap aktif 24/7 di PC Server.`);
+          }
+        }
+      } else {
+        bridgeFailStreak = 0;
+      }
+
+      if (lastWaState === null) {
+        lastWaState = waUp;
+      } else if (waUp && !lastWaState) {
+        waFailStreak = 0;
+        lastWaState = true;
+        for (const cid of owners) {
+          await sendMsg(cid, `🟢 <b>WHATSAPP BAILEYS TERHUBUNG KEMBALI!</b> (${escHtml(wa?.user || wa?.phone || "Aktif")})`);
+        }
+      } else if (!waUp && lastWaState) {
+        waFailStreak += 1;
+        if (waFailStreak >= 2) {
+          lastWaState = false;
+          for (const cid of owners) {
+            await sendMsg(cid, `⚠️ <b>WHATSAPP BAILEYS TERPUTUS / OFFLINE!</b>\nCek status di <code>/menu</code> → <b>⚙️ Printer &amp; Sistem</b> → <b>📲 Atur WA Deadline</b>.`);
+          }
+        }
+      } else {
+        waFailStreak = 0;
+      }
+    } catch {}
+  };
+
+  setTimeout(tick, 10000);
+  setInterval(tick, 60000);
+}
+
 async function poll() {
   await registerBotCommands().catch(() => {});
   console.log("==========================================================");
@@ -8632,6 +8855,7 @@ async function poll() {
   warmCache();
   setInterval(warmCache, 45000);
   startRealtimeEventWatcher();
+  startServerHealthWatchdog();
 
   // Pengingat Otomatis Deadline PO Jahit & Washing (setiap 08:00 WIB & 16:00 WIB jika ada yang lewat/H-3)
   let lastAutoAlertSlot = "";
@@ -8690,10 +8914,23 @@ async function poll() {
     } catch {}
   }, 60000);
 
+  let netDownSince = 0;
+  let pollErrStreak = 0;
   while (true) {
     try {
       const res = await fetch(`${TG_API}/getUpdates?timeout=30&offset=${offset}`);
       const data = await res.json().catch(() => ({}));
+      if (netDownSince > 0 && pollErrStreak >= 3) {
+        const downMs = Date.now() - netDownSince;
+        const bset = readBotSettings();
+        if (bset.monitorEnabled) {
+          for (const cid of getOwnerChatIds()) {
+            sendMsg(cid, `🟢 <b>KONEKSI INTERNET PC SERVER PULIH KEMBALI!</b>\nInternet sempat terputus selama <b>±${formatDurationId(downMs)}</b>. Bot kini aktif kembali.`).catch(() => {});
+          }
+        }
+      }
+      netDownSince = 0;
+      pollErrStreak = 0;
       if (data?.ok && Array.isArray(data.result)) {
         for (const upd of data.result) {
           offset = upd.update_id + 1;
@@ -8705,6 +8942,8 @@ async function poll() {
         }
       }
     } catch (err) {
+      if (!netDownSince) netDownSince = Date.now();
+      pollErrStreak += 1;
       console.error("Polling error:", err?.message || err);
       await new Promise((r) => setTimeout(r, 3000));
     }
