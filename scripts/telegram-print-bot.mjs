@@ -2374,17 +2374,50 @@ function getEffectiveRolls(bst) {
   return raw.map((v) => Math.round(Number(v || 0) * 100) / 100);
 }
 
+function calcBeliTotals(bst) {
+  const isYard = Boolean(bst.convertYardToMeter);
+  const hasMulti = Array.isArray(bst.multiItems) && bst.multiItems.length > 1;
+  const effRolls = getEffectiveRolls(bst);
+  const totalRaw = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+  const totalMeter = Math.round(effRolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+  let totalRp = 0;
+  if (hasMulti) {
+    for (const it of bst.multiItems) {
+      const itRaw = (it.rolls || []).reduce((s, v) => s + Number(v || 0), 0);
+      const itPrice = Number(it.harga_satuan || bst.harga_meter || 0);
+      totalRp += Math.round(itRaw * itPrice);
+    }
+  } else {
+    const qtyForBill = isYard ? totalRaw : totalMeter;
+    totalRp = Math.round(qtyForBill * (Number(bst.harga_meter) || 0));
+  }
+  return { isYard, hasMulti, effRolls, totalRaw, totalMeter, totalRp };
+}
+
 async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
   // stage: "preview" | "choose" | "confirm_draft" | "confirm_final"
-  const effRolls = getEffectiveRolls(bst);
-  const totalMeter = Math.round(effRolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
-  const totalRaw = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
-  const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
+  const { isYard, hasMulti, effRolls, totalRaw, totalMeter, totalRp } = calcBeliTotals(bst);
   const warnings = bst.rollWarnings && typeof bst.rollWarnings === "object" ? bst.rollWarnings : {};
 
-  // Format daftar roll aman (TIDAK pernah memotong tag HTML <code> di tengah!)
+  // Format daftar roll aman (multi-warna per baris atau single-item daftar roll)
   let rollPreview = "<i>Belum ada roll dimasukkan</i>";
-  if (effRolls.length > 0) {
+  if (hasMulti) {
+    const lines = bst.multiItems.map((it, idx) => {
+      const rawArr = Array.isArray(it.rolls) ? it.rolls : [];
+      const sumRaw = Math.round(rawArr.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
+      const sumM = isYard ? Math.round(sumRaw * 0.9144 * 100) / 100 : sumRaw;
+      const hrg = Number(it.harga_satuan || bst.harga_meter || 0);
+      const sub = Math.round(sumRaw * hrg);
+      const rollStr = rawArr.map((v) => Number(v).toLocaleString("id-ID")).join(", ");
+      return (
+        `${idx + 1}. <b>${escHtml(it.nama_kain || bst.nama_kain || "KAIN")}</b> · <b>${escHtml(it.warna || "-")}</b>\n` +
+        `   └ ${rawArr.length} Roll [<code>${escHtml(rollStr)}</code>] = <b>${sumRaw.toLocaleString("id-ID")} ${isYard ? "yd" : "m"}</b>` +
+        (isYard ? ` (${sumM.toLocaleString("id-ID")} m)` : "") +
+        (hrg > 0 ? ` × ${fmtRp(hrg)} = <b>${fmtRp(sub)}</b>` : "")
+      );
+    });
+    rollPreview = lines.join("\n");
+  } else if (effRolls.length > 0) {
     const items = effRolls.map((m, i) => {
       const warn = warnings[i] ? "⚠️" : "";
       return `#${i + 1}:${Number(m).toLocaleString("id-ID")}${warn}`;
@@ -2393,7 +2426,6 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
     if (joined.length <= 2400) {
       rollPreview = `<code>${escHtml(joined)}</code>`;
     } else {
-      // Ambil roll sebanyak mungkin yang muat + tampilkan 15 roll terakhir agar user tetap melihat tambahan terbaru
       const head = items.slice(0, 120).join("  ");
       const tail = items.slice(-15).join("  ");
       rollPreview =
@@ -2413,7 +2445,7 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
       ? `\n\n⚠️ <b>PERINGATAN ROLL TIDAK JELAS / PERLU CEK (${warnEntries.length} Roll):</b>\n` +
         warnEntries
           .slice(0, 12)
-          .map((w) => `• <b>#${w.idx + 1}</b> (<code>${Number(bst.rolls[w.idx]).toLocaleString("id-ID")}m</code>): <i>${escHtml(w.reason)}</i>`)
+          .map((w) => `• <b>#${w.idx + 1}</b> (<code>${Number(bst.rolls[w.idx]).toLocaleString("id-ID")}</code>): <i>${escHtml(w.reason)}</i>`)
           .join("\n") +
         (warnEntries.length > 12 ? `\n<i>...dan ${warnEntries.length - 12} roll lainnya bertanda ⚠️</i>` : "") +
         `\n💡 <i>Klik <b>✏️ Edit / Hapus Roll</b> lalu ketik misal <code>#${warnEntries[0].idx + 1} 105</code> untuk koreksi cepat.</i>`
@@ -2428,50 +2460,83 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
           ? `⚠️ <b>KONFIRMASI AKHIR — SIMPAN PERMANEN KE APLIKASI?</b>`
           : `📋 <b>PREVIEW INPUT PEMBELIAN KAIN MASUK</b>`;
 
+  const kainSummaryLabel = hasMulti
+    ? `${bst.multiItems.length} Warna (${bst.multiItems[0]?.nama_kain || bst.nama_kain || "Multi-Item"})`
+    : `${bst.nama_kain || "-"} (${bst.warna || "-"})`;
+
+  const missingFields = [];
+  if (!bst.supplier_id) missingFields.push(bst.supplier_nama ? `Supplier "${bst.supplier_nama}" belum terdaftar` : "Supplier");
+  if (!hasMulti && !bst.nama_kain) missingFields.push("Nama Kain");
+  const missingNotice =
+    missingFields.length > 0
+      ? `\n⚠️ <b>Lengkapi dulu sebelum simpan:</b> <i>${escHtml(missingFields.join(", "))}</i>`
+      : "";
+
   const impactLine =
     stage === "confirm_draft"
-      ? `📝 <i>Dampak Draft: Belum masuk stok Gudang Kain &amp; belum menambah Buku Hutang. Bisa dilanjutkan input roll (VN/ketik) kapan saja.</i>`
-      : `📌 <i>Dampak Permanen: +${bst.rolls.length} Roll (${totalMeter.toLocaleString("id-ID")} m) ke Katalog ${escHtml(bst.nama_kain)}` +
-        (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama)}` : ` (Tunai / Lunas)`) +
+      ? `📝 <i>Dampak Draft: Belum masuk stok Gudang Kain &amp; belum menambah Buku Hutang. Bisa dilanjutkan kapan saja.</i>`
+      : `📌 <i>Dampak Permanen: +${bst.rolls.length} Roll (${totalMeter.toLocaleString("id-ID")} m) ke Katalog ${escHtml(kainSummaryLabel)}` +
+        (bst.metode_pembayaran === "Tempo" ? ` &amp; +Hutang ${fmtRp(totalRp)} ke ${escHtml(bst.supplier_nama || "-")}` : ` (${escHtml(bst.metode_pembayaran)} / Lunas)`) +
         `</i>`;
 
   let notaCheckLine = "";
   if (Number(bst.notaTargetRolls || 0) > 0 || Number(bst.notaTargetQty || 0) > 0) {
+    const qtyCompare = isYard ? totalRaw : totalMeter;
     const rollOk = !bst.notaTargetRolls || bst.rolls.length === Number(bst.notaTargetRolls);
-    const qtyOk = !bst.notaTargetQty || Math.abs(totalMeter - Number(bst.notaTargetQty)) < 0.5;
+    const qtyOk = !bst.notaTargetQty || Math.abs(qtyCompare - Number(bst.notaTargetQty)) < 0.5;
     notaCheckLine =
       rollOk && qtyOk
-        ? `\n✅ <b>CROSS-CHECK NOTA COCOK 100%</b> (${bst.rolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m)`
-        : `\n⚠️ <i>Target Nota: ${bst.notaTargetRolls || "?"} Roll / ${Number(bst.notaTargetQty || 0).toLocaleString("id-ID")} · Saat ini: ${bst.rolls.length} Roll / ${totalMeter.toLocaleString("id-ID")}</i>`;
+        ? `\n✅ <b>CROSS-CHECK NOTA COCOK 100%</b> (${bst.rolls.length} Roll · ${qtyCompare.toLocaleString("id-ID")} ${isYard ? "Yds" : "m"})`
+        : `\n⚠️ <i>Target Nota: ${bst.notaTargetRolls || "?"} Roll / ${Number(bst.notaTargetQty || 0).toLocaleString("id-ID")} · Saat ini: ${bst.rolls.length} Roll / ${qtyCompare.toLocaleString("id-ID")}</i>`;
+  }
+  if (Number(bst.notaGrandTotal || 0) > 0 && totalRp > 0) {
+    const diffRp = Math.abs(totalRp - Number(bst.notaGrandTotal));
+    notaCheckLine +=
+      diffRp <= 500
+        ? `\n✅ <b>GRAND TOTAL RUPIAH COCOK 100%</b> (${fmtRp(bst.notaGrandTotal)})`
+        : `\n⚠️ <i>Grand Total Nota: ${fmtRp(bst.notaGrandTotal)} vs Hitung: ${fmtRp(totalRp)}</i>`;
   }
 
-  const unitBadge = bst.convertYardToMeter
-    ? `Yard → Meter (×0,9144 · Asli ${totalRaw.toLocaleString("id-ID")} Yds)`
+  const unitBadge = isYard
+    ? `Yard → Meter (×0,9144 · Asli ${totalRaw.toLocaleString("id-ID")} Yds = ${totalMeter.toLocaleString("id-ID")} m)`
     : `Meter (1:1)`;
+
+  const supLine = bst.supplier_id
+    ? `<b>${escHtml(bst.supplier_nama)}</b>`
+    : bst.supplier_nama
+      ? `⚠️ <b>${escHtml(bst.supplier_nama)}</b> <i>(Belum ada di Master)</i>`
+      : `⚠️ <i>Belum dipilih</i>`;
+
+  const priceLabel = isYard ? "Harga / yd" : "Harga / m";
+  const priceVal =
+    isYard && Number(bst.harga_meter || 0) > 0
+      ? `<b>${fmtRp(bst.harga_meter)}/yd</b> <i>(≈ ${fmtRp(Math.round(Number(bst.harga_meter) / 0.9144))}/m)</i>`
+      : `<b>${fmtRp(bst.harga_meter)}</b>`;
 
   const text =
     `${header}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `• <b>Tanggal</b>     : ${escHtml(bst.tanggal)}\n` +
-    `• <b>Supplier</b>    : <b>${escHtml(bst.supplier_nama || "-")}</b>\n` +
-    `• <b>Nama Kain</b>   : <b>${escHtml(bst.nama_kain || "-")}</b> (${escHtml(bst.warna || "-")})\n` +
-    `• <b>Harga / m</b>   : <b>${fmtRp(bst.harga_meter)}</b>\n` +
+    `• <b>Supplier</b>    : ${supLine}\n` +
+    `• <b>Nama Kain</b>   : <b>${escHtml(kainSummaryLabel)}</b>\n` +
+    `• <b>${priceLabel}</b>  : ${priceVal}\n` +
     `• <b>Satuan</b>      : <b>${unitBadge}</b>\n` +
     `• <b>Pembayaran</b>  : <b>${escHtml(bst.metode_pembayaran)}</b> · ${escHtml(bst.status)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🧵 <b>Daftar Roll (${effRolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m):</b>\n` +
-    `${rollPreview}${notaCheckLine}${warnBlock}\n` +
+    `🧵 <b>${hasMulti ? `Rincian Multi-Warna (${bst.multiItems.length} Warna · ${effRolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m)` : `Daftar Roll (${effRolls.length} Roll · ${totalMeter.toLocaleString("id-ID")} m)`}:</b>\n` +
+    `${rollPreview}${notaCheckLine}${warnBlock}${missingNotice}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `💰 <b>TOTAL TAGIHAN: ${fmtRp(totalRp)}</b>\n` +
     impactLine;
 
   const owner = isOwner(chatId);
+  const readyToSave = bst.rolls.length > 0 && Boolean(bst.supplier_id) && (hasMulti || Boolean(bst.nama_kain));
   let kb;
   if (stage === "choose") {
     kb = {
       inline_keyboard: [
         [{ text: "📝 Simpan sebagai Draft (Bisa Lanjut Nanti)", callback_data: "beli:askdraft" }],
-        ...(owner && effRolls.length > 0 && bst.supplier_id && bst.nama_kain && bst.harga_meter > 0
+        ...(owner && readyToSave && totalRp > 0
           ? [[{ text: "✅ Simpan Data Permanen (Masuk Gudang & Hutang)", callback_data: "beli:askfinal" }]]
           : []),
         [{ text: "⬅️ Kembali ke Preview", callback_data: "beli:preview" }],
@@ -2495,22 +2560,28 @@ async function renderBeliPreview(chatId, messageId, bst, stage = "preview") {
   } else {
     kb = {
       inline_keyboard: [
-        ...(bst.rolls.length > 0 && bst.supplier_id && bst.nama_kain
-          ? [[{ text: "💾 SIMPAN (Draft / Permanen)", callback_data: "beli:choose" }]]
+        ...(readyToSave ? [[{ text: "💾 SIMPAN (Draft / Permanen)", callback_data: "beli:choose" }]] : []),
+        ...(!bst.supplier_id && bst.supplier_nama
+          ? [[{ text: `➕ Buat Supplier Baru: ${bst.supplier_nama.slice(0, 24)}`, callback_data: "beli:createsup" }]]
           : []),
+        [
+          { text: "🏭 Ganti Supplier", callback_data: "beli:picksup" },
+          { text: "🧵 Pilih / Edit Kain", callback_data: "beli:pickkain" },
+        ],
+        [
+          { text: `📅 Tgl: ${bst.tanggal}`, callback_data: "beli:edittgl" },
+          { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
+        ],
         [
           { text: "➕ Tambah Roll (Ketik / VN)", callback_data: "beli:addroll" },
           { text: "✏️ Edit / Hapus Roll", callback_data: "beli:editroll" },
         ],
         [
-          { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
-          { text: `💵 Harga: ${fmtRp(bst.harga_meter)}`, callback_data: "beli:editharga" },
-        ],
-        [
-          { text: bst.convertYardToMeter ? "📏 Mode: Yds→m (×0,9144)" : "📏 Mode: Meter (1:1)", callback_data: "beli:toggleunit" },
+          { text: isYard ? "📏 Mode: Yds→m (×0,9144)" : "📏 Mode: Meter (1:1)", callback_data: "beli:toggleunit" },
           { text: `💳 ${bst.metode_pembayaran}`, callback_data: "beli:togglepay" },
         ],
         [
+          { text: "↩️ Hapus Roll Terakhir", callback_data: "beli:poproll" },
           ...(bst.fromPhoto ? [{ text: "🔄 Scan Ulang AI", callback_data: "photo:rescan" }] : []),
           { text: "❌ Batal", callback_data: "beli:cancel" },
         ],
@@ -2570,21 +2641,36 @@ async function commitBeliToServer(chatId, messageId, bst) {
   }
   await editMsg(chatId, messageId, "⏳ Menyimpan PO Pembelian Kain & menyinkronkan Gudang + Buku Hutang...");
   try {
-    const effRolls = getEffectiveRolls(bst);
+    const { isYard, hasMulti, effRolls, totalMeter, totalRp } = calcBeliTotals(bst);
+    const itemsPayload = hasMulti
+      ? bst.multiItems.map((it) => {
+          const rawArr = Array.isArray(it.rolls) ? it.rolls : [];
+          const mArr = isYard ? rawArr.map((v) => Math.round(Number(v) * 0.9144 * 100) / 100) : rawArr;
+          const hrgInput = Number(it.harga_satuan || bst.harga_meter || 0);
+          const hrgPerMeter = isYard && hrgInput > 0 ? Math.round((hrgInput / 0.9144) * 100) / 100 : hrgInput;
+          return {
+            nama_kain: it.nama_kain || bst.nama_kain || "KAIN",
+            warna: it.warna || "-",
+            harga_meter: hrgPerMeter,
+            roll_details: mArr.map((v) => String(v)),
+          };
+        })
+      : [
+          {
+            nama_kain: bst.nama_kain,
+            warna: bst.warna || "-",
+            harga_meter: isYard && Number(bst.harga_meter || 0) > 0 ? Math.round((Number(bst.harga_meter) / 0.9144) * 100) / 100 : Number(bst.harga_meter) || 0,
+            roll_details: effRolls.map((v) => String(v)),
+          },
+        ];
+
     const payload = {
       tanggal: bst.tanggal,
       supplier_id: Number(bst.supplier_id),
       status: bst.status || "Diterima",
       metode_pembayaran: bst.metode_pembayaran || "Tempo",
-      catatan: (bst.catatan || "Input via Bot Telegram") + (bst.convertYardToMeter ? " [Konversi Yard→Meter ×0.9144]" : ""),
-      items: [
-        {
-          nama_kain: bst.nama_kain,
-          warna: bst.warna || "-",
-          harga_meter: Number(bst.harga_meter) || 0,
-          roll_details: effRolls.map((v) => String(v)),
-        },
-      ],
+      catatan: (bst.catatan || "Input via Bot Telegram") + (isYard ? " [Konversi Yard→Meter ×0.9144]" : ""),
+      items: itemsPayload,
     };
     const res = await apiFetch("/api/pembelian", {
       method: "POST",
@@ -2597,9 +2683,9 @@ async function commitBeliToServer(chatId, messageId, bst) {
     apiCache.delete("/api/hutang");
     apiCache.delete("/api/hutang?includeUpah=true");
 
-    const totalMeter = Math.round(bst.rolls.reduce((s, v) => s + Number(v || 0), 0) * 100) / 100;
-    const totalRp = Math.round(totalMeter * (Number(bst.harga_meter) || 0));
     const uid = res?.uid || res?.po?.uid || "POK-BARU";
+    const finalTotal = Number(res?.total || totalRp || 0);
+    const kainDesc = hasMulti ? `${itemsPayload.length} Warna (${itemsPayload[0]?.nama_kain})` : `${bst.nama_kain} (${bst.warna || "-"})`;
 
     // Jika berasal dari Draft, hapus otomatis dari daftar draft setelah sukses simpan permanen
     if (bst.draftId) {
@@ -2613,10 +2699,11 @@ async function commitBeliToServer(chatId, messageId, bst) {
       `✅ <b>PEMBELIAN KAIN BERHASIL DISIMPAN KE APLIKASI!</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `• <b>No PO</b>       : <code>${escHtml(uid)}</code>\n` +
+        `• <b>Tanggal</b>     : ${escHtml(bst.tanggal)}\n` +
         `• <b>Supplier</b>    : ${escHtml(bst.supplier_nama)}\n` +
-        `• <b>Kain</b>        : ${escHtml(bst.nama_kain)} (${escHtml(bst.warna || "-")})\n` +
+        `• <b>Kain</b>        : ${escHtml(kainDesc)}\n` +
         `• <b>Roll Masuk</b>  : <b>${bst.rolls.length} Roll</b> (${totalMeter.toLocaleString("id-ID")} m)\n` +
-        `• <b>Total</b>       : <b>${fmtRp(totalRp)}</b> (${escHtml(bst.metode_pembayaran)})\n` +
+        `• <b>Total</b>       : <b>${fmtRp(finalTotal)}</b> (${escHtml(bst.metode_pembayaran)})\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `Stok Gudang Kain &amp; Buku Hutang sudah otomatis diperbarui real-time!`,
       {
@@ -5338,7 +5425,14 @@ async function handlePhotoMessage(msg, opts = {}) {
       `  "kain_id": number | null,\n` +
       `  "nama_kain": string | null,\n` +
       `  "harga_meter": number | null,\n` +
+      `  "harga_satuan": number | null,\n` +
+      `  "tanggal_nota": "YYYY-MM-DD" | null,\n` +
+      `  "supplier_nama_nota": string | null,\n` +
+      `  "grand_total_nota": number | null,\n` +
+      `  "status_pembayaran_nota": "Lunas" | "Tempo" | null,\n` +
+      `  "metode_pembayaran_nota": "Transfer Bank" | "Tunai" | "Tempo" | null,\n` +
       `  "satuan": "Meter" | "Yds",\n` +
+      `  "kain_items": [{ "nama_kain": string, "warna": string, "harga_satuan": number, "rolls": number[] }],\n` +
       `  "total_roll_nota": number | null,\n` +
       `  "total_qty_nota": number | null,\n` +
       `  "column_subtotals": [{ "from_no": number, "to_no": number, "subtotal": number }],\n` +
@@ -5377,7 +5471,8 @@ async function handlePhotoMessage(msg, opts = {}) {
       `- Jika ada angka yang dicoret/diganti, ambil angka revisinya dan tandai di "uncertain_rolls".\n` +
       `- SANGAT PENTING UNTUK AKURASI: Setiap roll yang tulisannya buram, tulisan tangan kurang jelas, terpotong, dilingkari, dicoret, atau meragukan (misal ragu antara 60/66 atau 92/82), WAJIB masukkan ke array "uncertain_rolls" dengan "index" (urutan 1-based di array rolls), "value", dan "reason" singkat bahasa Indonesia (misal "tulisan tangan buram", "angka dilingkari/dicoret").\n` +
       `- Ambil HANYA kolom panjang roll (Yds / Meter / Panjang), JANGAN ambil nomor urut, Lot, Grade, atau baris Ttl/Subtotal/Total Qty.\n` +
-      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak/tertulis di nota (misal "56 roll") dan total_qty_nota dari total Yds/Meter di nota untuk cross-check akurasi.`;
+      `- Ubah koma desimal jadi titik (misal 130,80 -> 130.8). Isi total_roll_nota dari angka jumlah roll yang tercetak/tertulis di nota (misal "56 roll") dan total_qty_nota dari total Yds/Meter di nota untuk cross-check akurasi.\n` +
+      `- WAJIB UNTUK NOTA PENJUALAN KAIN (seperti nota toko kain / invoice supplier): baca nama supplier di kop nota ke "supplier_nama_nota" (JANGAN paksa cocokkan ke supplier lain jika beda!), tanggal nota ke "tanggal_nota" (YYYY-MM-DD), harga per yard/meter ke "harga_satuan", grand total rupiah ke "grand_total_nota", serta jika ada tulisan LUNAS / TRANSFER / Sisa Bayar Rp 0 set "status_pembayaran_nota":"Lunas" & "metode_pembayaran_nota":"Transfer Bank" (atau "Tunai"). Jika nota memiliki beberapa baris warna/kain (misal "RAYON TWILL / WINE [100.5]", "RAYON TWILL / BLACK [126.9] [105.8]"), WAJIB isi "kain_items" per warna dengan daftar panjang tiap roll-nya!`;
 
     let { parsed, model: usedModel } = await callGeminiJson(
       [
@@ -5730,24 +5825,72 @@ async function handlePhotoMessage(msg, opts = {}) {
       return;
     }
 
-    const sup = suppliers.find((s) => Number(s.id) === Number(parsed.supplier_id)) || suppliers[0];
+    // Cocokkan supplier dari nota secara akurat (JANGAN asal jatuh ke suppliers[0] jika nama supplier di nota berbeda!)
+    const rawSupNota = String(parsed.supplier_nama_nota || parsed.supplier_nama || "").trim();
+    const matchedSup =
+      (parsed.supplier_id ? suppliers.find((s) => Number(s.id) === Number(parsed.supplier_id)) : null) ||
+      (rawSupNota
+        ? suppliers.find(
+            (s) =>
+              String(s.nama_supplier || "").toLowerCase() === rawSupNota.toLowerCase() ||
+              String(s.nama_supplier || "").toLowerCase().includes(rawSupNota.toLowerCase()) ||
+              rawSupNota.toLowerCase().includes(String(s.nama_supplier || "").toLowerCase())
+          )
+        : null);
+
+    // Bangun multi-item kain per warna jika nota memuat beberapa baris warna/item
+    const parsedMultiItems = Array.isArray(parsed.kain_items)
+      ? parsed.kain_items
+          .map((it) => {
+            const itRolls = (Array.isArray(it?.rolls) ? it.rolls : [])
+              .map((n) => Math.round(Number(n) * 100) / 100)
+              .filter((n) => Number.isFinite(n) && n > 0 && n <= 2000);
+            return {
+              nama_kain: String(it?.nama_kain || parsed.nama_kain || "").trim().toUpperCase(),
+              warna: String(it?.warna || "-").trim().toUpperCase(),
+              harga_satuan: Number(it?.harga_satuan || parsed.harga_satuan || parsed.harga_meter || 0),
+              rolls: itRolls,
+            };
+          })
+          .filter((it) => it.nama_kain && it.rolls.length > 0)
+      : [];
+
     const kain = master.allKain.find((k) => Number(k.id) === Number(parsed.kain_id));
+    const detectedHarga =
+      Number(parsed.harga_satuan || parsed.harga_meter || 0) ||
+      Number(parsedMultiItems[0]?.harga_satuan || 0) ||
+      Number(kain?.harga_beli || 0);
+    const detectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.tanggal_nota || ""))
+      ? String(parsed.tanggal_nota)
+      : getJakartaDateStr();
+    const isLunasNota = String(parsed.status_pembayaran_nota || "").toLowerCase() === "lunas";
+    const detectedMetode =
+      parsed.metode_pembayaran_nota === "Transfer Bank" || parsed.metode_pembayaran_nota === "Tunai"
+        ? parsed.metode_pembayaran_nota
+        : isLunasNota
+          ? "Transfer Bank"
+          : "Tempo";
+    const isYardNota = String(parsed.satuan || "").toLowerCase().startsWith("y");
+
     const bst = {
       step: "preview",
-      tanggal: getJakartaDateStr(),
-      supplier_id: sup?.id || null,
-      supplier_nama: sup?.nama_supplier || "",
-      nama_kain: kain?.nama_kain || parsed.nama_kain || "",
-      warna: kain?.warna || "-",
-      harga_meter: Number(parsed.harga_meter) || Number(kain?.harga_beli || 0),
-      metode_pembayaran: "Tempo",
+      tanggal: detectedDate,
+      supplier_id: matchedSup?.id || null,
+      supplier_nama: matchedSup?.nama_supplier || rawSupNota || "",
+      nama_kain: kain?.nama_kain || parsedMultiItems[0]?.nama_kain || String(parsed.nama_kain || "").trim().toUpperCase() || "",
+      warna: kain?.warna || parsedMultiItems[0]?.warna || "-",
+      harga_meter: detectedHarga,
+      convertYardToMeter: isYardNota,
+      metode_pembayaran: detectedMetode,
       status: "Diterima",
       rolls,
+      multiItems: parsedMultiItems.length > 1 ? parsedMultiItems : [],
+      notaGrandTotal: Number(parsed.grand_total_nota || 0),
       fromPhoto: true,
       rollWarnings: buildWarningsForOffset(0),
       notaTargetRolls: notaRoll || 0,
       notaTargetQty: notaQty || 0,
-      catatan: `Scan Foto Nota Telegram (${rolls.length} Roll)`,
+      catatan: `Scan Foto Nota Telegram (${rolls.length} Roll${rawSupNota ? ` · ${rawSupNota}` : ""})`,
       suppliers,
       kains: master.allKain,
       awaitingText: null,
@@ -6552,11 +6695,33 @@ async function handleMessage(msg) {
     const h = Number(text.replace(/[^0-9]/g, ""));
     if (h > 0) {
       bst.harga_meter = h;
+      if (Array.isArray(bst.multiItems) && bst.multiItems.length > 0) {
+        bst.multiItems = bst.multiItems.map((it) => ({ ...it, harga_satuan: h }));
+      }
       bst.awaitingText = null;
       await renderBeliPreview(chatId, null, bst, "preview");
       return;
     }
-    await sendMsg(chatId, "⚠️ Ketik angka harga per meter yang valid (contoh: <code>33000</code>).");
+    await sendMsg(chatId, "⚠️ Ketik angka harga satuan yang valid (contoh: <code>16750</code> atau <code>33000</code>).");
+    return;
+  }
+  if (bst?.awaitingText === "tgl") {
+    const m = text.match(/(\d{4}-\d{2}-\d{2})/);
+    if (!m) {
+      await sendMsg(chatId, "⚠️ Format tanggal harus <code>YYYY-MM-DD</code> (contoh: <code>2026-12-30</code>):");
+      return;
+    }
+    bst.tanggal = m[1];
+    bst.awaitingText = null;
+    await renderBeliPreview(chatId, null, bst, "preview");
+    return;
+  }
+  if (bst?.awaitingText === "editkain") {
+    const parts = text.split(/[\/|,]/).map((s) => s.trim()).filter(Boolean);
+    bst.nama_kain = (parts[0] || text).toUpperCase();
+    if (parts[1]) bst.warna = parts[1].toUpperCase();
+    bst.awaitingText = null;
+    await renderBeliPreview(chatId, null, bst, "preview");
     return;
   }
   if (bst?.awaitingText === "newkain") {
@@ -6641,27 +6806,31 @@ async function handleMessage(msg) {
   if (text === "/riwayat") return sendRiwayatCetak(chatId);
 
   if (text === "/status") {
-    const bridge = await getBridgeStatus();
-    if (!bridge) {
-      await sendMsg(chatId, `🔴 Print Bridge di <code>${escHtml(cfg.bridgeUrl)}</code> tidak merespons.`);
-    } else {
-      await sendMsg(
-        chatId,
-        `🟢 <b>Print Bridge Aktif</b>\n` +
-          `• Epson LQ-310 : <b>${escHtml(bridge.detectedLq310 || "Belum terdeteksi")}</b>\n` +
-          `• Zebra Label  : <b>${escHtml(bridge.detectedZebra || "Belum terdeteksi")}</b>\n` +
-          `• Chat ID Anda : <code>${chatId}</code>`,
-        {
-          inline_keyboard: [
-            [
-              { text: "🧪 Tes Cetak", callback_data: "cmd:tes" },
-              { text: "🧹 Bersihkan Antrean", callback_data: "cmd:reset" },
-            ],
-            [{ text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+    const [bridge, wa] = await Promise.all([getBridgeStatus(), getWaBridgeStatus()]);
+    const printLine = bridge
+      ? `🟢 <b>Print Bridge Aktif</b>\n• Epson LQ-310 : <b>${escHtml(bridge.detectedLq310 || "Belum terdeteksi")}</b>\n• Zebra Label  : <b>${escHtml(bridge.detectedZebra || "Belum terdeteksi")}</b>`
+      : `🔴 <b>Print Bridge Offline</b> (<code>${escHtml(cfg.bridgeUrl)}</code>)`;
+    const waLine = wa?.connected
+      ? `🟢 <b>WhatsApp Baileys</b> : Terhubung (<b>${escHtml(wa.user || wa.phone || "Aktif")}</b>)`
+      : wa
+        ? `🟡 <b>WhatsApp Baileys</b> : Hidup, belum scan QR`
+        : `🔴 <b>WhatsApp Baileys</b> : Offline (<code>${escHtml(cfg.waBridgeUrl)}</code>)`;
+    await sendMsg(
+      chatId,
+      `${printLine}\n${waLine}\n• Chat ID Anda : <code>${chatId}</code>`,
+      {
+        inline_keyboard: [
+          [
+            { text: "🧪 Tes Cetak", callback_data: "cmd:tes" },
+            { text: "🧹 Bersihkan Antrean", callback_data: "cmd:reset" },
           ],
-        }
-      );
-    }
+          [
+            { text: "📲 Atur WA Deadline", callback_data: "dl:settings" },
+            { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+          ],
+        ],
+      }
+    );
     return;
   }
 
@@ -7980,8 +8149,109 @@ async function handleCallback(cb) {
   if (data === "beli:togglepay") {
     const bst = beliSessions.get(chatId);
     if (!bst) return;
-    bst.metode_pembayaran = bst.metode_pembayaran === "Tempo" ? "Tunai" : "Tempo";
+    const order = ["Tempo", "Transfer Bank", "Tunai"];
+    const nextIdx = (order.indexOf(bst.metode_pembayaran) + 1) % order.length;
+    bst.metode_pembayaran = order[nextIdx];
     await renderBeliPreview(chatId, messageId, bst, "preview");
+    return;
+  }
+  if (data === "beli:createsup") {
+    const bst = beliSessions.get(chatId);
+    if (!bst || !bst.supplier_nama) return;
+    if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Hanya Owner yang dapat menambah supplier baru.");
+    try {
+      await apiFetch("/api/supplier", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nama_supplier: bst.supplier_nama, jenis_material: "Kain" }),
+      });
+      apiCache.delete("/api/supplier");
+      const freshSups = await apiFetch(`/api/supplier?_fresh=1&_t=${Date.now()}`);
+      const list = Array.isArray(freshSups) ? freshSups : [];
+      const created = list.find((s) => String(s.nama_supplier || "").toLowerCase() === String(bst.supplier_nama).toLowerCase());
+      if (created) {
+        bst.supplier_id = created.id;
+        bst.supplier_nama = created.nama_supplier;
+        bst.suppliers = list;
+      }
+      await renderBeliPreview(chatId, messageId, bst, "preview");
+    } catch (e) {
+      await sendMsg(chatId, `❌ Gagal menambah supplier baru: <code>${escHtml(e.message)}</code>`);
+    }
+    return;
+  }
+  if (data === "beli:picksup") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const sups = Array.isArray(bst.suppliers) ? bst.suppliers : [];
+    const rows = [];
+    for (let i = 0; i < sups.length; i += 2) {
+      rows.push(
+        sups.slice(i, i + 2).map((s) => ({
+          text: `${Number(s.id) === Number(bst.supplier_id) ? "✅ " : ""}${s.nama_supplier.slice(0, 22)}`,
+          callback_data: `beli:setsup:${s.id}`,
+        }))
+      );
+    }
+    rows.push([{ text: "⬅️ Kembali ke Preview", callback_data: "beli:preview" }]);
+    await editMsg(chatId, messageId, "🏭 <b>PILIH SUPPLIER PEMBELIAN KAIN:</b>", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("beli:setsup:")) {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const sid = Number(data.slice(12));
+    const sup = (bst.suppliers || []).find((s) => Number(s.id) === sid);
+    if (sup) {
+      bst.supplier_id = sup.id;
+      bst.supplier_nama = sup.nama_supplier;
+    }
+    await renderBeliPreview(chatId, messageId, bst, "preview");
+    return;
+  }
+  if (data === "beli:pickkain") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const kains = Array.isArray(bst.kains) ? bst.kains.slice(0, 14) : [];
+    const rows = [];
+    for (let i = 0; i < kains.length; i += 2) {
+      rows.push(
+        kains.slice(i, i + 2).map((k) => ({
+          text: `${k.nama_kain.slice(0, 16)}${k.warna && k.warna !== "-" ? ` (${k.warna.slice(0, 6)})` : ""}`,
+          callback_data: `beli:setkain:${k.id}`,
+        }))
+      );
+    }
+    rows.push([{ text: "✍️ Ketik Nama Kain & Warna Manual", callback_data: "beli:typekain" }]);
+    rows.push([{ text: "⬅️ Kembali ke Preview", callback_data: "beli:preview" }]);
+    await editMsg(chatId, messageId, "🧵 <b>PILIH KAIN DARI KATALOG ATAU KETIK BARU:</b>", { inline_keyboard: rows });
+    return;
+  }
+  if (data.startsWith("beli:setkain:")) {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    const kid = Number(data.slice(13));
+    const k = (bst.kains || []).find((x) => Number(x.id) === kid);
+    if (k) {
+      bst.nama_kain = k.nama_kain;
+      bst.warna = k.warna || "-";
+      if (!bst.harga_meter && Number(k.harga_beli || 0) > 0) bst.harga_meter = Number(k.harga_beli);
+    }
+    await renderBeliPreview(chatId, messageId, bst, "preview");
+    return;
+  }
+  if (data === "beli:typekain") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.awaitingText = "editkain";
+    await sendMsg(chatId, "✍️ Ketik <b>Nama Kain</b> (atau <code>Nama Kain / Warna</code>, contoh: <code>RAYON TWILL / WINE</code>):");
+    return;
+  }
+  if (data === "beli:edittgl") {
+    const bst = beliSessions.get(chatId);
+    if (!bst) return;
+    bst.awaitingText = "tgl";
+    await sendMsg(chatId, `📅 Ketik tanggal nota (format <code>YYYY-MM-DD</code>, saat ini <code>${escHtml(bst.tanggal)}</code>):`);
     return;
   }
   if (data === "beli:preview") {
