@@ -355,6 +355,18 @@ export async function POST(req: NextRequest) {
   }
 
   writeData(data);
+  const poVendor = (data.vendors || []).find((v: any) => Number(v.id) === Number(newPo.vendorId));
+  emitEvent("poCreated", {
+    po_id: newPo.id,
+    no_po: newPo.noPo || "",
+    vendor_id: Number(newPo.vendorId || 0),
+    vendor_nama: poVendor?.nama || "",
+    vendor_kontak: poVendor?.kontak || "",
+    vendor_tipe: poVendor?.tipe || "cmt",
+    model: newPo.model || "",
+    jumlah: Number(newPo.jumlahTerbit || 0),
+    target_selesai: newPo.target_selesai || null,
+  });
   return NextResponse.json(newPo);
 }
 
@@ -366,11 +378,17 @@ export async function PATCH(req: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: "ID PO wajib diisi" }, { status: 400 });
     }
+    if (target_selesai !== undefined && target_selesai !== null && String(target_selesai).trim() !== "") {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(target_selesai).trim().slice(0, 10))) {
+        return NextResponse.json({ error: "Format target_selesai harus YYYY-MM-DD" }, { status: 400 });
+      }
+    }
     const data = readData();
     const po = (data.po_produksi || []).find((p: any) => String(p.id) === String(id));
     if (!po) {
       return NextResponse.json({ error: "PO tidak ditemukan" }, { status: 404 });
     }
+    const oldTarget = po.target_selesai || null;
     if (catatan !== undefined) {
       po.catatan = String(catatan || "");
     }
@@ -380,9 +398,16 @@ export async function PATCH(req: NextRequest) {
     }
     writeData(data);
     if (deadlineSync) {
+      const poVendor = (data.vendors || []).find((v: any) => Number(v.id) === Number(po.vendorId));
       emitEvent("poUpdated", {
         po_id: Number(id),
         no_po: po.noPo || "",
+        vendor_id: Number(po.vendorId || 0),
+        vendor_nama: poVendor?.nama || "",
+        vendor_kontak: poVendor?.kontak || "",
+        model: po.model || "",
+        jumlah: Number(po.jumlahTerbit || 0),
+        old_target_selesai: oldTarget,
         target_selesai: po.target_selesai || null,
         updated_transfers: deadlineSync.updatedTransfers,
         updated_pemotongan: deadlineSync.updatedPemotongan,

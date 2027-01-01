@@ -54,6 +54,7 @@ function readBotSettings() {
         waSentLog: s?.waSentLog && typeof s.waSentLog === "object" ? s.waSentLog : {},
         heartbeatUrl: String(s?.heartbeatUrl || "").trim(),
         monitorEnabled: s?.monitorEnabled !== false,
+        waAutoNotifyEvents: s?.waAutoNotifyEvents === true,
       };
     }
   } catch {}
@@ -66,6 +67,7 @@ function readBotSettings() {
     waSentLog: {},
     heartbeatUrl: "",
     monitorEnabled: true,
+    waAutoNotifyEvents: false,
   };
 }
 
@@ -376,6 +378,19 @@ async function answerCb(callbackQueryId, text = "") {
   });
 }
 
+async function sendCsvDocument(chatId, filename, csvContent, caption = "") {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  if (caption) {
+    form.append("caption", caption);
+    form.append("parse_mode", "HTML");
+  }
+  const bomCsv = "\uFEFF" + String(csvContent || "");
+  form.append("document", new Blob([bomCsv], { type: "text/csv;charset=utf-8" }), filename);
+  const res = await fetch(`${TG_API}/sendDocument`, { method: "POST", body: form });
+  return res.json().catch(() => ({ ok: false }));
+}
+
 async function registerBotCommands() {
   await tgCall("setMyCommands", {
     commands: [
@@ -400,11 +415,13 @@ async function registerBotCommands() {
       { command: "terima", description: "Catat penerimaan pembayaran piutang grosir" },
       { command: "keluar", description: "Catat biaya pengeluaran operasional" },
       { command: "acc", description: "ACC / Tolak laporan progres CMT & Washing" },
+      { command: "minta", description: "ACC / Tolak permohonan Minta Kerjaan CMT" },
       { command: "washing", description: "Atur pembagian warna barang masuk Washing" },
       { command: "label", description: "Cetak label barcode ke printer Zebra" },
       { command: "deadline", description: "Cek & pengingat WA otomatis PO mendekati deadline" },
       { command: "gaji", description: "Rekap gaji Tukang Potong, semua Vendor & Kasbon" },
       { command: "kasbon", description: "Catat / edit / cicil piutang kasbon karyawan" },
+      { command: "export", description: "Export laporan Excel (.csv) Gaji, Kain, Hutang & Kasbon" },
       { command: "piutang", description: "Piutang pelanggan grosir & escrow marketplace" },
       { command: "retur", description: "Daftar retur marketplace & online" },
       { command: "riwayat", description: "Riwayat cetak terakhir dari bot" },
@@ -566,6 +583,9 @@ const settingsAwaitingTime = new Set(); // Menunggu input jam custom HH:MM untuk
 const settingsAwaitingDeadline = new Map(); // chatId -> "days" | "watime"
 const settingsAwaitingHeartbeat = new Set(); // Menunggu input URL Healthchecks.io / Cloud Heartbeat
 const kasbonSessions = new Map(); // Sesi catat / edit / cicil Piutang & Kasbon Karyawan
+const poDeadlineSessions = new Map(); // Sesi ubah tanggal target deadline PO (+ validasi & WA)
+const reqTolakSessions = new Map(); // Sesi alasan tolak permohonan Minta Kerjaan CMT
+const waPendingPayload = new Map(); // id -> { phone, vendor, title, text } untuk konfirmasi YES/NO kirim WA
 const inFlightPrints = new Set(); // Anti double-click / double-print lock
 
 function findLastPrintRecord(docCode) {
@@ -1590,6 +1610,7 @@ async function previewExistingPoJahit(chatId, messageId, poId) {
             { text: prevPrint ? "⚠️ YES, CETAK ULANG (COPY)" : "✅ YES, CETAK 1× SEKARANG", callback_data: `printpo_yes:${po.id}` },
             { text: "❌ NO, BATAL", callback_data: "popg:aktif:0" },
           ],
+          ...(isOwner(chatId) ? [[{ text: "📅 Ubah Target Selesai PO Ini", callback_data: `podl:edit:${po.id}` }]] : []),
         ],
       }
     );
@@ -2133,10 +2154,13 @@ async function sendSubMenuHub(chatId, messageId, hubKey) {
         ],
         [
           { text: "✅ ACC Laporan CMT", callback_data: "cmd:acc" },
-          { text: "🎨 Bagi Warna Washing", callback_data: "cmd:washing" },
+          { text: "📥 Minta Kerjaan CMT", callback_data: "req:list" },
         ],
         [
+          { text: "🎨 Bagi Warna Washing", callback_data: "cmd:washing" },
           { text: "✂️ Tukang Potong", callback_data: "tkpg:0" },
+        ],
+        [
           { text: "🏭 Beban CMT", callback_data: "cmtpg:0" },
         ],
         [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
@@ -2197,6 +2221,7 @@ async function sendSubMenuHub(chatId, messageId, hubKey) {
         ],
         [
           { text: "↩️ Retur Online", callback_data: "retpg:0" },
+          { text: "📊 Export Excel (.csv)", callback_data: "exp:menu" },
         ],
         [{ text: "⬅️ Kembali ke Menu Utama", callback_data: "cmd:menu" }],
       ],
@@ -3587,23 +3612,28 @@ async function buildDeadlineReport(forceFresh = true, daysOverride = null) {
   const overdue = [];
   const near = [];
   const safe = [];
+  const stalled = []; // PO Macet: progres 0% (belum dimulai) & umur >= 3 hari atau sisa <= 10 hari
 
   for (const p of active) {
     const dl = String(p.target_selesai || p.deadline || "").slice(0, 10);
-    if (!dl || !/^\d{4}-\d{2}-\d{2}$/.test(dl)) continue;
-    const dlMs = new Date(`${dl}T00:00:00+07:00`).getTime();
-    const diffDays = Math.round((dlMs - todayMs) / 86400000);
+    const createdStr = String(p.tanggal || p.createdAt || "").slice(0, 10);
+    const createdMs = /^\d{4}-\d{2}-\d{2}$/.test(createdStr) ? new Date(`${createdStr}T00:00:00+07:00`).getTime() : todayMs;
+    const ageDays = Math.max(0, Math.round((todayMs - createdMs) / 86400000));
     const vendorObj = master.vendorList.find((v) => Number(v.id) === Number(p.vendorId ?? p.vendor_id));
     const vNama = vendorObj?.nama || p.vendor_nama || "-";
     const vKontak = String(vendorObj?.kontak || vendorObj?.no_wa || vendorObj?.telepon || "").trim();
     const vTipe = String(vendorObj?.tipe || "CMT").toUpperCase();
     const tot = Number(p.jumlahTerbit ?? p.total_pcs ?? p.jumlah ?? 0);
     const done = Number(p.totalDisetujui ?? p.jumlah_selesai ?? 0);
+    const reported = Number(p.totalDilaporkan ?? done);
     const sisaPcs = Math.max(0, tot - done);
     const pctCmt = Number(p.pctDisetujui ?? (tot > 0 ? Math.round((done / tot) * 100) : 0));
     const pctWash = Number(p.pctWashing ?? 0);
     const pctWashAcc = Number(p.pctWashingACC ?? 0);
     const tahap = pctWash > 0 && pctWashAcc < 100 ? `Washing (${pctWashAcc}%)` : `Jahit CMT (${pctCmt}%)`;
+    const hasDl = Boolean(dl && /^\d{4}-\d{2}-\d{2}$/.test(dl));
+    const dlMs = hasDl ? new Date(`${dl}T00:00:00+07:00`).getTime() : null;
+    const diffDays = dlMs !== null ? Math.round((dlMs - todayMs) / 86400000) : 999;
 
     const item = {
       id: p.id,
@@ -3613,13 +3643,19 @@ async function buildDeadlineReport(forceFresh = true, daysOverride = null) {
       vendorKontak: vKontak,
       vendorTipe: vTipe,
       model: p.model || p.nama_barang || "-",
-      dl,
+      dl: hasDl ? dl : "-",
       diffDays,
+      ageDays,
       sisaPcs,
       tot,
       tahap,
     };
 
+    if (reported === 0 && done === 0 && tot > 0 && (ageDays >= 3 || (hasDl && diffDays <= 10))) {
+      stalled.push(item);
+    }
+
+    if (!hasDl) continue;
     if (diffDays < 0) overdue.push(item);
     else if (diffDays <= daysBefore) near.push(item);
     else safe.push(item);
@@ -3628,8 +3664,9 @@ async function buildDeadlineReport(forceFresh = true, daysOverride = null) {
   overdue.sort((a, b) => a.diffDays - b.diffDays);
   near.sort((a, b) => a.diffDays - b.diffDays);
   safe.sort((a, b) => a.diffDays - b.diffDays);
+  stalled.sort((a, b) => a.diffDays - b.diffDays);
 
-  return { todayStr, daysBefore, overdue, near, safe, totalActive: active.length };
+  return { todayStr, daysBefore, overdue, near, safe, stalled, totalActive: active.length };
 }
 
 async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = false) {
@@ -3681,6 +3718,20 @@ async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = fals
     if (rep.overdue.length === 0 && rep.near.length === 0) {
       body += `🟢 <b>Semua PO aktif aman!</b> Tidak ada PO yang lewat atau mendekati deadline (H-${rep.daysBefore}).\n\n`;
     }
+    if (rep.stalled.length > 0) {
+      body +=
+        `🚨 <b>PO MACET / BELUM DIMULAI 0% (${rep.stalled.length} PO):</b>\n` +
+        rep.stalled
+          .slice(0, 6)
+          .map(
+            (x) =>
+              `• <code>${escHtml(x.noPo)}</code> · <b>${escHtml(x.vendor)}</b> (${fmtNum(x.tot)} pcs · ${escHtml(x.model)})\n` +
+              `  └ Umur ${x.ageDays}h · Progres <b>0%</b> · Target: <b>${escHtml(x.dl)}</b>${x.diffDays < 900 ? ` (Sisa ${x.diffDays}h)` : ""}`
+          )
+          .join("\n") +
+        (rep.stalled.length > 6 ? `\n<i>...dan ${rep.stalled.length - 6} PO 0% lainnya.</i>` : "") +
+        `\n\n`;
+    }
     if (rep.safe.length > 0) {
       const nextClosest = rep.safe[0];
       body += `🟢 <b>PO Aman (&gt; H-${rep.daysBefore}):</b> ${rep.safe.length} PO · Terdekat: <code>${escHtml(nextClosest.noPo)}</code> (${escHtml(nextClosest.vendor)}, H-${nextClosest.diffDays} · ${nextClosest.dl})`;
@@ -3691,15 +3742,20 @@ async function sendDeadlineReminder(chatId, messageId = null, isAutoAlert = fals
     if (urgentAll.length > 0 && isOwner(chatId)) {
       kbRows.push([{ text: `📲 Kirim WA Pengingat (${urgentAll.length} PO) — Preview`, callback_data: "dl:wa:ask" }]);
     }
+    if (rep.stalled.length > 0 && isOwner(chatId)) {
+      kbRows.push([{ text: `🚨 Follow-up WA PO Macet 0% (${rep.stalled.length} PO) — Preview`, callback_data: "dl:stalled:ask" }]);
+    }
     if (isOwner(chatId)) {
       kbRows.push([{ text: `⚙️ Atur H-${rep.daysBefore} & Jadwal WA Auto`, callback_data: "dl:settings" }]);
     }
-    const urgent = urgentAll.slice(0, 4);
-    for (let i = 0; i < urgent.length; i += 2) {
+    const editablePos = [...urgentAll, ...rep.stalled, ...rep.safe]
+      .filter((x, idx, arr) => arr.findIndex((y) => y.id === x.id) === idx)
+      .slice(0, 4);
+    for (let i = 0; i < editablePos.length; i += 2) {
       kbRows.push(
-        urgent.slice(i, i + 2).map((u) => ({
-          text: `🖨️ Cetak ${u.noPo}`,
-          callback_data: `printpo:${u.id}`,
+        editablePos.slice(i, i + 2).map((u) => ({
+          text: `📅 Ubah Target ${u.noPo}`,
+          callback_data: `podl:edit:${u.id}`,
         }))
       );
     }
@@ -3736,6 +3792,7 @@ async function sendDeadlineSettings(chatId, messageId = null) {
     `• Ambang Pengingat : <b>H-${bset.deadlineDaysBefore}</b> sebelum target selesai\n` +
     `• Kirim WA Otomatis : <b>${bset.waAutoEnabled ? "✅ AKTIF (ON)" : "⏸️ NONAKTIF (OFF)"}</b>\n` +
     `• Jam Kirim WA Auto : <b>${escHtml(bset.waAutoTime)} WIB</b> (anti-spam max 1×/PO/hari)\n` +
+    `• Auto WA Event PO/Gaji: <b>${bset.waAutoNotifyEvents ? "✅ AKTIF (ON)" : "⏸️ MANUAL PREVIEW (OFF)"}</b>\n` +
     `• Status WA Bridge  : ${waText}\n\n` +
     `Pilih ambang hari pengingat (H-N) atau jadwal WA otomatis:`;
 
@@ -3754,6 +3811,10 @@ async function sendDeadlineSettings(chatId, messageId = null) {
       {
         text: bset.waAutoEnabled ? "⏸️ Matikan WA Auto" : "▶️ Aktifkan WA Auto",
         callback_data: "dl:watoggle",
+      },
+      {
+        text: bset.waAutoNotifyEvents ? "🔔 Auto WA PO/Gaji: ON" : "🔕 Auto WA PO/Gaji: OFF",
+        callback_data: "dl:waevtoggle",
       },
     ],
     ["08:00", "09:00", "16:00"].map((jam) => ({
@@ -3906,6 +3967,448 @@ async function executeWaDeadlineBlast(chatId, messageId = null, isAuto = false) 
     const kb = { inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
     if (messageId) await editMsg(chatId, messageId, summary, kb);
     else await sendMsg(chatId, summary, kb);
+  }
+}
+
+// ── 3a-2. 🚨 FOLLOW-UP WA PO MACET (0% / BELUM DIMULAI) — PREVIEW + YES/NO ──
+function formatWaStalledText(vendorName, items) {
+  const lines = [
+    `Halo *${vendorName}*,`,
+    `Kami memantau ada PO yang sudah diserahkan namun progresnya masih *0% (belum dimulai)*:\n`,
+  ];
+  for (const x of items) {
+    lines.push(
+      `• *${x.noPo}* — ${x.model} (${fmtNum(x.tot)} pcs)`,
+      `  Diserahkan ${x.ageDays} hari lalu · Target selesai: *${x.dl}*`
+    );
+  }
+  lines.push(
+    `\nMohon konfirmasi kapan mulai dikerjakan atau kendala di lapangan ya 🙏`,
+    `_Sistem ERP Konveksi_`
+  );
+  return lines.join("\n");
+}
+
+async function renderStalledWaPreview(chatId, messageId) {
+  if (!isOwner(chatId)) return;
+  const [rep, waStatus] = await Promise.all([buildDeadlineReport(true), getWaBridgeStatus()]);
+  const byVendor = new Map();
+  for (const x of rep.stalled) {
+    const key = `${x.vendorId ?? x.vendor}`;
+    if (!byVendor.has(key)) byVendor.set(key, { vendor: x.vendor, kontak: x.vendorKontak, items: [] });
+    byVendor.get(key).items.push(x);
+  }
+  const groups = [...byVendor.values()];
+  const ready = groups.filter((g) => g.kontak);
+  if (ready.length === 0) {
+    return editMsg(chatId, messageId, "⚠️ Tidak ada PO macet 0% dengan nomor WA vendor yang terdaftar.", {
+      inline_keyboard: [[{ text: "⬅️ Kembali ke Deadline", callback_data: "cmd:deadline" }]],
+    });
+  }
+  const sample = formatWaStalledText(ready[0].vendor, ready[0].items);
+  const body =
+    `🚨 <b>PREVIEW FOLLOW-UP WA PO MACET (0% / BELUM DIMULAI)</b>\n` +
+    `Status Baileys: ${waStatus?.connected ? "🟢 <b>Terhubung</b>" : "🔴 <b>Offline</b>"}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    ready.map((g) => `• <b>${escHtml(g.vendor)}</b> (<code>${escHtml(g.kontak)}</code>) — ${g.items.map((x) => x.noPo).join(", ")}`).join("\n") +
+    `\n\n📝 <b>Contoh Pesan WA:</b>\n<pre>${escHtml(sample.slice(0, 650))}</pre>\n\n` +
+    `Konfirmasi kirim follow-up WA ke <b>${ready.length} vendor</b>?`;
+  const kbRows = waStatus?.connected
+    ? [[{ text: `✅ YES, KIRIM FOLLOW-UP (${ready.length} Vendor)`, callback_data: "dl:stalled:send" }, { text: "❌ NO, BATAL", callback_data: "cmd:deadline" }]]
+    : [[{ text: "⬅️ Kembali ke Deadline", callback_data: "cmd:deadline" }]];
+  await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+}
+
+async function executeStalledWaBlast(chatId, messageId) {
+  const rep = await buildDeadlineReport(true);
+  const byVendor = new Map();
+  for (const x of rep.stalled) {
+    if (!x.vendorKontak) continue;
+    const key = `${x.vendorId ?? x.vendor}`;
+    if (!byVendor.has(key)) byVendor.set(key, { vendor: x.vendor, kontak: x.vendorKontak, items: [] });
+    byVendor.get(key).items.push(x);
+  }
+  const ready = [...byVendor.values()];
+  await editMsg(chatId, messageId, `⏳ Mengirim follow-up WA PO Macet ke <b>${ready.length} vendor</b>...`);
+  const results = [];
+  for (let i = 0; i < ready.length; i++) {
+    const g = ready[i];
+    try {
+      await sendWaMessage(g.kontak, formatWaStalledText(g.vendor, g.items));
+      results.push(`✅ <b>${escHtml(g.vendor)}</b> (${escHtml(g.kontak)}) · ${g.items.length} PO`);
+    } catch (e) {
+      results.push(`❌ <b>${escHtml(g.vendor)}</b>: <code>${escHtml(e.message)}</code>`);
+    }
+    if (i < ready.length - 1) await new Promise((r) => setTimeout(r, 2500));
+  }
+  await editMsg(
+    chatId,
+    messageId,
+    `✅ <b>HASIL FOLLOW-UP WA PO MACET (0%)</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${results.join("\n")}`,
+    { inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
+  );
+}
+
+// ── 3a-3. 📅 UBAH TARGET DEADLINE PO LANGSUNG DARI TELEGRAM (+ VALIDASI + CASCADE + WA) ──
+function addDaysToDateStr(baseDateStr, days) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(baseDateStr || "")) ? new Date(`${baseDateStr}T00:00:00+07:00`) : new Date();
+  d.setDate(d.getDate() + Number(days || 0));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+async function startEditPoDeadline(chatId, messageId, poId) {
+  if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Hanya Owner yang dapat mengubah tanggal target PO.");
+  const master = await fetchMasterData(true);
+  const po = master.poList.find((p) => String(p.id) === String(poId));
+  if (!po) return editMsg(chatId, messageId, "⚠️ PO tidak ditemukan.");
+  const vendor = master.vendorList.find((v) => Number(v.id) === Number(po.vendorId ?? po.vendor_id));
+  const curTarget = String(po.target_selesai || po.deadline || "").slice(0, 10) || getJakartaDateStr();
+  const st = {
+    poId: Number(po.id),
+    noPo: po.noPo || `PO-${po.id}`,
+    model: po.model || "-",
+    jumlah: Number(po.jumlahTerbit || 0),
+    vendorNama: vendor?.nama || po.vendor_nama || "-",
+    vendorKontak: String(vendor?.kontak || "").trim(),
+    oldTarget: curTarget,
+    newTarget: "",
+    awaitingText: "newdate",
+  };
+  poDeadlineSessions.set(chatId, st);
+
+  const d3 = addDaysToDateStr(curTarget, 3);
+  const d7 = addDaysToDateStr(curTarget, 7);
+  const d14 = addDaysToDateStr(curTarget, 14);
+  const body =
+    `📅 <b>UBAH TARGET SELESAI PO: <code>${escHtml(st.noPo)}</code></b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• Vendor CMT    : <b>${escHtml(st.vendorNama)}</b>${st.vendorKontak ? ` (📱 ${escHtml(st.vendorKontak)})` : ""}\n` +
+    `• Model / Qty   : <b>${escHtml(st.model)}</b> (${fmtNum(st.jumlah)} pcs)\n` +
+    `• Target Saat Ini: <b>${escHtml(st.oldTarget)}</b>\n\n` +
+    `Pilih perpanjangan cepat di bawah atau <b>ketik tanggal baru</b> format <code>YYYY-MM-DD</code> (contoh: <code>2027-01-20</code>):`;
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: `+3 Hari (${d3})`, callback_data: `podl:pick:${d3}` },
+        { text: `+7 Hari (${d7})`, callback_data: `podl:pick:${d7}` },
+      ],
+      [{ text: `+14 Hari (${d14})`, callback_data: `podl:pick:${d14}` }],
+      [{ text: "❌ Batal", callback_data: "podl:cancel" }],
+    ],
+  };
+  if (messageId) await editMsg(chatId, messageId, body, kb);
+  else await sendMsg(chatId, body, kb);
+}
+
+async function renderPoDeadlinePreview(chatId, messageId, st) {
+  const today = getJakartaDateStr();
+  const isPast = st.newTarget < today;
+  const warnPast = isPast ? `\n⚠️ <b>PERINGATAN:</b> Tanggal <code>${escHtml(st.newTarget)}</code> sudah lewat hari ini (${today})! Pastikan bukan salah ketik.` : "";
+  const body =
+    `📅 <b>PREVIEW PERUBAHAN TARGET DEADLINE PO</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `• No PO        : <code>${escHtml(st.noPo)}</code> (${escHtml(st.model)})\n` +
+    `• Vendor CMT   : <b>${escHtml(st.vendorNama)}</b>\n` +
+    `• Target Lama  : <s>${escHtml(st.oldTarget)}</s>\n` +
+    `• <b>Target Baru</b>  : <b>${escHtml(st.newTarget)}</b>${warnPast}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🔄 <i>Perubahan otomatis sinkron ke: Daftar SPK, Alur Produksi, SPK Potong, dan Portal CMT!</i>\n\n` +
+    `Konfirmasi simpan perubahan target ini?`;
+  const kbRows = [];
+  if (st.vendorKontak) {
+    kbRows.push([{ text: "✅ YES, UBAH & KABARI WA VENDOR", callback_data: "podl:commit:wa" }]);
+  }
+  kbRows.push([
+    { text: "✅ YES, UBAH SAJA (Tanpa WA)", callback_data: "podl:commit:nowa" },
+    { text: "❌ NO, BATAL", callback_data: "podl:cancel" },
+  ]);
+  if (messageId) await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
+  else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+}
+
+async function commitPoDeadline(chatId, messageId, sendWa) {
+  const st = poDeadlineSessions.get(chatId);
+  if (!st || !st.newTarget) return editMsg(chatId, messageId, "⚠️ Sesi ubah deadline sudah kedaluwarsa.");
+  await editMsg(chatId, messageId, `⏳ Menyimpan target baru <b>${escHtml(st.newTarget)}</b> & menyinkronkan Portal CMT...`);
+  try {
+    const res = await apiFetch("/api/po-produksi", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: st.poId, target_selesai: st.newTarget, sync_pemotongan: true }),
+    });
+    apiCache.clear();
+    let waNote = "";
+    if (sendWa && st.vendorKontak) {
+      try {
+        const waMsg =
+          `Halo *${st.vendorNama}*,\n` +
+          `Ada pembaruan jadwal target selesai untuk PO *${st.noPo}* (${st.model} · ${fmtNum(st.jumlah)} pcs):\n\n` +
+          `• Target Lama: ~${st.oldTarget}~\n` +
+          `• *Target Baru: ${st.newTarget}*\n\n` +
+          `Jadwal di Portal Mitra Anda sudah otomatis diperbarui. Terima kasih 🙏`;
+        await sendWaMessage(st.vendorKontak, waMsg);
+        waNote = `\n📲 <i>Notifikasi WhatsApp terkirim ke ${escHtml(st.vendorNama)} (${escHtml(st.vendorKontak)}).</i>`;
+      } catch (e) {
+        waNote = `\n⚠️ <i>Target tersimpan, namun gagal kirim WA: ${escHtml(e.message)}</i>`;
+      }
+    }
+    poDeadlineSessions.delete(chatId);
+    const syncInfo = res?.deadlineSync;
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>TARGET DEADLINE <code>${escHtml(st.noPo)}</code> BERHASIL DIUBAH!</b>\n` +
+        `• Target Baru : <b>${escHtml(st.newTarget)}</b> (sebelumnya ${escHtml(st.oldTarget)})\n` +
+        `• Sinkronisasi: PO + ${Number(syncInfo?.updatedTransfers || 0)} Transfer + ${syncInfo?.updatedPemotongan ? "SPK Potong" : "Portal CMT"}` +
+        waNote,
+      { inline_keyboard: [[{ text: "⏰ Cek Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal mengubah target deadline: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+// ── 3a-4. 📲 QUEUE & PREVIEW KIRIM WA EVENT (PO BARU / SLIP GAJI / TARGET) ──
+function registerWaPending(payload) {
+  const key = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  waPendingPayload.set(key, payload);
+  if (waPendingPayload.size > 40) {
+    const firstKey = waPendingPayload.keys().next().value;
+    if (firstKey) waPendingPayload.delete(firstKey);
+  }
+  return key;
+}
+
+async function renderWaSinglePreview(chatId, messageId, key) {
+  const p = waPendingPayload.get(key);
+  if (!p) return editMsg(chatId, messageId, "⚠️ Preview WA sudah kedaluwarsa.");
+  const body =
+    `📲 <b>PREVIEW KIRIM WHATSAPP: ${escHtml(p.title)}</b>\n` +
+    `• Tujuan: <b>${escHtml(p.vendor)}</b> (<code>${escHtml(p.phone)}</code>)\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `<pre>${escHtml(p.text)}</pre>\n\n` +
+    `Konfirmasi kirim pesan WhatsApp ini sekarang?`;
+  await editMsg(chatId, messageId, body, {
+    inline_keyboard: [
+      [
+        { text: "✅ YES, KIRIM WA SEKARANG", callback_data: `wasend:do:${key}` },
+        { text: "❌ NO, BATAL", callback_data: "cmd:menu" },
+      ],
+    ],
+  });
+}
+
+async function executeWaSingleSend(chatId, messageId, key) {
+  const p = waPendingPayload.get(key);
+  if (!p) return editMsg(chatId, messageId, "⚠️ Sesi kirim WA sudah kedaluwarsa.");
+  await editMsg(chatId, messageId, `⏳ Mengirim WhatsApp ke <b>${escHtml(p.vendor)}</b>...`);
+  try {
+    await sendWaMessage(p.phone, p.text);
+    waPendingPayload.delete(key);
+    await editMsg(
+      chatId,
+      messageId,
+      `✅ <b>WHATSAPP TERKIRIM!</b>\n• Tujuan: <b>${escHtml(p.vendor)}</b> (<code>${escHtml(p.phone)}</code>)\n• Perihal: ${escHtml(p.title)}`,
+      { inline_keyboard: [[{ text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
+    );
+  } catch (e) {
+    await editMsg(chatId, messageId, `❌ Gagal kirim WA: <code>${escHtml(e.message)}</code>`);
+  }
+}
+
+// ── 3a-5. 📥 ACC / TOLAK PERMOHONAN MINTA KERJAAN CMT (/minta — Anti Double-Click + Validasi) ──
+async function sendVendorRequestList(chatId, messageId = null) {
+  if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Persetujuan Minta Kerjaan CMT khusus Owner.");
+  let msgId = messageId;
+  if (!msgId) {
+    const m = await sendMsg(chatId, "⏳ Memuat permohonan Minta Kerjaan CMT yang menunggu ACC...");
+    msgId = m?.result?.message_id;
+  }
+  try {
+    const [reqRes, master] = await Promise.all([
+      apiFetch(`/api/cmt-request?_fresh=1&_t=${Date.now()}`),
+      fetchMasterData(true),
+    ]);
+    const list = (Array.isArray(reqRes) ? reqRes : []).filter((r) => r.status === "Pending" || r.status === "Sebagian Dipenuhi");
+    if (list.length === 0) {
+      const txt = "🟢 <b>Tidak ada permohonan Minta Kerjaan CMT yang menunggu persetujuan saat ini.</b>";
+      const kb = { inline_keyboard: [[{ text: "🔄 Refresh", callback_data: "req:list" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
+      if (msgId) await editMsg(chatId, msgId, txt, kb);
+      else await sendMsg(chatId, txt, kb);
+      return;
+    }
+
+    let body = `📥 <b>PERMOHONAN MINTA KERJAAN CMT (${list.length} Pending)</b>\n━━━━━━━━━━━━━━━━━━━━━━\n`;
+    const kbRows = [];
+    for (const r of list.slice(0, 6)) {
+      const v = master.vendorList.find((x) => Number(x.id) === Number(r.vendor_id));
+      const vNama = v?.nama || r.vendor_nama || `Vendor #${r.vendor_id}`;
+      const dispBadge = r.is_dispensasi ? ` ⚠️ <b>DISPENSASI (${r.progress_at_request ?? 0}% / Target ${r.target_pct_at_request ?? 70}%)</b>` : "";
+      body +=
+        `• <b>#${r.id} · ${escHtml(vNama)}</b>${dispBadge}\n` +
+        `  ├ Meminta: <b>${fmtNum(r.total_request || 0)} pcs</b> (Dipenuhi: ${fmtNum(r.total_dipenuhi || 0)} pcs)\n` +
+        `  └ Catatan: <i>${escHtml(r.catatan || "-")}</i>\n\n`;
+      kbRows.push([
+        { text: `✅ ACC #${r.id} (${vNama.slice(0, 12)})`, callback_data: `req:ask:acc:${r.id}` },
+        { text: `❌ Tolak #${r.id}`, callback_data: `req:ask:tolak:${r.id}` },
+      ]);
+    }
+    kbRows.push([{ text: "🔄 Refresh", callback_data: "req:list" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]);
+    if (msgId) await editMsg(chatId, msgId, body, { inline_keyboard: kbRows });
+    else await sendMsg(chatId, body, { inline_keyboard: kbRows });
+  } catch (e) {
+    const err = `❌ Gagal memuat permohonan Minta Kerjaan: <code>${escHtml(e.message)}</code>`;
+    if (msgId) await editMsg(chatId, msgId, err);
+    else await sendMsg(chatId, err);
+  }
+}
+
+async function askVendorRequestAction(chatId, messageId, action, reqId) {
+  if (!isOwner(chatId)) return;
+  if (action === "acc") {
+    await editMsg(
+      chatId,
+      messageId,
+      `⚠️ <b>KONFIRMASI SETUJUI PERMOHONAN #${escHtml(reqId)}</b>\n` +
+        `Status permohonan akan diubah menjadi <b>Disetujui</b> &amp; langsung tersinkron ke Portal CMT dan Web Admin.\n\nLanjutkan?`,
+      {
+        inline_keyboard: [
+          [
+            { text: "✅ YES, SETUJUI SEKARANG", callback_data: `req:do:acc:${reqId}` },
+            { text: "❌ NO, BATAL", callback_data: "req:list" },
+          ],
+        ],
+      }
+    );
+    return;
+  }
+  await editMsg(
+    chatId,
+    messageId,
+    `❌ <b>TOLAK PERMOHONAN MINTA KERJAAN #${escHtml(reqId)}</b>\nPilih alasan penolakan (akan langsung tampil di Portal CMT):`,
+    {
+      inline_keyboard: [
+        [{ text: "1️⃣ Progres PO aktif belum tercapai", callback_data: `req:tolak:${reqId}:progres` }],
+        [{ text: "2️⃣ Stok kain sedang dialihkan / habis", callback_data: `req:tolak:${reqId}:stok` }],
+        [{ text: "✍️ Ketik Alasan Penolakan Custom", callback_data: `req:tolak:${reqId}:custom` }],
+        [{ text: "⬅️ Kembali", callback_data: "req:list" }],
+      ],
+    }
+  );
+}
+
+async function commitVendorRequestAction(chatId, messageId, action, reqId, reason = "") {
+  try {
+    const payload =
+      action === "acc"
+        ? { id: Number(reqId), status: "Disetujui" }
+        : { id: Number(reqId), status: "Ditolak", alasan_tolak: reason || "Permohonan belum dapat disetujui saat ini." };
+    await apiFetch("/api/cmt-request", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    apiCache.clear();
+    await editMsg(
+      chatId,
+      messageId,
+      action === "acc"
+        ? `✅ <b>Permohonan #${escHtml(reqId)} DISETUJUI!</b>\nStatus Portal CMT &amp; Alur Produksi Web sudah diperbarui real-time.`
+        : `❌ <b>Permohonan #${escHtml(reqId)} DITOLAK.</b>\nAlasan: <i>${escHtml(payload.alasan_tolak)}</i>`,
+      { inline_keyboard: [[{ text: "📥 Cek Permohonan Lain", callback_data: "req:list" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
+    );
+  } catch (e) {
+    await editMsg(
+      chatId,
+      messageId,
+      `⚠️ <b>Gagal memproses #${escHtml(reqId)}:</b> <code>${escHtml(e.message)}</code>\n<i>(Kemungkinan sudah diproses di Web — data tetap aman dari duplikasi!)</i>`,
+      { inline_keyboard: [[{ text: "🔄 Refresh Daftar", callback_data: "req:list" }]] }
+    );
+  }
+}
+
+// ── 3a-6. 📊 EXPORT LAPORAN EXCEL (.CSV) INSTAN KE CHAT TELEGRAM (/export) ──
+async function sendExportMenu(chatId, messageId = null) {
+  if (!isOwner(chatId)) return sendMsg(chatId, "🔒 Export laporan khusus Owner.");
+  const body =
+    `📊 <b>EXPORT LAPORAN EXCEL (.CSV) REAL-TIME</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `Pilih laporan yang ingin diunduh (langsung bisa dibuka di Excel / Google Sheets / HP):`;
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: "💵 Export Gaji Tukang & Vendor", callback_data: "exp:gaji" },
+        { text: "💳 Export Piutang / Kasbon", callback_data: "exp:kasbon" },
+      ],
+      [
+        { text: "🧵 Export Stok Kain & Roll", callback_data: "exp:kain" },
+        { text: "💰 Export Buku Hutang", callback_data: "exp:hutang" },
+      ],
+      [{ text: "⬅️ Kembali ke Laporan", callback_data: "hub:laporan" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
+    ],
+  };
+  if (messageId) await editMsg(chatId, messageId, body, kb);
+  else await sendMsg(chatId, body, kb);
+}
+
+function csvCell(v) {
+  const s = String(v ?? "");
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+async function executeCsvExport(chatId, messageId, kind) {
+  if (!isOwner(chatId)) return;
+  const today = getJakartaDateStr();
+  if (messageId) await editMsg(chatId, messageId, `⏳ Menyusun file Excel (.csv) <b>${escHtml(kind.toUpperCase())}</b> dari data live...`);
+  try {
+    let filename = `konveksi-${kind}-${today}.csv`;
+    let rows = [];
+    let caption = "";
+
+    if (kind === "gaji") {
+      const res = await apiFetch(`/api/gaji-rekap?_fresh=1&_t=${Date.now()}`);
+      rows.push(["Tipe", "Kode", "Nama", "Total Pcs", "Total Hak Upah (Rp)", "Sudah Dibayar (Rp)", "Sisa Hak (Rp)", "Kasbon Aktif (Rp)", "Siap Cair Bersih (Rp)"]);
+      for (const t of res?.tukangPotong || []) {
+        rows.push(["TUKANG POTONG", t.kode, t.nama, t.totalPcs, t.totalBruto, t.totalSudahDibayar || 0, t.sisaHakGaji ?? t.totalBruto, t.kasbonAktif, t.gajiBersih]);
+      }
+      for (const v of res?.vendors || []) {
+        rows.push([v.tipe, v.kode, v.nama, v.totalPcsSelesai, v.totalHakUpah, v.totalDibayar, v.sisaHak, v.kasbonAktif, v.siapCairBersih]);
+      }
+      caption = `💵 <b>Export Rekap Gaji Tukang &amp; Vendor</b> (${today})`;
+    } else if (kind === "kasbon") {
+      const res = await apiFetch(`/api/piutang-karyawan?_fresh=1&_t=${Date.now()}`);
+      rows.push(["ID", "Tanggal", "Tipe Akun", "Nama Akun", "Nominal (Rp)", "Dibayar (Rp)", "Sisa (Rp)", "Status", "Keterangan"]);
+      for (const it of res?.items || []) {
+        rows.push([it.id, it.tanggal, it.tipe_akun, it.nama_akun, it.nominal, it.jumlah_dibayar, it.sisa, it.status, it.keterangan]);
+      }
+      caption = `💳 <b>Export Piutang / Kasbon Karyawan</b> (${today})`;
+    } else if (kind === "kain") {
+      const master = await fetchMasterData(true);
+      rows.push(["ID", "Nama Kain", "Warna", "Harga/m (Rp)", "Stok Meter", "Jumlah Roll Tersedia"]);
+      for (const k of master.allKain || []) {
+        const availRolls = (Array.isArray(k.roll_list) ? k.roll_list : []).filter((r) => String(r.status || "Tersedia") === "Tersedia").length;
+        rows.push([k.id, k.nama_kain, k.warna || "-", k.harga_beli || 0, Math.round(Number(k.stok_meter || 0) * 100) / 100, availRolls]);
+      }
+      caption = `🧵 <b>Export Stok Kain &amp; Roll</b> (${today})`;
+    } else if (kind === "hutang") {
+      const res = await apiFetch(`/api/hutang?includeUpah=true&_fresh=1&_t=${Date.now()}`);
+      rows.push(["Supplier", "Jumlah PO Aktif", "Total Tagihan (Rp)", "Sudah Dibayar (Rp)", "Sisa Hutang (Rp)"]);
+      for (const s of res?.rekapSupplier || []) {
+        rows.push([s.supplier_nama, s.jumlah_po || 0, s.total_tagihan || 0, s.total_dibayar || 0, s.sisa_hutang || 0]);
+      }
+      caption = `💰 <b>Export Rekap Buku Hutang Supplier</b> (${today})`;
+    }
+
+    const csvText = rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+    await sendCsvDocument(chatId, filename, csvText, caption);
+    if (messageId) await sendExportMenu(chatId, messageId);
+  } catch (e) {
+    const err = `❌ Gagal export CSV: <code>${escHtml(e.message)}</code>`;
+    if (messageId) await editMsg(chatId, messageId, err);
+    else await sendMsg(chatId, err);
   }
 }
 
@@ -4123,6 +4626,7 @@ async function renderGajiPayPreview(chatId, messageId, entityType, entityId, use
       netTransfer,
       jumlahPcs: totalPcs,
       kasbonAktif: kasbon,
+      kontak: String(obj.kontak || "").trim(),
     });
 
     const body =
@@ -4177,6 +4681,23 @@ async function commitGajiPay(chatId, messageId) {
       }),
     });
     gajiPaySessions.delete(chatId);
+    const kbRows = [];
+    if (st.kontak) {
+      const slipText =
+        `Halo *${st.nama}*,\n` +
+        `Berikut bukti pencairan upah / gaji dari *Konveksi* (${getJakartaDateStr()}):\n\n` +
+        `• Total Upah     : *${fmtRp(st.totalGaji)}* (${fmtNum(st.jumlahPcs)} pcs)\n` +
+        (st.potongKasbon > 0
+          ? `• Potong Kasbon  : *-${fmtRp(st.potongKasbon)}*\n• *Transfer Bersih : ${fmtRp(st.netTransfer)}*\n`
+          : `• *Transfer Bersih : ${fmtRp(st.totalGaji)}*\n`) +
+        `\nTerima kasih atas kerja samanya 🙏`;
+      const waKey = registerWaPending({ phone: st.kontak, vendor: st.nama, title: `Slip Gaji ${st.nama}`, text: slipText });
+      kbRows.push([{ text: `📲 Kirim Slip Gaji ke WA ${st.nama.slice(0, 16)}`, callback_data: `wasend:ask:${waKey}` }]);
+    }
+    kbRows.push([
+      { text: "💵 Rekap Gaji", callback_data: st.entityType === "tukang_potong" ? "gaji:tukang" : "gaji:vendor" },
+      { text: "📋 Menu Utama", callback_data: "cmd:menu" },
+    ]);
     await editMsg(
       chatId,
       messageId,
@@ -4185,11 +4706,7 @@ async function commitGajiPay(chatId, messageId) {
         `• Gaji Dicairkan : <b>${fmtRp(st.totalGaji)}</b>\n` +
         (st.potongKasbon > 0 ? `• Potong Kasbon  : <b>-${fmtRp(st.potongKasbon)}</b>\n• Transfer Bersih: <b>${fmtRp(st.netTransfer)}</b>\n` : "") +
         `\n🔄 <i>Laporan Produksi &amp; Penggajian (/laporan-spk) serta Buku Piutang (/piutang) sudah tersinkron otomatis!</i>`,
-      {
-        inline_keyboard: [
-          [{ text: "💵 Rekap Gaji", callback_data: st.entityType === "tukang_potong" ? "gaji:tukang" : "gaji:vendor" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }],
-        ],
-      }
+      { inline_keyboard: kbRows }
     );
   } catch (e) {
     await editMsg(chatId, messageId, `❌ Gagal mencatat pembayaran gaji: <code>${escHtml(e.message)}</code>`);
@@ -6248,9 +6765,92 @@ function startRealtimeEventWatcher() {
                 for (const cid of cfg.allowedChatIds) {
                   await sendMsg(
                     cid,
-                    `📥 <b>PERMINTAAN STOK VENDOR</b>\n• Vendor: <b>${escHtml(d.vendor_nama || "Vendor")}</b>\n• PO: <code>${escHtml(d.no_po || "-")}</code>\n• Meminta: <b>${fmtNum(d.total || d.total_request || 0)} pcs</b>${dispTag}`,
-                    { inline_keyboard: [[{ text: "🏭 Cek Beban CMT", callback_data: "cmtpg:0" }, { text: "🔄 Alur Produksi", callback_data: "alurpg:0" }]] }
+                    `📥 <b>PERMINTAAN STOK VENDOR (#${d.id})</b>\n• Vendor: <b>${escHtml(d.vendor_nama || "Vendor")}</b>\n• PO: <code>${escHtml(d.no_po || "-")}</code>\n• Meminta: <b>${fmtNum(d.total || d.total_request || 0)} pcs</b>${dispTag}`,
+                    {
+                      inline_keyboard: [
+                        ...(isOwner(cid) && d.id
+                          ? [[{ text: `✅ ACC #${d.id}`, callback_data: `req:ask:acc:${d.id}` }, { text: `❌ Tolak #${d.id}`, callback_data: `req:ask:tolak:${d.id}` }]]
+                          : []),
+                        [{ text: "🏭 Cek Beban CMT", callback_data: "cmtpg:0" }, { text: "🔄 Alur Produksi", callback_data: "alurpg:0" }],
+                      ],
+                    }
                   );
+                }
+              } catch {}
+            } else if (currentEvent === "poCreated") {
+              try {
+                const d = JSON.parse(payloadStr);
+                const bset = readBotSettings();
+                const portalPath = String(d.vendor_tipe || "cmt").toLowerCase() === "washing" ? "washing" : "cmt";
+                const portalLink = d.vendor_id ? `${cfg.appUrl}/${portalPath}/${d.vendor_id}` : cfg.appUrl;
+                const waText =
+                  `Halo *${d.vendor_nama || "Mitra"}*,\n` +
+                  `PO baru telah diterbitkan untuk Anda:\n\n` +
+                  `• No PO : *${d.no_po || "-"}*\n` +
+                  `• Model : *${d.model || "-"}* (${fmtNum(d.jumlah || 0)} pcs)\n` +
+                  `• Target Selesai : *${d.target_selesai || "-"}*\n` +
+                  `• Portal Mitra : ${portalLink}\n\n` +
+                  `Silakan cek detail size & mulai pengerjaan di Portal Mitra ya 🙏`;
+                let autoSent = false;
+                if (bset.waAutoNotifyEvents && d.vendor_kontak) {
+                  try {
+                    await sendWaMessage(d.vendor_kontak, waText);
+                    autoSent = true;
+                  } catch {}
+                }
+                const waKey = !autoSent && d.vendor_kontak
+                  ? registerWaPending({ phone: d.vendor_kontak, vendor: d.vendor_nama || "Vendor", title: `PO Baru ${d.no_po}`, text: waText })
+                  : null;
+                for (const cid of getOwnerChatIds()) {
+                  await sendMsg(
+                    cid,
+                    `🆕 <b>PO BARU DITERBITKAN: <code>${escHtml(d.no_po || "-")}</code></b>\n` +
+                      `• Vendor : <b>${escHtml(d.vendor_nama || "-")}</b>\n` +
+                      `• Model  : <b>${escHtml(d.model || "-")}</b> (${fmtNum(d.jumlah || 0)} pcs)\n` +
+                      `• Target : <b>${escHtml(d.target_selesai || "-")}</b>` +
+                      (autoSent ? `\n📲 <i>Detail PO otomatis terkirim ke WA ${escHtml(d.vendor_nama)}.</i>` : ""),
+                    waKey ? { inline_keyboard: [[{ text: `📲 Kirim Detail PO ke WA ${String(d.vendor_nama || "").slice(0, 14)}`, callback_data: `wasend:ask:${waKey}` }]] } : undefined
+                  );
+                }
+              } catch {}
+            } else if (currentEvent === "poUpdated") {
+              try {
+                const d = JSON.parse(payloadStr);
+                if (!d.target_selesai || d.old_target_selesai === d.target_selesai) continue;
+                const bset = readBotSettings();
+                const waText =
+                  `Halo *${d.vendor_nama || "Mitra"}*,\n` +
+                  `Jadwal target selesai PO *${d.no_po || "-"}* (${d.model || "-"}) telah diperbarui:\n\n` +
+                  `• Target Baru: *${d.target_selesai}*\n\n` +
+                  `Jadwal di Portal Mitra Anda sudah otomatis diperbarui 🙏`;
+                let autoSent = false;
+                if (bset.waAutoNotifyEvents && d.vendor_kontak) {
+                  try {
+                    await sendWaMessage(d.vendor_kontak, waText);
+                    autoSent = true;
+                  } catch {}
+                }
+                if (autoSent) {
+                  for (const cid of getOwnerChatIds()) {
+                    await sendMsg(cid, `📲 Perubahan target <code>${escHtml(d.no_po)}</code> (→ <b>${escHtml(d.target_selesai)}</b>) otomatis dikirim ke WA <b>${escHtml(d.vendor_nama)}</b>.`);
+                  }
+                }
+              } catch {}
+            } else if (currentEvent === "salaryPaid") {
+              try {
+                const d = JSON.parse(payloadStr);
+                const bset = readBotSettings();
+                if (!d.kontak) continue;
+                const slipText =
+                  `Halo *${d.vendor_nama || "Mitra"}*,\n` +
+                  `Pencairan upah / gaji telah dicatat (${getJakartaDateStr()}):\n\n` +
+                  `• Total Upah : *${fmtRp(d.total || 0)}*\n` +
+                  (Number(d.potongKasbon || 0) > 0
+                    ? `• Potong Kasbon : *-${fmtRp(d.potongKasbon)}*\n• *Transfer Bersih : ${fmtRp(d.netTransfer ?? d.total)}*\n`
+                    : `• *Transfer Bersih : ${fmtRp(d.total || 0)}*\n`) +
+                  `• Metode : ${d.metode || "Transfer Bank"}\n\nTerima kasih 🙏`;
+                if (bset.waAutoNotifyEvents) {
+                  await sendWaMessage(d.kontak, slipText).catch(() => {});
                 }
               } catch {}
             } else if (currentEvent === "vendorWorking") {
@@ -6312,10 +6912,43 @@ async function handleMessage(msg) {
     settingsAwaitingTime.delete(chatId);
     settingsAwaitingDeadline.delete(chatId);
     settingsAwaitingHeartbeat.delete(chatId);
-    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions, kasbonSessions]) {
+    reqTolakSessions.delete(chatId);
+    for (const mp of [sessions, beliSessions, paySessions, washSessions, opexSessions, rcvSessions, labelSessions, spkDraftSessions, kasbonSessions, poDeadlineSessions]) {
       const s = mp.get(chatId);
       if (s && s.awaitingText) s.awaitingText = null;
     }
+  }
+
+  // Input teks tanggal baru YYYY-MM-DD untuk Ubah Target Deadline PO
+  const pdl = poDeadlineSessions.get(chatId);
+  if (pdl?.awaitingText === "newdate") {
+    const m = text.trim().match(/^(\d{4}-\d{2}-\d{2})$/);
+    if (!m) {
+      await sendMsg(chatId, "⚠️ Format tanggal harus <code>YYYY-MM-DD</code> (contoh: <code>2027-01-20</code>):");
+      return;
+    }
+    if (m[1] === pdl.oldTarget) {
+      await sendMsg(chatId, `⚠️ Tanggal <code>${m[1]}</code> sama persis dengan target saat ini. Ketik tanggal yang berbeda:`);
+      return;
+    }
+    pdl.newTarget = m[1];
+    pdl.awaitingText = null;
+    await renderPoDeadlinePreview(chatId, null, pdl);
+    return;
+  }
+
+  // Input teks alasan penolakan custom untuk Minta Kerjaan CMT
+  if (reqTolakSessions.has(chatId)) {
+    const reqId = reqTolakSessions.get(chatId);
+    const reason = text.trim();
+    if (reason.length < 3) {
+      await sendMsg(chatId, "⚠️ Ketik alasan penolakan minimal 3 huruf:");
+      return;
+    }
+    reqTolakSessions.delete(chatId);
+    const m = await sendMsg(chatId, "⏳ Memproses penolakan permohonan...");
+    await commitVendorRequestAction(chatId, m?.result?.message_id, "tolak", reqId, reason);
+    return;
   }
 
   // Input URL Cloud Heartbeat (Healthchecks.io) untuk deteksi PC Server mati / internet putus
@@ -6813,6 +7446,8 @@ async function handleMessage(msg) {
   if (text === "/terima") return isOwner(chatId) ? startTerimaPiutang(chatId, null) : ownerOnlyDeny();
   if (text === "/keluar") return isOwner(chatId) ? startOpexWizard(chatId, null) : ownerOnlyDeny();
   if (text === "/acc") return isOwner(chatId) ? sendAccPendingList(chatId, null) : ownerOnlyDeny();
+  if (text === "/minta") return isOwner(chatId) ? sendVendorRequestList(chatId, null) : ownerOnlyDeny();
+  if (text === "/export") return isOwner(chatId) ? sendExportMenu(chatId, null) : ownerOnlyDeny();
   if (text === "/washing") return sendWashingList(chatId, null);
   if (text === "/label") return startLabelZebra(chatId, null);
   if (text === "/deadline") return sendDeadlineReminder(chatId, null, false);
@@ -7901,6 +8536,71 @@ async function handleCallback(cb) {
     const cur = readBotSettings();
     writeBotSettings({ waAutoEnabled: !cur.waAutoEnabled });
     return sendDeadlineSettings(chatId, messageId);
+  }
+  if (data === "dl:waevtoggle") {
+    if (!isOwner(chatId)) return;
+    const cur = readBotSettings();
+    writeBotSettings({ waAutoNotifyEvents: !cur.waAutoNotifyEvents });
+    return sendDeadlineSettings(chatId, messageId);
+  }
+  if (data === "dl:stalled:ask") return renderStalledWaPreview(chatId, messageId);
+  if (data === "dl:stalled:send") {
+    if (!isOwner(chatId)) return;
+    return executeStalledWaBlast(chatId, messageId);
+  }
+
+  // ── Callbacks Ubah Target Deadline PO ──
+  if (data === "podl:cancel") {
+    poDeadlineSessions.delete(chatId);
+    return editMsg(chatId, messageId, "❌ Perubahan target deadline PO dibatalkan.", {
+      inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]],
+    });
+  }
+  if (data.startsWith("podl:edit:")) {
+    return startEditPoDeadline(chatId, messageId, Number(data.slice(10)));
+  }
+  if (data.startsWith("podl:pick:")) {
+    const pdl = poDeadlineSessions.get(chatId);
+    if (!pdl) return;
+    pdl.newTarget = data.slice(10);
+    pdl.awaitingText = null;
+    return renderPoDeadlinePreview(chatId, messageId, pdl);
+  }
+  if (data === "podl:commit:wa") return commitPoDeadline(chatId, messageId, true);
+  if (data === "podl:commit:nowa") return commitPoDeadline(chatId, messageId, false);
+
+  // ── Callbacks Kirim WA Event (Slip Gaji / PO Baru) ──
+  if (data.startsWith("wasend:ask:")) return renderWaSinglePreview(chatId, messageId, data.slice(11));
+  if (data.startsWith("wasend:do:")) return executeWaSingleSend(chatId, messageId, data.slice(10));
+
+  // ── Callbacks ACC / Tolak Minta Kerjaan CMT (/minta) ──
+  if (data === "req:list") return sendVendorRequestList(chatId, messageId);
+  if (data.startsWith("req:ask:")) {
+    const [, , act, rid] = data.split(":");
+    return askVendorRequestAction(chatId, messageId, act, rid);
+  }
+  if (data.startsWith("req:do:")) {
+    const [, , act, rid] = data.split(":");
+    return commitVendorRequestAction(chatId, messageId, act, rid);
+  }
+  if (data.startsWith("req:tolak:")) {
+    const [, , rid, kind] = data.split(":");
+    if (kind === "custom") {
+      reqTolakSessions.set(chatId, rid);
+      await sendMsg(chatId, `✍️ Ketik alasan penolakan untuk permohonan <b>#${escHtml(rid)}</b>:`);
+      return;
+    }
+    const reason =
+      kind === "progres"
+        ? "Progres PO aktif belum mencapai target minimal. Selesaikan PO berjalan terlebih dahulu."
+        : "Stok kain untuk batch ini sedang dialihkan / sudah habis.";
+    return commitVendorRequestAction(chatId, messageId, "tolak", rid, reason);
+  }
+
+  // ── Callbacks Export Laporan Excel (.csv) ──
+  if (data === "exp:menu") return sendExportMenu(chatId, messageId);
+  if (data === "exp:gaji" || data === "exp:kasbon" || data === "exp:kain" || data === "exp:hutang") {
+    return executeCsvExport(chatId, messageId, data.slice(4));
   }
   if (data === "dl:days:custom") {
     if (!isOwner(chatId)) return;

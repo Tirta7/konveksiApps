@@ -214,6 +214,7 @@ export async function POST(req: NextRequest) {
       vendor_id: isTukangPotong ? null : Number(parsedCmtId),
       tukang_potong_id: resolvedTukangId,
       vendor_nama: targetName,
+      kontak: isTukangPotong ? (tukangObj?.kontak || "") : (vendor?.kontak || ""),
       po_id: parsedPoId,
       no_po: resolvedNoPo,
       total: grossAmt,

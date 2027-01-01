@@ -226,8 +226,8 @@ export async function PUT(req: Request) {
   if (total_request !== undefined && (r.status !== "Pending" || Number(r.total_dipenuhi || 0) > 0)) {
     return NextResponse.json({ code: "STALE", error: `Permintaan sudah diproses admin (status: ${r.status}).` }, { status: 409 });
   }
-  // Admin menolak permintaan yang sudah selesai/ditolak
-  if (status === "Ditolak" && !OPEN_REQUEST.has(r.status)) {
+  // Admin memproses permintaan yang sudah selesai/ditolak -> cegah double-click / race condition Web vs Telegram!
+  if ((status === "Ditolak" || status === "Disetujui" || status === "Selesai") && !OPEN_REQUEST.has(r.status)) {
     return NextResponse.json({ code: "STALE", error: `Permintaan sudah berstatus ${r.status}.` }, { status: 409 });
   }
 
