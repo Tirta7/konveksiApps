@@ -52,9 +52,11 @@ function readBotSettings() {
         waAutoEnabled: Boolean(s?.waAutoEnabled),
         waAutoTime: /^\d{2}:\d{2}$/.test(String(s?.waAutoTime || "")) ? String(s.waAutoTime) : "08:00",
         waSentLog: s?.waSentLog && typeof s.waSentLog === "object" ? s.waSentLog : {},
+        waStalledSentLog: s?.waStalledSentLog && typeof s.waStalledSentLog === "object" ? s.waStalledSentLog : {},
         heartbeatUrl: String(s?.heartbeatUrl || "").trim(),
         monitorEnabled: s?.monitorEnabled !== false,
         waAutoNotifyEvents: s?.waAutoNotifyEvents === true,
+        waAutoStalledEnabled: s?.waAutoStalledEnabled !== false,
       };
     }
   } catch {}
@@ -65,9 +67,11 @@ function readBotSettings() {
     waAutoEnabled: false,
     waAutoTime: "08:00",
     waSentLog: {},
+    waStalledSentLog: {},
     heartbeatUrl: "",
     monitorEnabled: true,
     waAutoNotifyEvents: false,
+    waAutoStalledEnabled: true,
   };
 }
 
@@ -3792,6 +3796,7 @@ async function sendDeadlineSettings(chatId, messageId = null) {
     `• Ambang Pengingat : <b>H-${bset.deadlineDaysBefore}</b> sebelum target selesai\n` +
     `• Kirim WA Otomatis : <b>${bset.waAutoEnabled ? "✅ AKTIF (ON)" : "⏸️ NONAKTIF (OFF)"}</b>\n` +
     `• Jam Kirim WA Auto : <b>${escHtml(bset.waAutoTime)} WIB</b> (anti-spam max 1×/PO/hari)\n` +
+    `• Auto Follow-up 0% : <b>${bset.waAutoStalledEnabled ? "✅ AKTIF (ON)" : "⏸️ NONAKTIF (OFF)"}</b>\n` +
     `• Auto WA Event PO/Gaji: <b>${bset.waAutoNotifyEvents ? "✅ AKTIF (ON)" : "⏸️ MANUAL PREVIEW (OFF)"}</b>\n` +
     `• Status WA Bridge  : ${waText}\n\n` +
     `Pilih ambang hari pengingat (H-N) atau jadwal WA otomatis:`;
@@ -3812,6 +3817,12 @@ async function sendDeadlineSettings(chatId, messageId = null) {
         text: bset.waAutoEnabled ? "⏸️ Matikan WA Auto" : "▶️ Aktifkan WA Auto",
         callback_data: "dl:watoggle",
       },
+      {
+        text: bset.waAutoStalledEnabled ? "🚨 Auto Follow-up 0%: ON" : "🚨 Auto Follow-up 0%: OFF",
+        callback_data: "dl:wastalledtoggle",
+      },
+    ],
+    [
       {
         text: bset.waAutoNotifyEvents ? "🔔 Auto WA PO/Gaji: ON" : "🔕 Auto WA PO/Gaji: OFF",
         callback_data: "dl:waevtoggle",
@@ -4019,34 +4030,59 @@ async function renderStalledWaPreview(chatId, messageId) {
   await editMsg(chatId, messageId, body, { inline_keyboard: kbRows });
 }
 
-async function executeStalledWaBlast(chatId, messageId) {
+async function executeStalledWaBlast(chatId, messageId = null, isAuto = false) {
+  const waStatus = await getWaBridgeStatus();
+  if (!waStatus?.connected) {
+    if (!isAuto && chatId) {
+      const err = `🔴 <b>WA Bridge (Baileys) belum terhubung!</b>`;
+      if (messageId) await editMsg(chatId, messageId, err);
+      else await sendMsg(chatId, err);
+    }
+    return;
+  }
   const rep = await buildDeadlineReport(true);
+  const bset = readBotSettings();
+  const today = rep.todayStr;
+  const sentToday = new Set(Array.isArray(bset.waStalledSentLog?.[today]) ? bset.waStalledSentLog[today] : []);
   const byVendor = new Map();
   for (const x of rep.stalled) {
     if (!x.vendorKontak) continue;
+    if (isAuto && sentToday.has(x.noPo)) continue;
     const key = `${x.vendorId ?? x.vendor}`;
     if (!byVendor.has(key)) byVendor.set(key, { vendor: x.vendor, kontak: x.vendorKontak, items: [] });
     byVendor.get(key).items.push(x);
   }
   const ready = [...byVendor.values()];
-  await editMsg(chatId, messageId, `⏳ Mengirim follow-up WA PO Macet ke <b>${ready.length} vendor</b>...`);
+  if (ready.length === 0) {
+    if (!isAuto && chatId && messageId) {
+      await editMsg(chatId, messageId, "ℹ️ Tidak ada PO macet 0% yang perlu di-follow-up saat ini.");
+    }
+    return;
+  }
+  if (!isAuto && messageId) {
+    await editMsg(chatId, messageId, `⏳ Mengirim follow-up WA PO Macet ke <b>${ready.length} vendor</b>...`);
+  }
   const results = [];
   for (let i = 0; i < ready.length; i++) {
     const g = ready[i];
     try {
       await sendWaMessage(g.kontak, formatWaStalledText(g.vendor, g.items));
+      for (const it of g.items) sentToday.add(it.noPo);
       results.push(`✅ <b>${escHtml(g.vendor)}</b> (${escHtml(g.kontak)}) · ${g.items.length} PO`);
     } catch (e) {
       results.push(`❌ <b>${escHtml(g.vendor)}</b>: <code>${escHtml(e.message)}</code>`);
     }
     if (i < ready.length - 1) await new Promise((r) => setTimeout(r, 2500));
   }
-  await editMsg(
-    chatId,
-    messageId,
-    `✅ <b>HASIL FOLLOW-UP WA PO MACET (0%)</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${results.join("\n")}`,
-    { inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] }
-  );
+  writeBotSettings({ waStalledSentLog: { [today]: [...sentToday] } });
+  const summary =
+    `${isAuto ? "🤖 <b>LAPORAN AUTO FOLLOW-UP WA PO MACET (0%)</b>" : "✅ <b>HASIL FOLLOW-UP WA PO MACET (0%)</b>"}\n` +
+    `Tanggal: <b>${today}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${results.join("\n")}`;
+  if (chatId) {
+    const kb = { inline_keyboard: [[{ text: "⏰ Kembali ke Deadline", callback_data: "cmd:deadline" }, { text: "📋 Menu Utama", callback_data: "cmd:menu" }]] };
+    if (messageId) await editMsg(chatId, messageId, summary, kb);
+    else await sendMsg(chatId, summary, kb);
+  }
 }
 
 // ── 3a-3. 📅 UBAH TARGET DEADLINE PO LANGSUNG DARI TELEGRAM (+ VALIDASI + CASCADE + WA) ──
@@ -8543,6 +8579,12 @@ async function handleCallback(cb) {
     writeBotSettings({ waAutoNotifyEvents: !cur.waAutoNotifyEvents });
     return sendDeadlineSettings(chatId, messageId);
   }
+  if (data === "dl:wastalledtoggle") {
+    if (!isOwner(chatId)) return;
+    const cur = readBotSettings();
+    writeBotSettings({ waAutoStalledEnabled: !cur.waAutoStalledEnabled });
+    return sendDeadlineSettings(chatId, messageId);
+  }
   if (data === "dl:stalled:ask") return renderStalledWaPreview(chatId, messageId);
   if (data === "dl:stalled:send") {
     if (!isOwner(chatId)) return;
@@ -9584,8 +9626,8 @@ async function poll() {
         }
       }
       const bset = readBotSettings();
-      // Pengingat WA Otomatis (Baileys) ke Vendor sesuai jam & H-N dinamis
-      if (bset.waAutoEnabled && bset.waAutoTime) {
+      // Pengingat WA Otomatis (Baileys) ke Vendor sesuai jam & H-N dinamis + Auto Follow-up PO Macet (0%)
+      if ((bset.waAutoEnabled || bset.waAutoStalledEnabled) && bset.waAutoTime) {
         const [waH, waM] = bset.waAutoTime.split(":").map(Number);
         const curMinTotal = Number(hourStr) * 60 + Number(minStr);
         const waMinTotal = waH * 60 + waM;
@@ -9594,7 +9636,12 @@ async function poll() {
         if (isWaSlot && lastAutoAlertSlot !== waSlotKey) {
           lastAutoAlertSlot = waSlotKey;
           const ownerCid = cfg.allowedChatIds.find((c) => isOwner(c)) || cfg.allowedChatIds[0];
-          await executeWaDeadlineBlast(ownerCid, null, true);
+          if (bset.waAutoEnabled) {
+            await executeWaDeadlineBlast(ownerCid, null, true);
+          }
+          if (bset.waAutoStalledEnabled) {
+            await executeStalledWaBlast(ownerCid, null, true);
+          }
         }
       }
       // Rekap Tutup Hari Otomatis sesuai jam dinamis dari telegram-bot-settings.json (khusus Owner)
